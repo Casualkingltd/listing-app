@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate } from "@/lib/purchasing";
+import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
+import { OpenAndMark } from "@/components/OpenAndMark";
 import { db } from "@/lib/db";
-import { cancelPOAction, emailPOAction, receivePOAction } from "@/app/workflow-actions";
+import { cancelPOAction, emailPOAction, markPOAction, receivePOAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,38 @@ export default async function POPage({ params, searchParams }: { params: Promise
         {po.sent_at && <span className="muted"> {po.sent_at.slice(0, 16)}</span>}
         {po.email_error && <span className="error"> {po.email_error}</span>}
       </p>
+      {open && (
+        <div className="card row">
+          <form action={markPOAction} className="row">
+            <input type="hidden" name="id" value={po.id} />
+            <input type="hidden" name="what" value="fulfilment" />
+            <select name="value" defaultValue={po.fulfilment} style={{ width: 200 }}>
+              <option value="collection">I will collect</option>
+              <option value="delivery">Supplier delivers</option>
+            </select>
+            <button className="secondary">Change</button>
+          </form>
+          <form action={markPOAction}>
+            <input type="hidden" name="id" value={po.id} />
+            <input type="hidden" name="what" value="whatsapp" />
+            <OpenAndMark className="whatsapp" href={waLink(po.supplier_whatsapp || po.supplier_phone, whatsappText(po, message))}>
+              {po.whatsapp_sent_at ? "Send on WhatsApp again" : "Send on WhatsApp"}
+            </OpenAndMark>
+          </form>
+          {po.send_via === "webstore" && (
+            <>
+              {po.webstore_url && <a className="button secondary" href={po.webstore_url} target="_blank" rel="noreferrer">Open their website</a>}
+              <form action={markPOAction}>
+                <input type="hidden" name="id" value={po.id} />
+                <input type="hidden" name="what" value={po.paid_at ? "unpaid" : "paid"} />
+                <button className="secondary">{po.paid_at ? "Mark as not paid" : "Mark as paid online"}</button>
+              </form>
+            </>
+          )}
+          {po.whatsapp_sent_at && <span className="muted">WhatsApp sent {po.whatsapp_sent_at.slice(0, 16)}</span>}
+          {po.paid_at && <span className="muted">Paid {po.paid_at.slice(0, 16)}</span>}
+        </div>
+      )}
       {open && (
         <form action={emailPOAction} className="card stack">
           <input type="hidden" name="id" value={po.id} />

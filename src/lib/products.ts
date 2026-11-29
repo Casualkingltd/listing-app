@@ -17,10 +17,10 @@ export function listProducts(q?: string): Product[] {
     .prepare(
       `SELECT p.*, s.name AS supplier_name FROM products p
        LEFT JOIN suppliers s ON s.id = p.supplier_id
-       WHERE (? = '%%' OR p.sku LIKE ? OR p.title LIKE ? OR s.name LIKE ? OR p.stock_location LIKE ?)
+       WHERE p.parent_id IS NULL AND (? = '%%' OR p.sku LIKE ? OR p.title LIKE ? OR s.name LIKE ? OR p.stock_location LIKE ? OR EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id AND c.sku LIKE ?))
        ORDER BY p.updated_at DESC`,
     )
-    .all(like, like, like, like, like) as (ProductRow & { supplier_name: string | null })[];
+    .all(like, like, like, like, like, like) as (ProductRow & { supplier_name: string | null })[];
   return rows.map(hydrate);
 }
 
@@ -51,6 +51,11 @@ export function saveGeneration(productId: number, gen: Generation) {
        ON CONFLICT(product_id, channel) DO UPDATE SET data = excluded.data, status = 'draft', updated_at = datetime('now')`,
     );
     for (const c of CHANNELS) up.run(productId, c.key, JSON.stringify(gen[c.key]));
+    for (const c of gen.custom_channels ?? []) {
+      if (!c.channel_key.startsWith("c_")) continue;
+      const { channel_key, ...data } = c;
+      up.run(productId, channel_key, JSON.stringify(data));
+    }
   })();
 }
 
@@ -80,4 +85,11 @@ export function getTargets(productId: number): Record<number, Target> {
     .prepare(`SELECT account_id, status, error, external_id, published_at FROM listing_targets WHERE product_id = ?`)
     .all(productId) as Target[];
   return Object.fromEntries(rows.map((r) => [r.account_id, r]));
+}
+
+/** Photos in the order a channel should get them: that channel's chosen main photo first. */
+export function imagesForChannel(p: { images: string[]; channel_main: string | null }, listingKey: string): string[] {
+  const main = p.channel_main ? (JSON.parse(p.channel_main) as Record<string, string>)[listingKey] : null;
+  if (!main || !p.images.includes(main)) return p.images;
+  return [main, ...p.images.filter((i) => i !== main)];
 }

@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getListings, getProduct, getTargets, listAccounts, listSuppliers } from "@/lib/products";
+import { getListings, getProduct, getTargets, imagesForChannel, listAccounts, listSuppliers } from "@/lib/products";
 import { isConnectable } from "@/lib/connectors";
 import { publishAllAction, publishOneAction } from "@/app/connector-actions";
 import { accountOptions } from "@/lib/pickers";
@@ -9,6 +9,11 @@ import { setPhotoModeAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ListingEditor } from "./ListingEditor";
 import { PHOTO_CHANNELS } from "@/lib/imagePresets";
+import { listingChannels, pickerProps, requiredFor, type PromptChoice } from "@/lib/prompts";
+import { listVariants, variantLabel } from "@/lib/variants";
+import { PromptPicker } from "@/components/PromptPicker";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { createVariantsAction, deleteVariantAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +33,11 @@ export default async function ProductPage({
     Object.entries(getListings(p.id)).map(([k, l]) => [k, { data: l.parsed, status: l.status, updated_at: l.updated_at }]),
   );
   const m = p.master;
+  const choice = p.prompt_choice ? (JSON.parse(p.prompt_choice) as PromptChoice) : null;
+  const channelsList = listingChannels();
+  const variants = listVariants(p.id);
+  const mains: Record<string, string> = p.channel_main ? JSON.parse(p.channel_main) : {};
+  const photoRows = [...PHOTO_CHANNELS.map((c) => ({ key: c.key as string, label: c.label as string })), ...channelsList.filter((c) => c.custom).map((c) => ({ key: c.key, label: c.label }))];
   const targets = getTargets(p.id);
   const accounts = accountOptions().map((a) => ({ ...a, status: targets[a.id]?.status }));
   const accountInfo = Object.fromEntries(listAccounts(true).map((a) => [a.id, a]));
@@ -72,11 +82,17 @@ export default async function ProductPage({
                 <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
               </form>
             </div>
-            {PHOTO_CHANNELS.map((c) => (
+            <form action={setChannelMainAction} className="stack">
+            <input type="hidden" name="id" value={p.id} />
+            {photoRows.map((c) => (
               <div key={c.key} className="row" style={{ marginBottom: 8 }}>
                 <span style={{ width: 150, fontWeight: 600 }}>{c.label}</span>
+                <select name={`main_${c.key}`} defaultValue={mains[c.key] ?? ""} style={{ width: 150 }} title="Main photo for this channel">
+                  <option value="">Main: photo 1</option>
+                  {p.images.map((img, i) => <option key={img} value={img}>Main: photo {i + 1}</option>)}
+                </select>
                 <div className="photos">
-                  {p.images.map((img) => (
+                  {imagesForChannel(p, c.key).map((img) => (
                     <a key={img} href={`/files/${c.key}/${img}`} target="_blank" download={`${p.sku}-${c.key}-${p.images.indexOf(img) + 1}.jpg`}>
                       <img src={`/files/${c.key}/${img}?m=${p.photo_mode}`} alt="" loading="lazy" style={{ width: 80, height: 80, objectFit: "contain", background: "#fff" }} />
                     </a>
@@ -84,7 +100,11 @@ export default async function ProductPage({
                 </div>
               </div>
             ))}
-            <p className="hint">Click a photo to download it. Exports and listings use these versions.</p>
+            <div className="row">
+              <SubmitButton className="secondary" pending="Saving">Save main photos</SubmitButton>
+              <span className="hint">Choose the first (main) photo per channel, e.g. a hero image for eBay and a white-background photo for Amazon. Click a photo to download it.</span>
+            </div>
+            </form>
           </>
         )}
       </div>
@@ -111,6 +131,52 @@ export default async function ProductPage({
         </div>
         <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
       </form>
+
+      {!p.parent_id && (
+        <div className="card stack" id="variations">
+          <h2 style={{ marginTop: 0 }}>Variations {variants.length > 0 && <span className="muted">({variants.length})</span>}</h2>
+          {msg && !bad && <p className="ok">{msg}</p>}
+          {variants.length > 0 && (
+            <form action={saveVariantsAction} className="stack">
+              <input type="hidden" name="id" value={p.id} />
+              <table>
+                <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Price (£)</th><th>Cost (£)</th><th>Row</th><th>Stock</th><th></th></tr></thead>
+                <tbody>
+                  {variants.map((v) => (
+                    <tr key={v.id}>
+                      <td><strong>{variantLabel(v.options)}</strong></td>
+                      <td><input name={`sku_${v.id}`} defaultValue={v.sku} /></td>
+                      <td><input name={`supplier_sku_${v.id}`} defaultValue={v.supplier_sku ?? ""} /></td>
+                      <td><input name={`price_${v.id}`} defaultValue={v.sell_price ?? ""} style={{ width: 80 }} /></td>
+                      <td><input name={`cost_${v.id}`} defaultValue={v.cost_price ?? ""} style={{ width: 80 }} /></td>
+                      <td><input name={`row_${v.id}`} defaultValue={v.stock_location ?? ""} style={{ width: 90 }} /></td>
+                      <td className={v.stock_qty < 0 ? "error" : ""}><a href={`/stock?q=${encodeURIComponent(v.sku)}`}>{v.stock_qty}</a></td>
+                      <td>
+                        <button formAction={deleteVariantAction} name="variant_id" value={v.id} className="danger-outline" title="Delete this variation">×</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="row">
+                <SubmitButton className="secondary" pending="Saving...">Save variations</SubmitButton>
+                <span className="hint">Each variation has its own stock, orders and purchase orders. Change stock on the Stock page.</span>
+              </div>
+            </form>
+          )}
+          <form action={createVariantsAction} className="stack">
+            <input type="hidden" name="id" value={p.id} />
+            <p className="hint">{variants.length ? "Add more options or values. Existing variations are kept." : "Sold in sizes, colours or other options? Add them here and the app makes one variation for each combination."}</p>
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="grid2">
+                <label>Option {i}<input name={`opt_name_${i}`} placeholder={i === 1 ? "e.g. Size" : i === 2 ? "e.g. Colour" : "optional"} /></label>
+                <label>Values<input name={`opt_values_${i}`} placeholder={i === 1 ? "e.g. S, M, L, XL" : i === 2 ? "e.g. Black, Grey" : ""} /></label>
+              </div>
+            ))}
+            <div><SubmitButton className="secondary" pending="Adding...">Add variations</SubmitButton></div>
+          </form>
+        </div>
+      )}
 
       {m && (
         <div className="card">
@@ -150,7 +216,7 @@ export default async function ProductPage({
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Channel listings</h2>
-        <ListingEditor productId={p.id} listings={listings} />
+        <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={requiredFor(choice)} />
       </div>
 
       <form action={setTargets} className="card stack">
@@ -225,6 +291,8 @@ export default async function ProductPage({
           <textarea name="notes" rows={5} defaultValue={p.notes ?? ""} />
           <span className="hint">Change these, then rewrite. This replaces the channel listings above, including your edits.</span>
         </label>
+        <h3>AI instructions</h3>
+        <PromptPicker {...pickerProps(choice)} />
         <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>
       </form>
 

@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { LIMITS, listingKeyFor } from "./channels";
+import { LIMITS, listingKeyFor, shapeOf } from "./channels";
 
 // Default settings for each selling account, applied to every product listed
 // on it. Any of them can be changed for one product on one account.
@@ -84,7 +84,7 @@ export function listingForAccount(opts: {
   const out: Listing = { ...opts.listing };
 
   // Title: product override, else prefix + title + suffix, kept within the channel limit
-  const max = LIMITS[key]?.title?.[0] ?? 200;
+  const max = LIMITS[shapeOf(key)]?.title?.[0] ?? 200;
   let title = s.title || [s.title_prefix, String(out.title ?? ""), s.title_suffix].filter(Boolean).join(" ");
   if ([...title].length > max) title = [...title].slice(0, max).join("").replace(/\s+\S*$/, "");
   out.title = title;

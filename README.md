@@ -25,6 +25,13 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Direct connections to eBay, Etsy and Amazon (UK): connect each account, publish a product to every ticked account at once, orders come into the one Orders screen every 5 minutes, stock is sent to every listing within a minute of any change, and tracking goes back automatically. Each needs its app keys in `.env.example`.
 - Royal Mail Click & Drop: send a shipping file's Royal Mail orders straight into Click & Drop, print labels there, and tracking comes back by itself.
 
+- Suppliers: short code for SKUs (new products get e.g. SW-Hoodie001), WhatsApp number, send by email / WhatsApp / their website, collection (default) or delivery.
+- Purchase orders: Ready to send bar with WhatsApp and email buttons, website orders to pay with the order list, "paid online, notify when ready" WhatsApp message, and a printable collection run per supplier. VAT number on POs and packing slips.
+- Orders can be deleted (stock goes back if not shipped).
+- AI prompts: saved category prompts (all channels) and per-channel prompts with default settings and required details; chosen from dropdowns on Add product and remembered. Add your own channels.
+- Variations (size, colour...): each with its own SKU, stock, supplier code and price; exported as parent/child rows; published to eBay as one multi-variation listing.
+- Main photo per channel (e.g. hero image on eBay, white background on Amazon).
+
 ## Phase 2
 
 - Accounting sync (Xero, QuickBooks).

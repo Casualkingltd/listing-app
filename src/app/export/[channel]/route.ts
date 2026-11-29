@@ -1,13 +1,15 @@
 import { db, type ListingRow, type ProductRow } from "@/lib/db";
-import { CHANNELS, isChannel } from "@/lib/channels";
+import { isChannel } from "@/lib/channels";
 import { toCsv } from "@/lib/csv";
-import { listingForAccount } from "@/lib/accountSettings";
+import { imagesForChannel } from "@/lib/products";
+import { listVariants, variantLabel } from "@/lib/variants";
+import { applyPrice, getAccountSettings, listingForAccount } from "@/lib/accountSettings";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: Promise<{ channel: string }> }) {
   const { channel } = await params;
-  if (!isChannel(channel)) return new Response("Unknown channel", { status: 404 });
+  if (!isChannel(channel) && !channel.startsWith("c_")) return new Response("Unknown channel", { status: 404 });
   const url = new URL(req.url);
   const all = url.searchParams.get("all") === "1";
   const account = Number(url.searchParams.get("account")) || null;
@@ -17,7 +19,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
 
   const rows = db()
     .prepare(
-      `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.images, p.master, s.name AS supplier
+      `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.images, p.channel_main, p.master, s.name AS supplier
        FROM listings l JOIN products p ON p.id = l.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id
        WHERE l.channel = ? ${all ? "" : "AND l.status = 'approved'"}
        ${account ? "AND EXISTS (SELECT 1 FROM listing_targets t WHERE t.product_id = p.id AND t.account_id = ?)" : ""}
@@ -26,7 +28,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
     .all(...(account ? [channel, account] : [channel])) as (Pick<ListingRow, "data" | "status"> & Pick<ProductRow, "sku" | "sell_price" | "stock_qty" | "images" | "master"> & { supplier: string | null; product_id: number })[];
   const acc = account ? (db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(account) as { channel: string } | undefined) : undefined;
 
-  const out = rows.map((r) => {
+  const out = rows.flatMap((r) => {
     let data = JSON.parse(r.data) as Record<string, unknown>;
     const master = r.master ? JSON.parse(r.master) : {};
     let row: Record<string, unknown> = {
@@ -52,13 +54,29 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
         else row[k] = v.join(", ");
       } else row[k] = v;
     }
-    const imgs = JSON.parse(r.images || "[]") as string[];
+    const imgs = imagesForChannel({ images: JSON.parse(r.images || "[]"), channel_main: (r as { channel_main?: string | null }).channel_main ?? null }, channel);
     imgs.forEach((n, i) => (row[`image_${i + 1}`] = `${base}/files/${channel}/${n}`));
     row.Supplier = r.supplier ?? "";
-    return row;
+    const kids = listVariants(r.product_id);
+    if (!kids.length) return [row];
+    // Variations: a parent row, then one row per variation with its own SKU, price and stock.
+    return [
+      { ...row, "Parent / child": "Parent", Quantity: "" },
+      ...kids.map((k) => ({
+        ...row,
+        SKU: k.sku,
+        "Parent SKU": r.sku,
+        "Parent / child": "Child",
+        Variation: variantLabel(k.options),
+        ...Object.fromEntries(Object.entries(k.options).map(([n, v]) => [`Variation: ${n}`, v])),
+        Price: k.sell_price == null ? row.Price ?? "" : account ? applyPrice(k.sell_price, getAccountSettings(account))?.toFixed(2) ?? "" : k.sell_price,
+        Quantity: Math.max(0, k.stock_qty),
+        "Supplier code": k.supplier_sku ?? "",
+      })),
+    ];
   });
 
-  const label = account ? `${channel}-account-${account}` : CHANNELS.find((c) => c.key === channel)!.key;
+  const label = account ? `${channel}-account-${account}` : channel;
   const date = new Date().toISOString().slice(0, 10);
   return new Response(toCsv(out), {
     headers: {

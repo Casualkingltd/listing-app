@@ -1,7 +1,8 @@
 import { db, type Account } from "../db";
-import { getListings, getProduct } from "../products";
+import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
-import { listingForAccount } from "../accountSettings";
+import { applyPrice, getAccountSettings, listingForAccount } from "../accountSettings";
+import { listVariants, stockSignature } from "../variants";
 import { insertOrder, type NormalOrder } from "../orders";
 import { getSettings } from "../settings";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
@@ -34,6 +35,9 @@ export async function publishTarget(productId: number, accountId: number): Promi
     | undefined;
   const applied = listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed });
   const base = appUrl();
+  const kids = listVariants(p.id);
+  if (kids.length && a.channel !== "ebay") throw new Error(`This product has variations. Direct publishing of variations works for eBay now; for ${a.channel === "etsy" ? "Etsy" : "Amazon"} use Export for the moment.`);
+  const accSettings = getAccountSettings(a.id);
   const input: PublishInput = {
     accountId: a.id,
     productId: p.id,
@@ -43,9 +47,10 @@ export async function publishTarget(productId: number, accountId: number): Promi
     listing: applied.listing,
     extra: applied.extra,
     master: p.master as unknown as Record<string, unknown>,
-    imageUrls: p.images.map((n) => `${base}/files/${listingKeyFor(a.channel)}/${n}`),
+    imageUrls: imagesForChannel(p, listingKeyFor(a.channel)).map((n) => `${base}/files/${listingKeyFor(a.channel)}/${n}`),
     offerId: t?.offer_id,
     externalId: t?.external_id,
+    variants: kids.map((k) => ({ sku: k.sku, quantity: Math.max(0, k.stock_qty), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options })),
   };
   try {
     const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : await amazonPublish(input);
@@ -55,6 +60,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
          ON CONFLICT(product_id, account_id) DO UPDATE SET status = 'listed', external_id = excluded.external_id, offer_id = excluded.offer_id, error = NULL, published_at = excluded.published_at, pushed_qty = excluded.pushed_qty`,
       )
       .run(p.id, a.id, r.externalId, r.offerId ?? null, input.quantity);
+    if (kids.length) db().prepare(`UPDATE listing_targets SET pushed_sig = ? WHERE product_id = ? AND account_id = ?`).run(stockSignature(p.id), p.id, a.id);
     log(a.id, "publish", `Listed ${p.sku}`);
     return r;
   } catch (e) {
@@ -98,15 +104,29 @@ export async function pushStock(accountId: number) {
        WHERE t.account_id = ? AND t.status = 'listed' AND (t.pushed_qty IS NULL OR t.pushed_qty != MAX(p.stock_qty, 0))`,
     )
     .all(accountId) as { product_id: number; external_id: string; offer_id: string | null; sku: string; stock_qty: number; sell_price: number | null }[];
-  if (!rows.length) return 0;
-  const items = rows.map((r) => ({ sku: r.sku, quantity: Math.max(0, r.stock_qty), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id }));
+  // Products with variations: send each variation's stock when any of them changed.
+  const groups = (db()
+    .prepare(`SELECT t.product_id, t.pushed_sig FROM listing_targets t WHERE t.account_id = ? AND t.status = 'listed' AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = t.product_id)`)
+    .all(accountId) as { product_id: number; pushed_sig: string | null }[])
+    .map((g) => ({ ...g, sig: stockSignature(g.product_id) }))
+    .filter((g) => g.sig !== g.pushed_sig);
+  const groupIds = new Set(groups.map((g) => g.product_id));
+  const singles = rows.filter((r) => !groupIds.has(r.product_id) && !listVariants(r.product_id).length);
+  if (!singles.length && !groups.length) return 0;
+  const items = [
+    ...singles.map((r) => ({ sku: r.sku, quantity: Math.max(0, r.stock_qty), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: v.sku, quantity: Math.max(0, v.stock_qty), offerId: null, externalId: "", productType: null }))),
+  ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
   else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);
   else if (a.channel === "amazon") await amazonUpdateStock(accountId, items);
   const upd = db().prepare(`UPDATE listing_targets SET pushed_qty = ? WHERE product_id = ? AND account_id = ?`);
-  for (const r of rows) upd.run(Math.max(0, r.stock_qty), r.product_id, accountId);
-  log(accountId, "stock", `Updated stock for ${rows.length} listing(s)`);
-  return rows.length;
+  for (const r of singles) upd.run(Math.max(0, r.stock_qty), r.product_id, accountId);
+  const updSig = db().prepare(`UPDATE listing_targets SET pushed_sig = ? WHERE product_id = ? AND account_id = ?`);
+  for (const g of groups) updSig.run(g.sig, g.product_id, accountId);
+  const n = singles.length + groups.length;
+  log(accountId, "stock", `Updated stock for ${n} listing(s)`);
+  return n;
 }
 
 // ---------- Orders and tracking ----------

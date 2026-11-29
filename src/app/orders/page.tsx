@@ -2,8 +2,9 @@ import Link from "next/link";
 import { itemsFor, listOrders } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
-import { cancelOrderAction, importOrdersAction, setOrderCourierAction } from "@/app/workflow-actions";
+import { cancelOrderAction, deleteOrderAction, importOrdersAction, setOrderCourierAction } from "@/app/workflow-actions";
 import { listCouriers } from "@/lib/couriers";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
@@ -92,10 +93,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                     <>{o.carrier}<br />{o.tracking_number}</>
                   )}
                 </td>
-                <td>
+                <td className="row" style={{ flexWrap: "nowrap" }}>
                   {o.status !== "cancelled" && o.status !== "shipped" && (
                     <form action={cancelOrderAction}><input type="hidden" name="id" value={o.id} /><button className="secondary" title="Cancel and put items back in stock">Cancel</button></form>
                   )}
+                  <form action={deleteOrderAction}>
+                    <input type="hidden" name="id" value={o.id} />
+                    <input type="hidden" name="back" value={`/orders?status=${status}`} />
+                    <ConfirmButton className="danger-outline" message={`Delete order ${o.order_ref}? It disappears from every list${o.status !== "shipped" && o.status !== "cancelled" ? " and its items go back into stock" : ""}.`} title="Delete this order">Delete</ConfirmButton>
+                  </form>
                 </td>
               </tr>
             ))}

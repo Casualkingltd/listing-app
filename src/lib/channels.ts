@@ -59,6 +59,14 @@ export const OtherSchema = z.object({
   description: z.string(),
 });
 
+export const CustomListingSchema = z.object({
+  channel_key: z.string().describe("The key of the extra channel, exactly as given, e.g. c_fruugo"),
+  title: z.string().describe("Respect that channel's title limit"),
+  bullet_points: z.array(z.string()).describe("5 bullets"),
+  description: z.string(),
+  attributes: z.array(NameValue),
+});
+
 export const GenerationSchema = z.object({
   master: MasterSchema,
   ebay: EbaySchema,
@@ -66,6 +74,7 @@ export const GenerationSchema = z.object({
   etsy: EtsySchema,
   tiktok: TiktokSchema,
   other: OtherSchema,
+  custom_channels: z.array(CustomListingSchema).describe("One entry for each extra channel listed in the request; empty if none"),
 });
 
 export type Generation = z.infer<typeof GenerationSchema>;
@@ -110,8 +119,16 @@ export const MARKETPLACES = [
 ] as const;
 
 export function marketplaceLabel(k: string) {
-  return MARKETPLACES.find((m) => m.key === k)?.label ?? k;
+  const m = MARKETPLACES.find((m) => m.key === k)?.label;
+  if (m) return m;
+  if (isCustomKey(k)) return k.slice(2).split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  return k;
 }
+/** Channels you add yourself have keys starting "c_" and their own listing. */
+export const isCustomKey = (k: string) => k.startsWith("c_");
 export function listingKeyFor(marketplace: string): ChannelKey {
+  if (isCustomKey(marketplace)) return marketplace as ChannelKey;
   return (MARKETPLACES.find((m) => m.key === marketplace)?.listing ?? "other") as ChannelKey;
 }
+/** Which built-in listing shape a channel uses (your own channels use the general one). */
+export const shapeOf = (k: string): ChannelKey => (isCustomKey(k) ? "other" : (k as ChannelKey));

@@ -1,6 +1,7 @@
 import { listAccounts } from "@/lib/products";
 import { listUsers } from "@/lib/users";
 import { MARKETPLACES, marketplaceLabel } from "@/lib/channels";
+import { listCustomChannels } from "@/lib/prompts";
 import { deleteAccount, saveAccount } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
@@ -10,6 +11,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const { error } = await searchParams;
   const accounts = listAccounts();
   const users = listUsers();
+  const markets = [...MARKETPLACES.map((m) => ({ key: m.key as string, label: m.label as string })), ...listCustomChannels().map((c) => ({ key: c.key, label: c.label }))];
   return (
     <>
       <h1>Selling accounts</h1>
@@ -25,7 +27,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                   <form action={saveAccount} className="row" style={{ padding: "8px 10px" }}>
                     <input type="hidden" name="id" value={a.id} />
                     <select name="channel" defaultValue={a.channel} style={{ width: 140 }}>
-                      {MARKETPLACES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+                      {markets.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
                     </select>
                     <input name="name" defaultValue={a.name} style={{ width: 200 }} />
                     <select name="owner_user_id" defaultValue={a.owner_user_id ?? ""} style={{ width: 150 }}>
@@ -54,7 +56,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
           <label>
             Marketplace
             <select name="channel" required defaultValue="ebay">
-              {MARKETPLACES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+              {markets.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
             </select>
           </label>
           <label>Account name<input name="name" placeholder="e.g. eBay - Arif's shop" required /></label>

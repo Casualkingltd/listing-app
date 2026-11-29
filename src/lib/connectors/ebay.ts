@@ -135,6 +135,7 @@ async function locationKey(accountId: number, extra: Record<string, string | num
 }
 
 export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
+  if (p.variants?.length) return ebayPublishGroup(p);
   const l = p.listing;
   const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
   const aspects: Record<string, string[]> = {};
@@ -190,6 +191,77 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
 
   const pub = await call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/${offerId}/publish`, { method: "POST" });
   return { externalId: pub.listingId, offerId, url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
+}
+
+/** A product with variations: one inventory item per variation, grouped, then published as one listing. */
+async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
+  const l = p.listing;
+  const variants = p.variants!;
+  if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
+  const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
+  const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
+  const aspects: Record<string, string[]> = {};
+  for (const s of specifics) if (s.name && s.value && !names.includes(s.name)) aspects[s.name] = [s.value];
+  if (p.extra.Brand && !aspects.Brand) aspects.Brand = [String(p.extra.Brand)];
+  const condition = conditionEnum(l.condition ?? p.extra.Condition);
+  const title = String(l.title).slice(0, 80);
+  const description = String(l.description_html ?? "");
+
+  for (const v of variants) {
+    if (v.price == null) throw new Error(`Set a price for variation ${v.sku}.`);
+    await call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(v.sku)}`, {
+      method: "PUT",
+      json: {
+        availability: { shipToLocationAvailability: { quantity: Math.max(0, v.quantity) } },
+        condition,
+        product: { title, description, imageUrls: p.imageUrls.slice(0, 24), aspects: { ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) } },
+      },
+    });
+  }
+  await call(p.accountId, `/sell/inventory/v1/inventory_item_group/${encodeURIComponent(p.sku)}`, {
+    method: "PUT",
+    json: {
+      title,
+      description,
+      imageUrls: p.imageUrls.slice(0, 24),
+      aspects,
+      variantSKUs: variants.map((v) => v.sku),
+      variesBy: { specifications: names.map((n) => ({ name: n, values: [...new Set(variants.map((v) => v.options[n]).filter(Boolean))] })) },
+    },
+  });
+
+  const pol = await policies(p.accountId);
+  const categoryIdValue = await categoryId(p.accountId, l, p.extra);
+  const location = await locationKey(p.accountId, p.extra);
+  for (const v of variants) {
+    const offer = {
+      sku: v.sku,
+      marketplaceId: MARKETPLACE,
+      format: "FIXED_PRICE",
+      availableQuantity: Math.max(0, v.quantity),
+      categoryId: categoryIdValue,
+      listingDescription: description,
+      listingPolicies: {
+        fulfillmentPolicyId: pick(pol.fulfillment, p.extra["Postage policy"], "postage"),
+        paymentPolicyId: pick(pol.payment, p.extra["Payment policy"], "payment"),
+        returnPolicyId: pick(pol.return, p.extra["Returns policy"], "returns"),
+      },
+      pricingSummary: { price: { value: v.price!.toFixed(2), currency: "GBP" } },
+      merchantLocationKey: location,
+      ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
+    };
+    const existing = await call<{ offers?: { offerId: string }[] }>(p.accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(v.sku)}&marketplace_id=${MARKETPLACE}`).catch(
+      (e: ApiError) => (e.status === 404 ? { offers: [] } : Promise.reject(e)),
+    );
+    const id = existing.offers?.[0]?.offerId;
+    if (id) await call(p.accountId, `/sell/inventory/v1/offer/${id}`, { method: "PUT", json: offer });
+    else await call(p.accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer });
+  }
+  const pub = await call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/publish_by_inventory_item_group`, {
+    method: "POST",
+    json: { inventoryItemGroupKey: p.sku, marketplaceId: MARKETPLACE },
+  });
+  return { externalId: pub.listingId, offerId: "group", url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
 }
 
 // ---------- Stock ----------

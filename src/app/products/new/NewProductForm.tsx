@@ -1,14 +1,21 @@
 "use client";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import { createProduct, type FormState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AccountPicker } from "@/components/AccountPicker";
+import { PromptPicker } from "@/components/PromptPicker";
 
 type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
 
-export function NewProductForm({ suppliers, accounts }: { suppliers: { id: number; name: string }[]; accounts: Acc }) {
+export function NewProductForm({ suppliers, accounts, prompts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker> }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
+  const [supplierId, setSupplierId] = useState("");
+  const [supCode, setSupCode] = useState("");
+  const [sku, setSku] = useState("");
+  const short = suppliers.find((x) => String(x.id) === supplierId)?.short_code ?? "";
+  const rest = (sku || supCode).trim();
+  const finalSku = short && rest ? (rest.toUpperCase().startsWith(short.toUpperCase() + "-") ? rest : `${short}-${rest}`) : sku;
   return (
     <form action={action} className="stack">
       {state?.error && <p className="warn">{state.error}</p>}
@@ -48,26 +55,37 @@ export function NewProductForm({ suppliers, accounts }: { suppliers: { id: numbe
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>2. Your details</h2>
+        <p className="required-note">Highlighted boxes should be filled in.</p>
         <div className="grid2">
-          <label>SKU<input name="sku" placeholder="Leave blank to create one" /></label>
-          <label>
+          <label className="required">
             Supplier
-            <select name="supplier_id" defaultValue="">
+            <select name="supplier_id" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
               <option value="">None yet</option>
               {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             {suppliers.length === 0 && <span className="hint"><Link href="/suppliers">Add suppliers</Link> to pick one here.</span>}
           </label>
-          <label>Supplier's code for it<input name="supplier_sku" /></label>
+          <label className="required">Supplier&apos;s code for it<input name="supplier_sku" value={supCode} onChange={(e) => setSupCode(e.target.value)} placeholder="e.g. Hoodie001" /></label>
+          <label>
+            SKU
+            <input name="sku" value={sku} onChange={(e) => setSku(e.target.value)} placeholder={short ? "Made from the supplier's code" : "Leave blank to create one"} />
+            <span className="hint">{finalSku ? <>Will be saved as <strong>{finalSku}</strong></> : short ? `Starts with ${short}- for this supplier.` : "\u00a0"}</span>
+          </label>
           <label>Cost price (£)<input name="cost_price" inputMode="decimal" /></label>
-          <label>Selling price (£)<input name="sell_price" inputMode="decimal" /></label>
+          <label className="required">Selling price (£)<input name="sell_price" inputMode="decimal" /></label>
           <label>Stock in hand<input name="stock_qty" inputMode="numeric" defaultValue="0" /></label>
           <label>Stockroom row<input name="stock_location" placeholder="e.g. Row 4" /></label>
         </div>
       </div>
 
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>3. Where to list it</h2>
+        <h2 style={{ marginTop: 0 }}>3. AI instructions</h2>
+        <p className="hint">Pick a saved prompt for the category and for each channel. They stay selected for your next product until you pick another.</p>
+        <PromptPicker {...prompts} />
+      </div>
+
+      <div className="card stack">
+        <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
         <AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} />
       </div>
 

@@ -4,8 +4,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
-import { cancelOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createPurchaseOrder, emailPurchaseOrder, receivePO, sendInstantOrders } from "@/lib/purchasing";
+import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
+import { autoSend, cancelPO, createPurchaseOrder, emailPurchaseOrder, markPO, receivePO, sendInstantOrders } from "@/lib/purchasing";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -65,13 +65,7 @@ export async function createPOAction(f: FormData) {
   const supplierId = Number(f.get("supplier_id"));
   const id = createPurchaseOrder(supplierId);
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
-  if (f.get("send") === "1") {
-    try {
-      await emailPurchaseOrder(id);
-    } catch {
-      /* status saved on the PO */
-    }
-  }
+  if (f.get("send") === "1") await autoSend(id);
   redirect(`/purchasing/${id}`);
 }
 
@@ -80,16 +74,16 @@ export async function createAllPOsAction(f: FormData) {
   const send = f.get("send") === "1";
   const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id)).filter((x): x is number => !!x);
   let failed = 0;
+  let emailed = 0;
   if (send) {
     for (const id of ids) {
-      try {
-        await emailPurchaseOrder(id);
-      } catch {
-        failed++;
-      }
+      const r = await autoSend(id);
+      if (r === "failed") failed++;
+      if (r === "emailed") emailed++;
     }
   }
-  redirect("/purchasing" + q({ msg: `Created ${ids.length} purchase orders${send ? `, ${ids.length - failed} emailed${failed ? `, ${failed} not sent (see below)` : ""}` : ""}.` }));
+  const waiting = ids.length - emailed - failed;
+  redirect("/purchasing" + q({ msg: `Created ${ids.length} purchase orders${send ? `, ${emailed} emailed${failed ? `, ${failed} not sent (see below)` : ""}${waiting ? `, ${waiting} ready to send by WhatsApp or webstore` : ""}` : ""}.` }));
 }
 
 export async function emailPOAction(f: FormData) {
@@ -287,4 +281,21 @@ export async function saveTargetOverridesAction(f: FormData) {
     .prepare(`INSERT INTO listing_targets (product_id, account_id, overrides) VALUES (?, ?, ?) ON CONFLICT(product_id, account_id) DO UPDATE SET overrides = excluded.overrides`)
     .run(pid, aid, o);
   revalidatePath(`/products/${pid}/account/${aid}`);
+}
+
+export async function markPOAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const what = String(f.get("what")) as "whatsapp" | "paid" | "unpaid" | "fulfilment";
+  markPO(id, what, String(f.get("value") || ""));
+  const back = String(f.get("back") || "");
+  redirect(back.startsWith("/") ? back : `/purchasing/${id}`);
+}
+
+export async function deleteOrderAction(f: FormData) {
+  const user = await requireUser();
+  const id = Number(f.get("id"));
+  deleteOrder(id, user.id);
+  const back = String(f.get("back") || "");
+  redirect(back.startsWith("/orders") ? back : "/orders");
 }

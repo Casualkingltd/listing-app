@@ -12,6 +12,8 @@ import { isChannel } from "@/lib/channels";
 import { COOKIE } from "@/lib/auth";
 import { hashPassword, requireAdmin, requireUser } from "@/lib/users";
 import { MARKETPLACES } from "@/lib/channels";
+import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice } from "@/lib/prompts";
+import { listVariants, variantSummary } from "@/lib/variants";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 
 const str = (f: FormData, k: string) => {
@@ -33,6 +35,9 @@ async function runAi(productId: number) {
   const p = getProduct(productId);
   if (!p) return;
   try {
+    const choice = p.prompt_choice ? (JSON.parse(p.prompt_choice) as PromptChoice) : null;
+    const { categoryText, perChannel } = describeForAi(choice);
+    const variants = listVariants(p.id);
     const gen = await generateListings({
       sku: p.sku,
       images: p.images,
@@ -40,6 +45,10 @@ async function runAi(productId: number) {
       sourceUrl: p.source_url,
       notes: p.notes,
       sellPrice: p.sell_price,
+      categoryText,
+      channelText: perChannel,
+      customChannels: listCustomChannels().map((c) => ({ key: c.key, label: c.label, titleLimit: c.title_limit })),
+      variantText: variantSummary(variants),
     });
     saveGeneration(productId, gen);
   } catch (e) {
@@ -51,7 +60,7 @@ async function runAi(productId: number) {
 
 export async function createProduct(_prev: FormState, f: FormData): Promise<FormState> {
   const user = await requireUser();
-  const sku = str(f, "sku") || `SKU-${Date.now().toString(36).toUpperCase()}`;
+  const sku = supplierSku(num(f, "supplier_id"), str(f, "supplier_sku"), str(f, "sku")) || `SKU-${Date.now().toString(36).toUpperCase()}`;
   if (db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku)) {
     return { error: `SKU ${sku} already exists. Use a different SKU.` };
   }
@@ -116,6 +125,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       f.get("photo_mode") === "original" ? "original" : "auto",
     );
   const id = Number(res.lastInsertRowid);
+  const choice = readPromptChoice(f);
+  if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   for (const a of targets) ins.run(id, a);
@@ -132,6 +143,8 @@ export async function regenerate(f: FormData) {
   const id = Number(f.get("id"));
   const extra = str(f, "notes");
   if (extra !== null) db().prepare(`UPDATE products SET notes = ? WHERE id = ?`).run(extra, id);
+  const choice = readPromptChoice(f);
+  if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
   await runAi(id);
   revalidatePath(`/products/${id}`);
 }
@@ -183,7 +196,7 @@ export async function removePhoto(f: FormData) {
 
 export async function saveListing(productId: number, channel: string, data: unknown, status: "draft" | "approved") {
   await requireUser();
-  if (!isChannel(channel)) throw new Error("Unknown channel");
+  if (!isChannel(channel) && !channel.startsWith("c_")) throw new Error("Unknown channel");
   db()
     .prepare(
       `INSERT INTO listings (product_id, channel, data, status) VALUES (?, ?, ?, ?)
@@ -200,20 +213,40 @@ export async function deleteProduct(f: FormData) {
   redirect("/");
 }
 
+/** "Socks World" -> "SW" */
+function initials(name: string) {
+  return name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase();
+}
+
+/** New products: SKU = supplier short code + "-" + supplier's own code (e.g. SW-Hoodie001). */
+function supplierSku(supplierId: number | null, supplierCode: string | null, typed: string | null): string | null {
+  if (!supplierId) return typed;
+  const s = db().prepare(`SELECT short_code FROM suppliers WHERE id = ?`).get(supplierId) as { short_code: string | null } | undefined;
+  const code = s?.short_code?.trim();
+  if (!code) return typed;
+  const rest = (typed || supplierCode || "").trim();
+  if (!rest) return null;
+  return rest.toUpperCase().startsWith(code.toUpperCase() + "-") ? rest : `${code}-${rest}`;
+}
+
 export async function saveSupplier(f: FormData) {
   await requireUser();
   const id = num(f, "id");
   const name = str(f, "name");
   if (!name) return;
   const mode = f.get("order_mode") === "instant" ? "instant" : "cutoff";
-  const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), str(f, "cutoff_time"), str(f, "notes"), num(f, "template_id"), mode];
+  const via = ["email", "whatsapp", "both", "webstore"].includes(String(f.get("send_via"))) ? String(f.get("send_via")) : "email";
+  const ful = f.get("fulfilment") === "delivery" ? "delivery" : "collection";
+  const code = (str(f, "short_code") || initials(name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || null;
+  const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), str(f, "cutoff_time"), str(f, "notes"), num(f, "template_id"), mode,
+    code, str(f, "whatsapp"), via, str(f, "webstore_url"), ful];
   if (id) {
     db()
-      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=? WHERE id=?`)
+      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=?, short_code=?, whatsapp=?, send_via=?, webstore_url=?, fulfilment=? WHERE id=?`)
       .run(...vals, id);
   } else {
     db()
-      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode, short_code, whatsapp, send_via, webstore_url, fulfilment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(...vals);
   }
   redirect("/suppliers");
@@ -254,7 +287,7 @@ export async function saveAccount(f: FormData) {
   const id = num(f, "id");
   const channel = str(f, "channel");
   const name = str(f, "name");
-  if (!channel || !name || !MARKETPLACES.some((m) => m.key === channel)) return;
+  if (!channel || !name || !(MARKETPLACES.some((m) => m.key === channel) || listCustomChannels().some((c) => c.key === channel))) return;
   const owner = num(f, "owner_user_id");
   if (id) {
     db().prepare(`UPDATE accounts SET channel = ?, name = ?, owner_user_id = ?, active = ? WHERE id = ?`).run(channel, name, owner, f.get("active") === "on" ? 1 : 0, id);

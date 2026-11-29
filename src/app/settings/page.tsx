@@ -26,6 +26,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <label>Business name<input name="business_name" defaultValue={s.business_name} /></label>
             <label>Email for supplier replies<input type="email" name="business_email" defaultValue={s.business_email} /></label>
             <label>Phone<input name="business_phone" defaultValue={s.business_phone} /></label>
+            <label>VAT number<input name="vat_number" defaultValue={s.vat_number} placeholder="e.g. GB123456789" /><span className="hint">Shown on purchase orders, packing slips and supplier messages.</span></label>
           </div>
           <label>Delivery address for suppliers<textarea name="business_address" rows={3} defaultValue={s.business_address} /></label>
         </div>

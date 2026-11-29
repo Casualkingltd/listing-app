@@ -1,6 +1,6 @@
 import { db, type Supplier } from "./db";
 import { getSettings, ukNow } from "./settings";
-import { createPurchaseOrder, emailPurchaseOrder } from "./purchasing";
+import { autoSend, createPurchaseOrder } from "./purchasing";
 import { createShippingBatch } from "./shipping";
 import { pushStockAll, syncAll } from "./connectors";
 
@@ -27,13 +27,7 @@ export async function tick(now = new Date()) {
       if (sup.cutoff_time! > time || ranToday(key, date)) continue;
       markRan(key, date);
       const id = createPurchaseOrder(sup.id);
-      if (id) {
-        try {
-          await emailPurchaseOrder(id);
-        } catch (e) {
-          console.error(`[scheduler] PO ${id} email failed:`, e);
-        }
-      }
+      if (id && (await autoSend(id)) === "failed") console.error(`[scheduler] PO ${id} email failed`);
     }
   }
 

@@ -1,0 +1,135 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { getPO, poQueues, renderTemplate, sendsByEmail, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
+import { emailPOAction, markPOAction } from "@/app/workflow-actions";
+import { CopyButton, OpenAndMark } from "@/components/OpenAndMark";
+import { SubmitButton } from "@/components/SubmitButton";
+
+function waFor(id: number, note?: string) {
+  const po = getPO(id)!;
+  const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null } | undefined)?.contact_name;
+  const msg = po.message ?? renderTemplate(supplierTemplate(po.supplier_id)?.body ?? "Please supply the items below.", po, contact);
+  return { po, text: whatsappText(po, note ? "" : msg, note) };
+}
+
+const Mark = ({ id, what, children, className = "secondary" }: { id: number; what: string; children: React.ReactNode; className?: string }) => (
+  <form action={markPOAction}>
+    <input type="hidden" name="id" value={id} />
+    <input type="hidden" name="what" value={what} />
+    <input type="hidden" name="back" value="/purchasing" />
+    <button className={className}>{children}</button>
+  </form>
+);
+
+export function Queues() {
+  const q = poQueues();
+  const empty = !q.toSend.length && !q.toPay.length && !q.paidToNotify.length;
+  return (
+    <>
+      <div className="queue-bar">
+        <div><strong>{q.toSend.length}</strong> ready to send</div>
+        <div><strong>{q.toPay.length}</strong> website orders to pay</div>
+        <div><strong>{q.paidToNotify.length}</strong> paid, supplier to be told</div>
+        <div><strong>{q.toCollect.length}</strong> to collect <Link href="/print?type=collection&group=supplier">Print collection run</Link></div>
+      </div>
+
+      {empty && <p className="muted">Nothing waiting to be sent.</p>}
+
+      {q.toSend.length > 0 && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Ready to send</h3>
+          <table>
+            <thead><tr><th>PO</th><th>Supplier</th><th>Units</th><th>Collect / deliver</th><th></th></tr></thead>
+            <tbody>
+              {q.toSend.map((p) => {
+                const { text } = waFor(p.id);
+                return (
+                  <tr key={p.id}>
+                    <td><Link href={`/purchasing/${p.id}`}>{p.po_number}</Link></td>
+                    <td>{p.supplier_name}{p.email_status === "failed" && <div className="error">Email failed: {p.email_error}</div>}</td>
+                    <td>{p.units}</td>
+                    <td>{p.fulfilment === "delivery" ? "Delivery" : "Collection"}</td>
+                    <td className="row">
+                      {(p.send_via === "whatsapp" || p.send_via === "both" || !p.supplier_email) && (
+                        <form action={markPOAction}>
+                          <input type="hidden" name="id" value={p.id} />
+                          <input type="hidden" name="what" value="whatsapp" />
+                          <input type="hidden" name="back" value="/purchasing" />
+                          <OpenAndMark className="whatsapp" href={waLink(p.supplier_whatsapp || p.supplier_phone, text)}>Send on WhatsApp</OpenAndMark>
+                        </form>
+                      )}
+                      {sendsByEmail(p.send_via) && p.supplier_email && (
+                        <form action={emailPOAction}>
+                          <input type="hidden" name="id" value={p.id} />
+                          <SubmitButton className="secondary" pending="Sending...">Email</SubmitButton>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="hint">Send on WhatsApp opens WhatsApp with the order typed in. Press send there; the order is marked as sent here.</p>
+        </div>
+      )}
+
+      {q.toPay.length > 0 && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Website orders to pay</h3>
+          <table>
+            <thead><tr><th>PO</th><th>Supplier</th><th>Order list</th><th></th></tr></thead>
+            <tbody>
+              {q.toPay.map((p) => {
+                const po = getPO(p.id)!;
+                const list = po.lines.map((l) => `${l.qty} x ${l.supplier_sku || l.sku} ${l.title ?? ""}`.trim()).join("\n");
+                return (
+                  <tr key={p.id}>
+                    <td><Link href={`/purchasing/${p.id}`}>{p.po_number}</Link></td>
+                    <td>{p.supplier_name}</td>
+                    <td><pre className="mini-list">{list}</pre></td>
+                    <td className="row">
+                      {p.webstore_url ? <a className="button" href={p.webstore_url} target="_blank" rel="noreferrer">Open website</a> : <Link className="button secondary" href={`/suppliers/${p.supplier_id}`}>Add website link</Link>}
+                      <CopyButton text={list}>Copy list</CopyButton>
+                      <Mark id={p.id} what="paid">Mark as paid</Mark>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="hint">Open the website, log in, add the items and pay. Then press Mark as paid.</p>
+        </div>
+      )}
+
+      {q.paidToNotify.length > 0 && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Paid online: tell the supplier</h3>
+          <table>
+            <tbody>
+              {q.paidToNotify.map((p) => {
+                const { text } = waFor(p.id, `We have paid online for this order. Please notify us when it is ready to collect.`);
+                return (
+                  <tr key={p.id}>
+                    <td><Link href={`/purchasing/${p.id}`}>{p.po_number}</Link></td>
+                    <td>{p.supplier_name}</td>
+                    <td>Paid {p.paid_at?.slice(0, 16)}</td>
+                    <td className="row">
+                      <form action={markPOAction}>
+                        <input type="hidden" name="id" value={p.id} />
+                        <input type="hidden" name="what" value="whatsapp" />
+                        <input type="hidden" name="back" value="/purchasing" />
+                        <OpenAndMark className="whatsapp" href={waLink(p.supplier_whatsapp || p.supplier_phone, text)}>Send on WhatsApp</OpenAndMark>
+                      </form>
+                      <Mark id={p.id} what="unpaid">Not paid yet</Mark>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

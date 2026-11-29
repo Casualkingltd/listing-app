@@ -16,7 +16,9 @@ Rules:
 - Do not mention the supplier, its website, prices from the page, or shipping times.
 - If the page is a listing from a marketplace or a branded shop, do not copy brand names you are not sure the seller can use; add a needs_checking note instead.
 - Respect every length limit given in the field descriptions. Count carefully.
-- The seller's notes and instructions win over the page text when they conflict.`;
+- The seller's notes and instructions win over the page text when they conflict.
+- Channel instructions apply only to that channel's listing. Category instructions apply to all of them. Where they conflict, the channel instructions win for that channel.
+- Never write shipping, postage or returns terms into a listing; those come from each account's own settings.`;
 
 export type GenerateInput = {
   sku: string;
@@ -25,6 +27,14 @@ export type GenerateInput = {
   sourceUrl?: string | null;
   notes?: string | null;
   sellPrice?: number | null;
+  /** Master category instructions, for every channel. */
+  categoryText?: string;
+  /** Instructions per channel key. */
+  channelText?: Record<string, string>;
+  /** Channels the seller added; each gets an entry in custom_channels. */
+  customChannels?: { key: string; label: string; titleLimit?: number | null }[];
+  /** Variant options, e.g. Size: S, M, L. */
+  variantText?: string;
 };
 
 export async function generateListings(input: GenerateInput): Promise<Generation> {
@@ -45,6 +55,14 @@ export async function generateListings(input: GenerateInput): Promise<Generation
     input.sellPrice ? `Seller's selling price: £${input.sellPrice}` : null,
     input.sourceUrl ? `Source link: ${input.sourceUrl}` : null,
     input.notes ? `SELLER NOTES AND INSTRUCTIONS:\n${input.notes}` : null,
+    input.categoryText ? `CATEGORY INSTRUCTIONS (apply to every channel):\n${input.categoryText}` : null,
+    ...Object.entries(input.channelText ?? {}).map(([k, t]) => `INSTRUCTIONS FOR THE ${k.toUpperCase()} LISTING ONLY:\n${t}`),
+    input.variantText
+      ? `VARIATIONS: this product is sold in several variations (${input.variantText}). Write titles and descriptions that cover the whole range; do not name a single size or colour as if it were the only one. Do not put the varying details in item specifics or attributes.`
+      : null,
+    input.customChannels?.length
+      ? `EXTRA CHANNELS: also write one custom_channels entry for each of these: ${input.customChannels.map((c) => `${c.key} (${c.label}${c.titleLimit ? `, title max ${c.titleLimit} characters` : ""})`).join("; ")}.`
+      : "No extra channels: return custom_channels as an empty list.",
     input.sourceText ? `SOURCE PAGE CONTENT:\n${input.sourceText}` : null,
     input.images.length ? `${Math.min(input.images.length, MAX_IMAGES)} product photo(s) attached above.` : "No photos attached.",
     "Write the master record and every channel listing.",

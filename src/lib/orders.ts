@@ -187,6 +187,16 @@ export function cancelOrder(orderId: number, userId?: number) {
   })();
 }
 
+/** Removes an order from every list. Stock comes back unless it was already shipped or cancelled.
+ *  The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back. */
+export function deleteOrder(orderId: number, userId?: number) {
+  const d = db();
+  const o = d.prepare(`SELECT status FROM orders WHERE id = ?`).get(orderId) as { status: string } | undefined;
+  if (!o || o.status === "deleted") return;
+  if (o.status !== "shipped" && o.status !== "cancelled") cancelOrder(orderId, userId);
+  d.prepare(`UPDATE orders SET status = 'deleted', shipping_batch_id = NULL WHERE id = ?`).run(orderId);
+}
+
 // ---------- Tracking ----------
 
 export type TrackingResult = { updated: number; notFound: string[]; missing: string[] };

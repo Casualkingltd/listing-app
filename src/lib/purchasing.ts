@@ -52,7 +52,9 @@ export function createPurchaseOrder(supplierId: number): number | null {
   const poNumber = n ? `${base}-${n + 1}` : base;
   let id = 0;
   d.transaction(() => {
-    id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number) VALUES (?, ?)`).run(supplierId, poNumber).lastInsertRowid);
+    const sup = d.prepare(`SELECT fulfilment FROM suppliers WHERE id = ?`).get(supplierId) as { fulfilment: string | null } | undefined;
+    const ful = sup?.fulfilment === "delivery" ? "delivery" : "collection";
+    id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number, fulfilment) VALUES (?, ?, ?)`).run(supplierId, poNumber, ful).lastInsertRowid);
     const ins = d.prepare(
       `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
@@ -74,13 +76,21 @@ export type PO = {
   supplier_id: number;
   supplier_name: string;
   supplier_email: string | null;
+  supplier_whatsapp: string | null;
+  supplier_phone: string | null;
+  send_via: string;
+  webstore_url: string | null;
+  fulfilment: string;
+  whatsapp_sent_at: string | null;
+  paid_at: string | null;
+  collected_at: string | null;
 };
 export type POLine = { id: number; product_id: number | null; sku: string; supplier_sku: string | null; title: string | null; stock_location: string | null; qty: number; unit_cost: number | null; received_qty: number };
 
 export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   const po = db()
     .prepare(
-      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email FROM purchase_orders po
+      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url FROM purchase_orders po
        JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`,
     )
     .get(id) as PO | undefined;
@@ -92,7 +102,7 @@ export function getPO(id: number): (PO & { lines: POLine[] }) | null {
 export function listPOs(limit = 100): (PO & { line_count: number; units: number })[] {
   return db()
     .prepare(
-      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email,
+      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url,
          (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id) AS line_count,
          (SELECT COALESCE(SUM(qty), 0) FROM po_lines WHERE po_id = po.id) AS units
        FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
@@ -130,11 +140,13 @@ export function renderTemplate(text: string, po: PO & { lines: POLine[] }, conta
     total_units: String(po.lines.reduce((a, l) => a + l.qty, 0)),
     line_count: String(po.lines.length),
     date: ukNow().date.split("-").reverse().join("/"),
+    vat_number: s.vat_number,
+    fulfilment: po.fulfilment === "delivery" ? "for delivery" : "for collection",
   };
   return text.replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
 }
 
-export const PLACEHOLDERS = ["{supplier_name}", "{contact_name}", "{po_number}", "{business_name}", "{business_phone}", "{total_units}", "{line_count}", "{date}"];
+export const PLACEHOLDERS = ["{supplier_name}", "{contact_name}", "{po_number}", "{business_name}", "{business_phone}", "{total_units}", "{line_count}", "{date}", "{fulfilment}", "{vat_number}"];
 
 /** The template a supplier uses by default (falls back to the first one). */
 export function supplierTemplate(supplierId: number): Template | null {
@@ -167,8 +179,11 @@ export async function emailPurchaseOrder(id: number, opts: { subject?: string; m
 <p><strong>Purchase order ${esc(po.po_number)}</strong></p>
 <table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse">
 <tr><th>Your code</th><th>Our SKU</th><th>Description</th><th>Qty</th></tr>${rows}</table>
-${s.business_address ? `<p>Deliver to:<br>${esc(s.business_address).replace(/\n/g, "<br>")}</p>` : ""}`;
-  const text = `${message}\n\nPurchase order ${po.po_number}\n${po.lines.map((l) => `${l.supplier_sku ?? ""}\t${l.sku}\t${l.title ?? ""}\tx${l.qty}`).join("\n")}`;
+${po.fulfilment === "delivery"
+    ? s.business_address ? `<p><strong>Please deliver to:</strong><br>${esc(s.business_address).replace(/\n/g, "<br>")}</p>` : "<p><strong>Please deliver.</strong></p>"
+    : "<p><strong>We will collect this order. Please let us know when it is ready.</strong></p>"}
+${s.vat_number ? `<p>Our VAT number: ${esc(s.vat_number)}</p>` : ""}`;
+  const text = `${message}\n\nPurchase order ${po.po_number}\n${po.lines.map((l) => `${l.supplier_sku ?? ""}\t${l.sku}\t${l.title ?? ""}\tx${l.qty}`).join("\n")}\n\n${po.fulfilment === "delivery" ? "Please deliver." : "We will collect this order."}${s.vat_number ? `\nOur VAT number: ${s.vat_number}` : ""}`;
   try {
     await sendEmail({
       to: po.supplier_email,
@@ -188,11 +203,12 @@ ${s.business_address ? `<p>Deliver to:<br>${esc(s.business_address).replace(/\n/
 /** For suppliers set to "send straight away": order any shortfall now. */
 export async function sendInstantOrders(): Promise<number[]> {
   const ids: number[] = [];
-  const sups = db().prepare(`SELECT id FROM suppliers WHERE order_mode = 'instant'`).all() as { id: number }[];
+  const sups = db().prepare(`SELECT id, send_via FROM suppliers WHERE order_mode = 'instant'`).all() as { id: number; send_via: string }[];
   for (const s of sups) {
     const id = createPurchaseOrder(s.id);
     if (!id) continue;
     ids.push(id);
+    if (!sendsByEmail(s.send_via)) continue; // WhatsApp and webstore orders wait in the "ready to send" list
     try {
       await emailPurchaseOrder(id);
     } catch {
@@ -221,4 +237,66 @@ export function receivePO(id: number, received: Record<number, number>, userId?:
 
 export function cancelPO(id: number) {
   db().prepare(`UPDATE purchase_orders SET status = 'cancelled' WHERE id = ? AND status = 'open'`).run(id);
+}
+
+export const sendsByEmail = (via: string | null | undefined) => !via || via === "email" || via === "both";
+
+/** International number for wa.me links: UK 07... becomes 447... */
+export function waNumber(n: string | null | undefined) {
+  let d = String(n ?? "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.slice(1);
+  else if (d.startsWith("00")) d = d.slice(2);
+  else if (d.startsWith("0")) d = "44" + d.slice(1);
+  return d.length >= 10 ? d : null;
+}
+
+/** WhatsApp message text for a PO: the message, then the item list. */
+export function whatsappText(po: PO & { lines: POLine[] }, message: string, note?: string) {
+  const s = getSettings();
+  const lines = po.lines.map((l) => `• ${l.qty} x ${l.supplier_sku ? l.supplier_sku + " " : ""}${l.title ?? l.sku}`).join("\n");
+  return [
+    message.trim(),
+    "",
+    `*Purchase order ${po.po_number}*`,
+    lines,
+    "",
+    note ?? (po.fulfilment === "delivery" ? "Please deliver." : "We will collect. Please notify us when it is ready to collect."),
+    s.vat_number ? `VAT no. ${s.vat_number}` : "",
+  ].filter((x, i, a) => x !== "" || a[i - 1] !== "").join("\n").trim();
+}
+
+export function waLink(number: string | null | undefined, text: string) {
+  const n = waNumber(number);
+  return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+/** Open POs sorted into the three piles shown on the Purchase orders page. */
+export function poQueues() {
+  const open = listPOs(500).filter((p) => p.status === "open");
+  return {
+    toSend: open.filter((p) => p.send_via !== "webstore" && p.email_status !== "sent" && !p.whatsapp_sent_at),
+    toPay: open.filter((p) => p.send_via === "webstore" && !p.paid_at),
+    paidToNotify: open.filter((p) => p.send_via === "webstore" && p.paid_at && !p.whatsapp_sent_at),
+    toCollect: open.filter((p) => p.fulfilment !== "delivery" && (p.email_status === "sent" || p.whatsapp_sent_at || p.paid_at)),
+  };
+}
+
+export function markPO(id: number, what: "whatsapp" | "paid" | "unpaid" | "fulfilment", value?: string) {
+  const d = db();
+  if (what === "whatsapp") d.prepare(`UPDATE purchase_orders SET whatsapp_sent_at = datetime('now') WHERE id = ?`).run(id);
+  if (what === "paid") d.prepare(`UPDATE purchase_orders SET paid_at = datetime('now') WHERE id = ?`).run(id);
+  if (what === "unpaid") d.prepare(`UPDATE purchase_orders SET paid_at = NULL WHERE id = ?`).run(id);
+  if (what === "fulfilment") d.prepare(`UPDATE purchase_orders SET fulfilment = ? WHERE id = ?`).run(value === "delivery" ? "delivery" : "collection", id);
+}
+
+/** Emails the PO if this supplier takes orders by email; WhatsApp and webstore POs wait for a button press. */
+export async function autoSend(id: number): Promise<"emailed" | "waiting" | "failed"> {
+  const po = getPO(id);
+  if (!po || !sendsByEmail(po.send_via)) return "waiting";
+  try {
+    await emailPurchaseOrder(id);
+    return "emailed";
+  } catch {
+    return "failed";
+  }
 }

@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
-import { CHANNELS, listingKeyFor, marketplaceLabel } from "@/lib/channels";
+import { listingKeyFor, marketplaceLabel } from "@/lib/channels";
+import { listingChannels } from "@/lib/prompts";
 import { listAccounts } from "@/lib/products";
 
 export const dynamic = "force-dynamic";
@@ -12,11 +13,11 @@ export default function ExportPage() {
   return (
     <>
       <h1>Export listings</h1>
-      <p className="muted">Download a spreadsheet (CSV) for any channel, to upload through that channel's bulk upload tool. Direct publishing to eBay and Amazon is coming next.</p>
+      <p className="muted">Download a spreadsheet (CSV) for any channel, to upload through that channel's bulk upload tool. Connected eBay, Etsy and Amazon accounts can also publish directly from the product page.</p>
       <table>
         <thead><tr><th>Channel</th><th>Approved</th><th>All</th><th></th></tr></thead>
         <tbody>
-          {CHANNELS.map((c) => (
+          {listingChannels().map((c) => (
             <tr key={c.key}>
               <td>{c.label}</td>
               <td>{count(c.key, "approved")}</td>

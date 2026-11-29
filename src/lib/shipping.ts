@@ -53,7 +53,7 @@ export function listOrders(filter: { status?: string; batch?: number; q?: string
   if (filter.status) {
     where.push(`o.status = ?`);
     args.push(filter.status);
-  }
+  } else where.push(`o.status != 'deleted'`);
   if (filter.batch) {
     where.push(`o.shipping_batch_id = ?`);
     args.push(filter.batch);

@@ -10,9 +10,42 @@ export function SupplierForm({ s }: { s?: Supplier }) {
       {s && <input type="hidden" name="id" value={s.id} />}
       <div className="grid2">
         <label>Supplier name<input name="name" defaultValue={s?.name} required /></label>
+        <label className="required">
+          Short code for SKUs
+          <input name="short_code" defaultValue={s?.short_code ?? ""} placeholder="e.g. SW for Socks World" maxLength={8} style={{ textTransform: "uppercase" }} />
+          <span className="hint">New products from this supplier get SKUs like SW-Hoodie001. Left empty, it is made from the name&apos;s initials. Existing products keep their SKUs.</span>
+        </label>
         <label>Contact person<input name="contact_name" defaultValue={s?.contact_name ?? ""} /></label>
         <label>Email for purchase orders<input type="email" name="email" defaultValue={s?.email ?? ""} /></label>
         <label>Phone<input name="phone" defaultValue={s?.phone ?? ""} /></label>
+        <label>
+          WhatsApp number
+          <input name="whatsapp" defaultValue={s?.whatsapp ?? ""} placeholder="e.g. 07700 900123" />
+          <span className="hint">Used for the Send on WhatsApp buttons.</span>
+        </label>
+        <label>
+          How to send orders
+          <select name="send_via" defaultValue={s?.send_via ?? "email"}>
+            <option value="email">Email</option>
+            <option value="whatsapp">WhatsApp</option>
+            <option value="both">Email and WhatsApp</option>
+            <option value="webstore">I order and pay on their website</option>
+          </select>
+          <span className="hint">Email goes automatically. WhatsApp and website orders wait in the Ready to send list for you to press send.</span>
+        </label>
+        <label>
+          Their website (for ordering)
+          <input type="url" name="webstore_url" defaultValue={s?.webstore_url ?? ""} placeholder="https://..." />
+          <span className="hint">The app does not store your login. It opens the site with the order list ready.</span>
+        </label>
+        <label>
+          Collection or delivery
+          <select name="fulfilment" defaultValue={s?.fulfilment ?? "collection"}>
+            <option value="collection">I collect (default)</option>
+            <option value="delivery">They deliver</option>
+          </select>
+          <span className="hint">You can change it on any single order.</span>
+        </label>
         <label>
           Daily order cut-off time
           <input type="time" name="cutoff_time" defaultValue={s?.cutoff_time ?? ""} />

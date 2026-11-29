@@ -198,7 +198,7 @@ const presetHash = (p: Preset) => crypto.createHash("sha1").update(JSON.stringif
 
 /** Returns the channel version from the cache, making it if needed. */
 export async function channelImage(channel: string, name: string): Promise<Buffer> {
-  const p = getPresets()[channel];
+  const p = getPresets()[channel.startsWith("c_") ? "other" : channel];
   if (!p) throw new Error("Unknown channel");
   const safe = path.basename(name);
   // Original photo when the channel's processing is off, or the product is set to keep originals.

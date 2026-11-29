@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { itemsFor, listOrders } from "@/lib/shipping";
-import { allShortfalls, getPO } from "@/lib/purchasing";
+import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
 import { getSettings } from "@/lib/settings";
 import { PrintButton } from "./PrintButton";
 
@@ -59,7 +59,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
   if (type === "picklist" || type === "packing") {
     const batch = Number(sp.batch) || undefined;
     const orders = batch ? listOrders({ batch }) : listOrders({ status: "new" });
-    const live = orders.filter((o) => o.status !== "cancelled");
+    const live = orders.filter((o) => o.status !== "cancelled" && o.status !== "deleted");
     const items = itemsFor(live.map((o) => o.id));
     if (type === "picklist") {
       title = `Pick list${batch ? `, shipping file ${batch}` : ", orders to ship"}`;
@@ -93,7 +93,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
               ))}
             </tbody>
           </table>
-          {s.business_name && <p className="muted">Thank you for your order. {s.business_name}</p>}
+          {s.business_name && <p className="muted">Thank you for your order. {s.business_name}{s.vat_number ? ` · VAT no. ${s.vat_number}` : ""}</p>}
         </section>
       ));
     }
@@ -109,6 +109,19 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       .prepare(`SELECT p.sku, p.title, p.stock_location, p.stock_qty, s.name AS supplier FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id`)
       .all() as { sku: string; title: string | null; stock_location: string | null; stock_qty: number; supplier: string | null }[];
     body = <Grouped lines={rows.map((r) => ({ sku: r.sku, title: r.title ?? "", row: r.stock_location ?? "", supplier: r.supplier ?? "", qty: r.stock_qty, extra: "Count: ____" }))} group={group} qtyLabel="In hand" />;
+  } else if (type === "collection") {
+    // One section per supplier: everything to pick up, so nothing is missed on the collection run.
+    title = "Collection run";
+    const pos = listPOs(500).filter((p) => p.status === "open" && p.fulfilment !== "delivery");
+    const lines: Line[] = [];
+    for (const p of pos) {
+      const full = getPO(p.id)!;
+      for (const l of full.lines) {
+        const left = l.qty - l.received_qty;
+        if (left > 0) lines.push({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: p.supplier_name, qty: left, extra: `${p.po_number}${l.supplier_sku ? " · " + l.supplier_sku : ""}${p.paid_at ? " · paid online" : ""}` });
+      }
+    }
+    body = lines.length ? <Grouped lines={lines} group={group === "row" ? "supplier" : group} qtyLabel="Collect" /> : <p>Nothing to collect.</p>;
   } else if (type === "po") {
     const po = getPO(Number(sp.po));
     title = po ? `Purchase order ${po.po_number}` : "Purchase order";
@@ -116,7 +129,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       <>
         <div className="spread" style={{ alignItems: "flex-start" }}>
           <div><strong>{s.business_name}</strong><br /><span style={{ whiteSpace: "pre-line" }}>{s.business_address}</span><br />{s.business_email} {s.business_phone}</div>
-          <div style={{ textAlign: "right" }}>To: <strong>{po.supplier_name}</strong><br />{po.supplier_email}<br />Date: {po.created_at.slice(0, 10)}</div>
+          <div style={{ textAlign: "right" }}>To: <strong>{po.supplier_name}</strong><br />{po.supplier_email}<br />Date: {po.created_at.slice(0, 10)}<br /><strong>{po.fulfilment === "delivery" ? "For delivery" : "For collection"}</strong>{s.vat_number && <><br />Our VAT no. {s.vat_number}</>}</div>
         </div>
         <Grouped lines={po.lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: po.supplier_name, qty: l.qty, extra: l.supplier_sku ?? "" }))} group={group === "row" ? "supplier" : group} qtyLabel="Qty" />
       </>

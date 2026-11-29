@@ -213,6 +213,45 @@ const MIGRATIONS: string[] = [
      ok INTEGER NOT NULL DEFAULT 1,
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  `ALTER TABLE suppliers ADD COLUMN short_code TEXT;
+   ALTER TABLE suppliers ADD COLUMN whatsapp TEXT;
+   ALTER TABLE suppliers ADD COLUMN send_via TEXT NOT NULL DEFAULT 'email';
+   ALTER TABLE suppliers ADD COLUMN webstore_url TEXT;
+   ALTER TABLE suppliers ADD COLUMN fulfilment TEXT NOT NULL DEFAULT 'collection';
+   ALTER TABLE purchase_orders ADD COLUMN fulfilment TEXT NOT NULL DEFAULT 'collection';
+   ALTER TABLE purchase_orders ADD COLUMN whatsapp_sent_at TEXT;
+   ALTER TABLE purchase_orders ADD COLUMN paid_at TEXT;
+   ALTER TABLE purchase_orders ADD COLUMN collected_at TEXT;`,
+  `CREATE TABLE prompts (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     kind TEXT NOT NULL,            -- 'channel' or 'category'
+     channel TEXT,                  -- listing key for channel prompts
+     name TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     defaults TEXT,                 -- JSON of fixed values
+     required TEXT,                 -- JSON list of details that must be filled
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE custom_channels (
+     key TEXT PRIMARY KEY,
+     label TEXT NOT NULL,
+     title_limit INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   ALTER TABLE products ADD COLUMN prompt_choice TEXT;
+   ALTER TABLE products ADD COLUMN channel_main TEXT;
+   ALTER TABLE products ADD COLUMN parent_id INTEGER REFERENCES products(id) ON DELETE CASCADE;
+   ALTER TABLE products ADD COLUMN variant TEXT;
+   CREATE INDEX products_parent ON products(parent_id);
+   ALTER TABLE listing_targets ADD COLUMN pushed_sig TEXT;
+   INSERT INTO prompts (kind, channel, name, body, defaults) VALUES
+     ('channel', 'ebay', 'Standard eBay', 'Write for eBay UK buyers. Lead the title with the words buyers search for. Fill as many item specifics as the sources support.', '{"main_photo":"hero"}'),
+     ('channel', 'amazon', 'Standard Amazon', 'Follow Amazon UK style rules strictly: no promotional words, no emojis, no prices in the text.', '{"main_photo":"white"}'),
+     ('channel', 'etsy', 'Standard Etsy', 'Warm, descriptive tone. Use all 13 tags.', '{"main_photo":"hero"}'),
+     ('channel', 'tiktok', 'Standard TikTok Shop', 'Short, punchy, easy to read on a phone.', '{"main_photo":"white"}'),
+     ('channel', 'other', 'Standard OnBuy / Temu', 'Plain, factual listing.', '{"main_photo":"white"}'),
+     ('category', NULL, 'General', 'No special rules for this category.', NULL);`,
 ];
 
 function migrate(db: Database.Database) {
@@ -245,6 +284,11 @@ export type Supplier = {
   notes: string | null;
   template_id: number | null;
   order_mode: string;
+  short_code: string | null;
+  whatsapp: string | null;
+  send_via: string; // email | whatsapp | both | webstore
+  webstore_url: string | null;
+  fulfilment: string; // collection | delivery
 };
 
 export type ProductRow = {
@@ -259,6 +303,11 @@ export type ProductRow = {
   stock_location: string | null;
   weight_g: number | null;
   photo_mode: string;
+  prompt_choice: string | null;
+  created_by: number | null;
+  channel_main: string | null;
+  parent_id: number | null;
+  variant: string | null;
   source_url: string | null;
   source_text: string | null;
   notes: string | null;

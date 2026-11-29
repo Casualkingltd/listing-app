@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { saveListing } from "@/app/actions";
-import { CHANNELS, LIMITS, sizeOf } from "@/lib/channels";
+import { LIMITS, sizeOf } from "@/lib/channels";
 
 type Data = Record<string, unknown>;
 type NV = { name: string; value: string };
@@ -42,13 +42,18 @@ function fromText(original: unknown, text: string): unknown {
   return text;
 }
 
-function ChannelForm({ productId, channel, data, status }: { productId: number; channel: string; data: Data; status: string }) {
+function ChannelForm({ productId, channel, data, status, titleLimit, required }: { productId: number; channel: string; data: Data; status: string; titleLimit?: number | null; required: string[] }) {
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toText(v)])),
   );
   const [saved, setSaved] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const limits = LIMITS[channel] || {};
+  const limits: Record<string, [number, "chars" | "bytes"]> = channel.startsWith("c_") ? { ...LIMITS.other, ...(titleLimit ? { title: [titleLimit, "chars"] } : {}) } : LIMITS[channel] || {};
+  const nvKey = Object.keys(data).find((k) => isNV(data[k]));
+  const filled = new Set(
+    (values[nvKey ?? ""] ?? "").split("\n").map((l) => l.split(":")).filter(([, v]) => v && v.trim() && !/does not apply|unknown/i.test(v)).map(([n]) => n.trim().toLowerCase()),
+  );
+  const missing = nvKey ? required.filter((r) => !filled.has(r.toLowerCase())) : [];
 
   const problems = Object.entries(limits)
     .filter(([k, [max, unit]]) => sizeOf(values[k] || "", unit) > max)
@@ -82,6 +87,7 @@ function ChannelForm({ productId, channel, data, status }: { productId: number; 
           </label>
         );
       })}
+      {missing.length > 0 && <p className="warn">Required details still empty: <strong>{missing.join(", ")}</strong>. Add them as &quot;Name: value&quot; lines above.</p>}
       {problems.length > 0 && <p className="warn">Too long for this channel: {problems.join(", ")}. Shorten before approving.</p>}
       <div className="row">
         <button type="button" className="secondary" disabled={pending} onClick={() => save("draft")}>Save changes</button>
@@ -93,8 +99,18 @@ function ChannelForm({ productId, channel, data, status }: { productId: number; 
   );
 }
 
-export function ListingEditor({ productId, listings }: { productId: number; listings: Record<string, { data: Data; status: string; updated_at: string }> }) {
-  const available = CHANNELS.filter((c) => listings[c.key]);
+export function ListingEditor({
+  productId,
+  listings,
+  channels,
+  required = [],
+}: {
+  productId: number;
+  listings: Record<string, { data: Data; status: string; updated_at: string }>;
+  channels: { key: string; label: string; titleLimit?: number | null }[];
+  required?: string[];
+}) {
+  const available = channels.filter((c) => listings[c.key]);
   const [tab, setTab] = useState<string>(available[0]?.key ?? "ebay");
   if (!available.length) return <p className="muted">No listings yet.</p>;
   const current = listings[tab];
@@ -107,7 +123,7 @@ export function ListingEditor({ productId, listings }: { productId: number; list
           </button>
         ))}
       </div>
-      {current && <ChannelForm key={`${tab}-${current.updated_at}`} productId={productId} channel={tab} data={current.data} status={current.status} />}
+      {current && <ChannelForm key={`${tab}-${current.updated_at}`} productId={productId} channel={tab} data={current.data} status={current.status} titleLimit={available.find((c) => c.key === tab)?.titleLimit} required={required} />}
     </div>
   );
 }

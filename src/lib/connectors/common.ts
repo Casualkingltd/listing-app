@@ -81,6 +81,8 @@ export type PublishInput = {
   imageUrls: string[];
   offerId?: string | null;
   externalId?: string | null;
+  /** Variations, when the product has them. */
+  variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string> }[];
 };
 
 export type PublishResult = { externalId: string; offerId?: string; url?: string };
