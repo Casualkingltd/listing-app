@@ -154,7 +154,15 @@ export default async function ProductPage({
         <h2 style={{ marginTop: 0 }}>Where to list it</h2>
         <input type="hidden" name="id" value={p.id} />
         <AccountPicker key={Object.keys(targets).join(",")} accounts={accounts} selected={Object.keys(targets).map(Number)} />
-        <p className="hint">Each account uses the listing for its marketplace above. Publishing straight to eBay and Amazon accounts is coming next; for now use Export.</p>
+        {Object.keys(targets).length > 0 && (
+          <div className="row">
+            <span className="hint">Change settings for one account (price, brand, title...):</span>
+            {accounts.filter((a) => targets[a.id]).map((a) => (
+              <a key={a.id} className="button secondary" style={{ padding: "4px 10px" }} href={`/products/${p.id}/account/${a.id}`}>{a.name}</a>
+            ))}
+          </div>
+        )}
+        <p className="hint">Each account uses the listing for its marketplace above, plus that account&apos;s default settings. Publishing straight to eBay and Amazon accounts is coming next; for now use Export.</p>
         <div><SubmitButton className="secondary" pending="Saving...">Save accounts</SubmitButton></div>
       </form>
 

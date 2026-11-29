@@ -266,3 +266,25 @@ export async function setPhotoModeAction(f: FormData) {
   db().prepare(`UPDATE products SET photo_mode = ? WHERE id = ?`).run(mode, id);
   revalidatePath(`/products/${id}`);
 }
+
+// ---------- Account default settings ----------
+
+export async function saveAccountSettingsAction(f: FormData) {
+  await requireUser();
+  const { readSettingsForm } = await import("@/lib/accountSettings");
+  const id = Number(f.get("id"));
+  db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(readSettingsForm(f)), id);
+  redirect(`/accounts/${id}?saved=1`);
+}
+
+export async function saveTargetOverridesAction(f: FormData) {
+  await requireUser();
+  const { readSettingsForm } = await import("@/lib/accountSettings");
+  const pid = Number(f.get("product_id"));
+  const aid = Number(f.get("account_id"));
+  const o = JSON.stringify(readSettingsForm(f, ["price", "title"]));
+  db()
+    .prepare(`INSERT INTO listing_targets (product_id, account_id, overrides) VALUES (?, ?, ?) ON CONFLICT(product_id, account_id) DO UPDATE SET overrides = excluded.overrides`)
+    .run(pid, aid, o);
+  revalidatePath(`/products/${pid}/account/${aid}`);
+}

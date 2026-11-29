@@ -37,6 +37,7 @@ export default function AccountsPage() {
                       <input type="checkbox" name="active" defaultChecked={!!a.active} style={{ width: "auto" }} /> In use
                     </label>
                     <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
+                    <a className="button secondary" href={`/accounts/${a.id}`}>Default settings</a>
                     <button className="secondary" formAction={deleteAccount} title={`Remove ${marketplaceLabel(a.channel)} account`}>Remove</button>
                   </form>
                 </td>

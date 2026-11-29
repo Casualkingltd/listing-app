@@ -18,6 +18,8 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Printing: pick lists, packing slips, POs, stock lists grouped by SKU, supplier, item or stockroom row.
 - Supplier messages: editable templates (standard, collection today, urgent) with placeholders; a default per supplier, changeable per PO.
 - Local suppliers: set to "straight away" and their PO is emailed as soon as orders are imported.
+- Account defaults: each selling account has its own brand, price markup and rounding, condition, dispatch time, postage/returns/payment policies, location, VAT, category, title prefix/suffix and description header/footer. Any of them (plus price and title) can be changed for one product on one account. Per-account exports apply them.
+- Photos: channel-ready versions (enhance, sharpen, white background, size, file limit), on/off per channel and per product.
 - Couriers: Click & Drop, Evri, DPD, Parcelforce and any other, each with its own editable CSV column layout; rules pick the courier by account, weight, value or postcode; change per order.
 
 ## Coming next

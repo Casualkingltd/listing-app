@@ -195,6 +195,8 @@ const MIGRATIONS: string[] = [
    );
    ALTER TABLE orders ADD COLUMN courier_id INTEGER REFERENCES couriers(id) ON DELETE SET NULL;`,
   `ALTER TABLE products ADD COLUMN photo_mode TEXT NOT NULL DEFAULT 'auto';`,
+  `ALTER TABLE accounts ADD COLUMN defaults TEXT;
+   ALTER TABLE listing_targets ADD COLUMN overrides TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
