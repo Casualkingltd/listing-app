@@ -1,0 +1,147 @@
+import { notFound } from "next/navigation";
+import { getListings, getProduct, getTargets, listSuppliers } from "@/lib/products";
+import { accountOptions } from "@/lib/pickers";
+import { AccountPicker } from "@/components/AccountPicker";
+import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
+import { SubmitButton } from "@/components/SubmitButton";
+import { ListingEditor } from "./ListingEditor";
+
+export const dynamic = "force-dynamic";
+
+export default async function ProductPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ error?: string }>;
+}) {
+  const { id } = await params;
+  const { error } = await searchParams;
+  const p = getProduct(Number(id));
+  if (!p) notFound();
+  const suppliers = listSuppliers();
+  const listings = Object.fromEntries(
+    Object.entries(getListings(p.id)).map(([k, l]) => [k, { data: l.parsed, status: l.status, updated_at: l.updated_at }]),
+  );
+  const m = p.master;
+  const targets = getTargets(p.id);
+  const accounts = accountOptions().map((a) => ({ ...a, status: targets[a.id]?.status }));
+
+  return (
+    <>
+      <div className="spread">
+        <h1>{p.title || p.sku}</h1>
+        <span className={`badge ${p.status}`}>{p.status}</span>
+      </div>
+      {error && <p className="warn">{error}</p>}
+      {p.ai_error && <p className="warn">{p.ai_error}</p>}
+
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>Photos</h2>
+        <div className="photos">
+          {p.images.map((img) => (
+            <form key={img} action={removePhoto} style={{ position: "relative" }}>
+              <input type="hidden" name="id" value={p.id} />
+              <input type="hidden" name="name" value={img} />
+              <a href={`/files/${img}`} target="_blank"><img src={`/files/${img}`} alt="" /></a>
+              <button className="secondary" style={{ position: "absolute", top: 4, right: 4, padding: "0 7px" }} title="Remove photo">×</button>
+            </form>
+          ))}
+          {!p.images.length && <p className="muted">No photos.</p>}
+        </div>
+        <form action={addPhotos} className="row" style={{ marginTop: 10 }}>
+          <input type="hidden" name="id" value={p.id} />
+          <input type="file" name="photos" accept="image/*" multiple style={{ width: "auto" }} />
+          <SubmitButton className="secondary" pending="Uploading...">Add photos</SubmitButton>
+        </form>
+      </div>
+
+      <form action={updateProduct} className="card stack">
+        <h2 style={{ marginTop: 0 }}>Product details</h2>
+        <input type="hidden" name="id" value={p.id} />
+        <div className="grid2">
+          <label>SKU<input name="sku" defaultValue={p.sku} required /></label>
+          <label>Title (your own reference)<input name="title" defaultValue={p.title ?? ""} /></label>
+          <label>
+            Supplier
+            <select name="supplier_id" defaultValue={p.supplier_id ?? ""}>
+              <option value="">None</option>
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>
+          <label>Supplier's code<input name="supplier_sku" defaultValue={p.supplier_sku ?? ""} /></label>
+          <label>Cost price (£)<input name="cost_price" defaultValue={p.cost_price ?? ""} /></label>
+          <label>Selling price (£)<input name="sell_price" defaultValue={p.sell_price ?? ""} /></label>
+          <label>Stock in hand<input name="stock_qty" defaultValue={p.stock_qty} /></label>
+          <label>Stockroom row<input name="stock_location" defaultValue={p.stock_location ?? ""} placeholder="e.g. Row 4" /></label>
+        </div>
+        <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
+      </form>
+
+      {m && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Master product record</h2>
+          {m.needs_checking.length > 0 && (
+            <div className="warn" style={{ marginBottom: 12 }}>
+              <strong>Check before publishing:</strong>
+              <ul className="plain">{m.needs_checking.map((n, i) => <li key={i}>{n}</li>)}</ul>
+            </div>
+          )}
+          <p>{m.summary}</p>
+          <div className="grid2">
+            <div>
+              <h3>Key features</h3>
+              <ul className="plain">{m.key_features.map((f, i) => <li key={i}>{f}</li>)}</ul>
+              {m.package_contents.length > 0 && (
+                <>
+                  <h3>In the box</h3>
+                  <ul className="plain">{m.package_contents.map((f, i) => <li key={i}>{f}</li>)}</ul>
+                </>
+              )}
+            </div>
+            <div>
+              <h3>Specifications</h3>
+              <table>
+                <tbody>
+                  {[["Brand", m.brand], ["MPN", m.mpn], ["Barcode", m.gtin], ["Condition", m.condition], ...m.specifications.map((s) => [s.name, s.value])]
+                    .filter(([, v]) => v)
+                    .map(([k, v], i) => <tr key={i}><th>{k}</th><td>{v}</td></tr>)}
+                </tbody>
+              </table>
+              {m.suggested_price_gbp != null && <p className="muted">AI price idea: £{m.suggested_price_gbp.toFixed(2)}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>Channel listings</h2>
+        <ListingEditor productId={p.id} listings={listings} />
+      </div>
+
+      <form action={setTargets} className="card stack">
+        <h2 style={{ marginTop: 0 }}>Where to list it</h2>
+        <input type="hidden" name="id" value={p.id} />
+        <AccountPicker key={Object.keys(targets).join(",")} accounts={accounts} selected={Object.keys(targets).map(Number)} />
+        <p className="hint">Each account uses the listing for its marketplace above. Publishing straight to eBay and Amazon accounts is coming next; for now use Export.</p>
+        <div><SubmitButton className="secondary" pending="Saving...">Save accounts</SubmitButton></div>
+      </form>
+
+      <form action={regenerate} className="card stack">
+        <h2 style={{ marginTop: 0 }}>Rewrite with AI</h2>
+        <input type="hidden" name="id" value={p.id} />
+        <label>
+          Notes and instructions
+          <textarea name="notes" rows={5} defaultValue={p.notes ?? ""} />
+          <span className="hint">Change these, then rewrite. This replaces the channel listings above, including your edits.</span>
+        </label>
+        <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>
+      </form>
+
+      <form action={deleteProduct}>
+        <input type="hidden" name="id" value={p.id} />
+        <button className="danger" type="submit">Delete product</button>
+      </form>
+    </>
+  );
+}
