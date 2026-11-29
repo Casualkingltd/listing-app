@@ -11,17 +11,19 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Stock in hand and stockroom row for each SKU.
 - Selling accounts: any number per marketplace, each with an owner. Choose which accounts each product goes to.
 - CSV export per channel or per account.
+- Orders: import CSV from Click & Drop, eBay, Amazon, Etsy or any channel (column names are recognised automatically; re-imports are skipped). Each sale reduces stock.
+- Stock: one count per SKU, adjustments and stock counts, stock files per account.
+- Purchase orders: at each supplier's cut-off the shortfall (sold beyond stock, minus open POs) becomes a PO and is emailed. Book goods in to add stock.
+- Shipping: at the dispatch cut-off, new orders go into a Click & Drop CSV. Upload the tracking file back; download tracking files per account.
+- Printing: pick lists, packing slips, POs, stock lists grouped by SKU, supplier, item or stockroom row.
 
 ## Coming next
 
-1. Connect eBay accounts and publish directly.
-2. Connect Amazon accounts and publish directly.
-3. Orders and labels through Royal Mail Click & Drop.
-4. Daily purchase orders per supplier at its cut-off (shortfall only), emailed automatically.
-5. Pick lists, labels and POs printed by SKU, supplier, item or stockroom row.
+1. Connect eBay accounts: publish, stock sync, orders and tracking.
+2. Connect Amazon accounts, then Etsy.
 
 ## Running it
 
-Hosting: Railway (railway.com). Create a project from this GitHub repository, add a volume mounted at `/data`, and set the variables in `.env.example`.
+Hosting: Railway (railway.com). Create a project from this GitHub repository, add a volume mounted at `/data`, and set the variables in `.env.example`. Run a single instance: the daily jobs run inside the web server.
 
 On your own computer: Node 22, then `npm install`, `npm run build`, `npm start`.

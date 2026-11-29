@@ -88,6 +88,76 @@ const MIGRATIONS: string[] = [
    );
    ALTER TABLE products ADD COLUMN stock_location TEXT;
    ALTER TABLE products ADD COLUMN created_by INTEGER REFERENCES users(id) ON DELETE SET NULL;`,
+  `CREATE TABLE orders (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+     channel_label TEXT,
+     order_ref TEXT NOT NULL,
+     order_date TEXT NOT NULL,
+     buyer_name TEXT,
+     address1 TEXT, address2 TEXT, address3 TEXT, city TEXT, county TEXT, postcode TEXT, country TEXT,
+     phone TEXT, email TEXT,
+     shipping_service TEXT,
+     total REAL,
+     status TEXT NOT NULL DEFAULT 'new',
+     tracking_number TEXT,
+     carrier TEXT,
+     shipping_batch_id INTEGER,
+     shipped_at TEXT,
+     tracking_sent INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     UNIQUE(account_id, order_ref)
+   );
+   CREATE TABLE order_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+     product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+     sku TEXT,
+     title TEXT,
+     qty INTEGER NOT NULL,
+     price REAL
+   );
+   CREATE TABLE stock_moves (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     change INTEGER NOT NULL,
+     reason TEXT NOT NULL,
+     ref TEXT,
+     user_id INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE purchase_orders (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+     po_number TEXT NOT NULL UNIQUE,
+     status TEXT NOT NULL DEFAULT 'open',
+     email_status TEXT NOT NULL DEFAULT 'not_sent',
+     email_error TEXT,
+     sent_at TEXT,
+     received_at TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE po_lines (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     po_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+     product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+     sku TEXT NOT NULL,
+     supplier_sku TEXT,
+     title TEXT,
+     stock_location TEXT,
+     qty INTEGER NOT NULL,
+     unit_cost REAL,
+     received_qty INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE shipping_batches (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     order_count INTEGER NOT NULL DEFAULT 0,
+     auto INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+   CREATE TABLE job_runs (key TEXT PRIMARY KEY, last_date TEXT NOT NULL);
+   ALTER TABLE products ADD COLUMN weight_g INTEGER;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -130,6 +200,7 @@ export type ProductRow = {
   sell_price: number | null;
   stock_qty: number;
   stock_location: string | null;
+  weight_g: number | null;
   source_url: string | null;
   source_text: string | null;
   notes: string | null;

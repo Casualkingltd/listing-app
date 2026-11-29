@@ -12,6 +12,7 @@ import { isChannel } from "@/lib/channels";
 import { COOKIE } from "@/lib/auth";
 import { hashPassword, requireAdmin, requireUser } from "@/lib/users";
 import { MARKETPLACES } from "@/lib/channels";
+import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -117,6 +118,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   for (const a of targets) ins.run(id, a);
+  linkUnmatchedItems(id, sku);
   await runAi(id);
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
@@ -134,7 +136,7 @@ export async function regenerate(f: FormData) {
 }
 
 export async function updateProduct(f: FormData) {
-  await requireUser();
+  const user = await requireUser();
   const id = Number(f.get("id"));
   const sku = str(f, "sku");
   if (!sku) return;
@@ -143,9 +145,13 @@ export async function updateProduct(f: FormData) {
   db()
     .prepare(
       `UPDATE products SET sku = ?, title = ?, supplier_id = ?, supplier_sku = ?, cost_price = ?, sell_price = ?,
-       stock_qty = ?, stock_location = ?, updated_at = datetime('now') WHERE id = ?`,
+       stock_location = ?, weight_g = ?, updated_at = datetime('now') WHERE id = ?`,
     )
-    .run(sku, str(f, "title"), num(f, "supplier_id"), str(f, "supplier_sku"), num(f, "cost_price"), num(f, "sell_price"), num(f, "stock_qty") ?? 0, str(f, "stock_location"), id);
+    .run(sku, str(f, "title"), num(f, "supplier_id"), str(f, "supplier_sku"), num(f, "cost_price"), num(f, "sell_price"), str(f, "stock_location"), num(f, "weight_g"), id);
+  const newQty = num(f, "stock_qty");
+  const cur = (db().prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(id) as { stock_qty: number }).stock_qty;
+  if (newQty !== null && Math.round(newQty) !== cur) moveStock(id, Math.round(newQty) - cur, "stock count", null, user.id);
+  linkUnmatchedItems(id, sku);
   revalidatePath(`/products/${id}`);
   revalidatePath("/");
 }

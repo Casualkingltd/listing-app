@@ -74,6 +74,7 @@ export default async function ProductPage({
           <label>Selling price (£)<input name="sell_price" defaultValue={p.sell_price ?? ""} /></label>
           <label>Stock in hand<input name="stock_qty" defaultValue={p.stock_qty} /></label>
           <label>Stockroom row<input name="stock_location" defaultValue={p.stock_location ?? ""} placeholder="e.g. Row 4" /></label>
+          <label>Weight with packaging (g)<input name="weight_g" defaultValue={p.weight_g ?? ""} /></label>
         </div>
         <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
       </form>

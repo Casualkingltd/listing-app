@@ -1,0 +1,93 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { listBatches } from "@/lib/shipping";
+import { getSettings } from "@/lib/settings";
+import { listAccounts } from "@/lib/products";
+import { marketplaceLabel } from "@/lib/channels";
+import { createBatchAction, importTrackingAction, markTrackingSentAction } from "@/app/workflow-actions";
+import { SubmitButton } from "@/components/SubmitButton";
+
+export const dynamic = "force-dynamic";
+
+export default async function ShippingPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
+  const { msg } = await searchParams;
+  const s = getSettings();
+  const waiting = (db().prepare(`SELECT COUNT(*) n FROM orders WHERE status = 'new'`).get() as { n: number }).n;
+  const batches = listBatches();
+  const pendingTracking = db()
+    .prepare(`SELECT account_id, COUNT(*) n FROM orders WHERE status = 'shipped' AND tracking_sent = 0 AND tracking_number IS NOT NULL AND account_id IS NOT NULL GROUP BY account_id`)
+    .all() as { account_id: number; n: number }[];
+  const accounts = listAccounts();
+  return (
+    <>
+      <h1>Shipping</h1>
+      {msg && <p className="warn">{msg}</p>}
+
+      <div className="card stack">
+        <h2 style={{ marginTop: 0 }}>1. Today&apos;s shipping file</h2>
+        <p className="muted">
+          {s.shipping_auto === "1" && s.dispatch_cutoff
+            ? `Automatic: at ${s.dispatch_cutoff} each day, every order received up to then goes into a shipping file.`
+            : "Automatic shipping files are off. Set a dispatch cut-off in Settings, or create the file here."}{" "}
+          Upload the file to Royal Mail Click &amp; Drop (Import orders) or your courier to print the labels.
+        </p>
+        <form action={createBatchAction} className="row">
+          <SubmitButton pending="Creating...">Create shipping file now ({waiting} orders waiting)</SubmitButton>
+        </form>
+        {batches.length > 0 && (
+          <table>
+            <thead><tr><th>File</th><th>Created</th><th>Orders</th><th></th></tr></thead>
+            <tbody>
+              {batches.map((b) => (
+                <tr key={b.id}>
+                  <td>Shipping file {b.id}{b.auto ? <span className="muted"> (automatic)</span> : null}</td>
+                  <td>{b.created_at.slice(0, 16)}</td>
+                  <td>{b.order_count}</td>
+                  <td className="row">
+                    <a className="button" href={`/shipping/batch/${b.id}`}>Click &amp; Drop CSV</a>
+                    <Link className="button secondary" href={`/print?type=picklist&batch=${b.id}&group=row`}>Pick list</Link>
+                    <Link className="button secondary" href={`/print?type=packing&batch=${b.id}`}>Packing slips</Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <form action={importTrackingAction} className="card stack">
+        <h2 style={{ marginTop: 0 }}>2. Add tracking numbers</h2>
+        <p className="muted">After printing labels, export the shipped orders from Click &amp; Drop (or your courier) with the order reference and tracking number, and upload the file here. The orders are marked as shipped.</p>
+        <label>Tracking file (CSV)<input type="file" name="file" accept=".csv,.txt,text/csv" required /></label>
+        <div><SubmitButton pending="Reading...">Upload tracking</SubmitButton></div>
+      </form>
+
+      <div className="card stack">
+        <h2 style={{ marginTop: 0 }}>3. Send tracking to your channels</h2>
+        <p className="muted">
+          Connected accounts get tracking automatically (coming with the eBay and Amazon connections). For the others, download each account&apos;s tracking file, upload it to that marketplace, then mark it as done.
+          If your orders come into Click &amp; Drop straight from the marketplace, Click &amp; Drop already sends the tracking back.
+        </p>
+        {pendingTracking.length === 0 ? <p className="muted">No tracking waiting to be sent.</p> : (
+          <table>
+            <tbody>
+              {pendingTracking.map((p) => {
+                const a = accounts.find((x) => x.id === p.account_id);
+                return (
+                  <tr key={p.account_id}>
+                    <td>{a ? `${marketplaceLabel(a.channel)}: ${a.name}` : `Account ${p.account_id}`}</td>
+                    <td>{p.n} orders</td>
+                    <td className="row">
+                      <a className="button" href={`/shipping/tracking/${p.account_id}`}>Download tracking file</a>
+                      <form action={markTrackingSentAction}><input type="hidden" name="account_id" value={p.account_id} /><button className="secondary">Mark as uploaded</button></form>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}

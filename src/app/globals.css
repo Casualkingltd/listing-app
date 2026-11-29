@@ -47,3 +47,13 @@ th { font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .tabs button.active { background: #fff; color: var(--text); border: 1px solid var(--line); border-bottom-color: #fff; margin-bottom: -1px; }
 ul.plain { margin: 0; padding-left: 18px; }
 .muted { color: var(--muted); }
+.print-group { margin-bottom: 18px; break-inside: avoid; }
+.print-group h2 { font-size: 16px; margin: 12px 0 6px; }
+.slip { border-bottom: 2px dashed #999; padding: 14px 0; break-inside: avoid; }
+@media print {
+  .topbar, .no-print { display: none !important; }
+  body { background: #fff; font-size: 12px; }
+  main { margin: 0; max-width: none; }
+  .slip { break-after: page; border: 0; }
+  th, td { padding: 4px 6px; }
+}

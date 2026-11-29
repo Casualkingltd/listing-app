@@ -1,0 +1,219 @@
+import { parse } from "csv-parse/sync";
+import { db } from "./db";
+
+// ---------- CSV reading with flexible column names ----------
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const COLUMNS: Record<string, string[]> = {
+  order_ref: ["ordernumber", "orderid", "orderreference", "channelreference", "salesrecordnumber", "orderno", "amazonorderid", "reference", "orderref"],
+  order_date: ["orderdate", "purchasedate", "saledate", "paidondate", "createdon", "date", "ordercreated"],
+  buyer_name: ["recipientname", "shiptoname", "postagename", "recipient", "fullname", "buyername", "customername", "name"],
+  address1: ["addressline1", "shipaddress1", "postaddress1", "shiptoaddress1", "address1", "deliveryaddressline1", "street"],
+  address2: ["addressline2", "shipaddress2", "postaddress2", "shiptoaddress2", "address2", "deliveryaddressline2"],
+  address3: ["addressline3", "shipaddress3", "postaddress3", "address3", "deliveryaddressline3"],
+  city: ["town", "city", "shipcity", "posttown", "postcity", "shiptocity", "towncity"],
+  county: ["county", "shipstate", "postcounty", "shiptocounty", "state", "region"],
+  postcode: ["postcode", "shippostalcode", "postpostcode", "postalcode", "shiptopostcode", "zip", "zipcode"],
+  country: ["countrycode", "country", "shipcountry", "postcountry", "shiptocountry"],
+  phone: ["phone", "phonenumber", "buyerphonenumber", "shipphonenumber", "telephone", "recipientphone"],
+  email: ["email", "emailaddress", "buyeremail", "recipientemail"],
+  shipping_service: ["shippingservice", "deliveryservice", "postageservice", "shipservicelevel", "service", "servicecode"],
+  sku: ["sku", "customlabel", "productsku", "sellersku", "itemsku", "skucode"],
+  title: ["itemtitle", "productname", "itemname", "title", "description", "product"],
+  qty: ["quantity", "quantitypurchased", "qty", "itemquantity"],
+  price: ["itemprice", "unitprice", "soldfor", "price", "itemtotal"],
+  total: ["ordertotal", "totalprice", "total", "grandtotal"],
+  tracking: ["trackingnumber", "tracking", "trackingno", "trackingcode", "trackingid", "barcode"],
+  carrier: ["carrier", "carriername", "shippingcarrier", "courier", "postagecarrier"],
+};
+
+export function readCsv(text: string): Record<string, string>[] {
+  return parse(text.replace(/^﻿/, ""), {
+    columns: true,
+    skip_empty_lines: true,
+    relax_column_count: true,
+    relax_quotes: true,
+    trim: true,
+    delimiter: text.split("\n")[0].includes("\t") ? "\t" : ",",
+  }) as Record<string, string>[];
+}
+
+/** Maps our field names to the file's column headers. */
+// Address columns often carry a prefix such as "Post To", "Ship To", "Delivery" or "Recipient".
+const PREFIXES = ["postto", "shipto", "ship", "delivery", "deliveryaddress", "recipient", "shipping", "buyer"];
+const ADDRESS_FIELDS = new Set(["buyer_name", "address1", "address2", "address3", "city", "county", "postcode", "country", "phone"]);
+
+export function mapColumns(headers: string[]) {
+  const byNorm = new Map(headers.map((h) => [norm(h), h]));
+  const out: Record<string, string | undefined> = {};
+  for (const [field, names] of Object.entries(COLUMNS)) {
+    out[field] = names.map((n) => byNorm.get(n)).find(Boolean);
+    if (!out[field] && ADDRESS_FIELDS.has(field)) {
+      out[field] = names.flatMap((n) => PREFIXES.map((p) => byNorm.get(p + n))).find(Boolean);
+    }
+  }
+  return out;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Accepts 2026-11-29, 29/11/2026 10:00, 29-Nov-26, ISO times. Falls back to now. */
+export function parseDate(s?: string): string {
+  const now = new Date().toISOString().slice(0, 19).replace("T", " ");
+  if (!s) return now;
+  const t = s.trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]} ${m[4] ?? "00"}:${m[5] ?? "00"}:00`;
+  m = t.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) {
+    const y = m[3].length === 2 ? `20${m[3]}` : m[3];
+    return `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")} ${(m[4] ?? "00").padStart(2, "0")}:${m[5] ?? "00"}:00`;
+  }
+  m = t.match(/^(\d{1,2})[- ]([A-Za-z]{3})[a-z]*[- ](\d{2,4})/);
+  if (m) {
+    const mo = MONTHS.indexOf(m[2].toLowerCase()) + 1;
+    const y = m[3].length === 2 ? `20${m[3]}` : m[3];
+    if (mo > 0) return `${y}-${String(mo).padStart(2, "0")}-${m[1].padStart(2, "0")} 00:00:00`;
+  }
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? now : d.toISOString().slice(0, 19).replace("T", " ");
+}
+
+const money = (s?: string) => {
+  if (!s) return null;
+  const n = Number(s.replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+};
+
+// ---------- Stock ----------
+
+export function moveStock(productId: number, change: number, reason: string, ref?: string | null, userId?: number | null) {
+  const d = db();
+  d.prepare(`UPDATE products SET stock_qty = stock_qty + ?, updated_at = datetime('now') WHERE id = ?`).run(change, productId);
+  d.prepare(`INSERT INTO stock_moves (product_id, change, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)`).run(productId, change, reason, ref ?? null, userId ?? null);
+}
+
+// ---------- Orders ----------
+
+export type ImportResult = { added: number; skipped: number; items: number; unknownSkus: string[]; missing: string[] };
+
+export function importOrders(text: string, accountId: number | null, userId?: number): ImportResult {
+  const rows = readCsv(text);
+  const result: ImportResult = { added: 0, skipped: 0, items: 0, unknownSkus: [], missing: [] };
+  if (!rows.length) return result;
+  const col = mapColumns(Object.keys(rows[0]));
+  for (const f of ["order_ref", "qty"]) if (!col[f]) result.missing.push(f === "order_ref" ? "order number" : "quantity");
+  if (!col.sku && !col.title) result.missing.push("SKU");
+  if (result.missing.length) return result;
+
+  const get = (r: Record<string, string>, f: string) => (col[f] ? (r[col[f]!] ?? "").trim() : "");
+  const groups = new Map<string, Record<string, string>[]>();
+  for (const r of rows) {
+    const ref = get(r, "order_ref");
+    if (!ref) continue;
+    if (!groups.has(ref)) groups.set(ref, []);
+    groups.get(ref)!.push(r);
+  }
+
+  const d = db();
+  const findOrder = d.prepare(`SELECT id FROM orders WHERE order_ref = ? AND account_id IS ?`);
+  const insOrder = d.prepare(
+    `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const insItem = d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price) VALUES (?, ?, ?, ?, ?, ?)`);
+  const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
+  const unknown = new Set<string>();
+
+  d.transaction(() => {
+    for (const [ref, lines] of groups) {
+      if (findOrder.get(ref, accountId)) {
+        result.skipped++;
+        continue; // already imported, so stock is not reduced twice
+      }
+      // Address details usually sit on the first line that has them
+      const head = lines.find((l) => get(l, "postcode") || get(l, "address1")) ?? lines[0];
+      const items = lines.filter((l) => get(l, "sku") || get(l, "title"));
+      if (!items.length) continue;
+      const o = insOrder.run(
+        accountId, ref, parseDate(get(head, "order_date")), get(head, "buyer_name") || null,
+        get(head, "address1") || null, get(head, "address2") || null, get(head, "address3") || null,
+        get(head, "city") || null, get(head, "county") || null, get(head, "postcode") || null,
+        get(head, "country") || "GB", get(head, "phone") || null, get(head, "email") || null,
+        get(head, "shipping_service") || null, money(get(head, "total")),
+      );
+      const orderId = Number(o.lastInsertRowid);
+      result.added++;
+      for (const l of items) {
+        const sku = get(l, "sku");
+        const qty = Math.max(1, parseInt(get(l, "qty") || "1", 10) || 1);
+        const p = sku ? (findProduct.get(sku) as { id: number } | undefined) : undefined;
+        insItem.run(orderId, p?.id ?? null, sku || null, get(l, "title") || null, qty, money(get(l, "price")));
+        result.items++;
+        if (p) moveStock(p.id, -qty, "sale", ref, userId);
+        else unknown.add(sku || get(l, "title"));
+      }
+    }
+  })();
+  result.unknownSkus = [...unknown];
+  return result;
+}
+
+/** When a SKU is added later, link earlier unmatched order lines and take them off stock. */
+export function linkUnmatchedItems(productId: number, sku: string) {
+  const d = db();
+  const rows = d
+    .prepare(
+      `SELECT oi.id, oi.qty, o.order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE oi.product_id IS NULL AND oi.sku = ? COLLATE NOCASE AND o.status != 'cancelled'`,
+    )
+    .all(sku) as { id: number; qty: number; order_ref: string }[];
+  for (const r of rows) {
+    d.prepare(`UPDATE order_items SET product_id = ? WHERE id = ?`).run(productId, r.id);
+    moveStock(productId, -r.qty, "sale", r.order_ref);
+  }
+  return rows.length;
+}
+
+export function cancelOrder(orderId: number, userId?: number) {
+  const d = db();
+  const o = d.prepare(`SELECT status, order_ref FROM orders WHERE id = ?`).get(orderId) as { status: string; order_ref: string } | undefined;
+  if (!o || o.status === "cancelled") return;
+  d.transaction(() => {
+    const items = d.prepare(`SELECT product_id, qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL`).all(orderId) as { product_id: number; qty: number }[];
+    for (const i of items) moveStock(i.product_id, i.qty, "cancelled order", o.order_ref, userId);
+    d.prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ?`).run(orderId);
+  })();
+}
+
+// ---------- Tracking ----------
+
+export type TrackingResult = { updated: number; notFound: string[]; missing: string[] };
+
+export function importTracking(text: string): TrackingResult {
+  const rows = readCsv(text);
+  const res: TrackingResult = { updated: 0, notFound: [], missing: [] };
+  if (!rows.length) return res;
+  const col = mapColumns(Object.keys(rows[0]));
+  if (!col.order_ref) res.missing.push("order number / reference");
+  if (!col.tracking) res.missing.push("tracking number");
+  if (res.missing.length) return res;
+  const d = db();
+  const upd = d.prepare(
+    `UPDATE orders SET tracking_number = ?, carrier = COALESCE(?, carrier, 'Royal Mail'), status = 'shipped',
+     shipped_at = COALESCE(shipped_at, datetime('now')), tracking_sent = 0 WHERE order_ref = ? AND status != 'cancelled'`,
+  );
+  d.transaction(() => {
+    for (const r of rows) {
+      const ref = (r[col.order_ref!] ?? "").trim();
+      const tn = (r[col.tracking!] ?? "").trim();
+      if (!ref || !tn) continue;
+      const carrier = col.carrier ? (r[col.carrier] ?? "").trim() || null : null;
+      const n = upd.run(tn, carrier, ref).changes;
+      if (n) res.updated += n;
+      else res.notFound.push(ref);
+    }
+  })();
+  return res;
+}

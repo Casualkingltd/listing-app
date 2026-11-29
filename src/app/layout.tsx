@@ -17,9 +17,14 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <nav>
             <Link href="/">Products</Link>
             <Link href="/products/new">Add product</Link>
+            <Link href="/orders">Orders</Link>
+            <Link href="/stock">Stock</Link>
+            <Link href="/purchasing">Purchase orders</Link>
+            <Link href="/shipping">Shipping</Link>
             <Link href="/suppliers">Suppliers</Link>
             <Link href="/accounts">Accounts</Link>
             <Link href="/export">Export</Link>
+            <Link href="/settings">Settings</Link>
             <Link href="/people">People</Link>
           </nav>
           <form action={logout} className="row" style={{ marginLeft: "auto", color: "#e5e7eb" }}>

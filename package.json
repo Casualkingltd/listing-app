@@ -15,7 +15,9 @@
     "@anthropic-ai/sdk": "^1.14.0",
     "better-sqlite3": "^13.2.0",
     "cheerio": "^1.2.0",
+    "csv-parse": "^7.0.3",
     "next": "^15.5.29",
+    "nodemailer": "^10.6.1",
     "react": "^19.1.10",
     "react-dom": "^19.1.10",
     "sharp": "^0.35.6",
@@ -24,6 +26,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.20.7",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "^5.9.3"

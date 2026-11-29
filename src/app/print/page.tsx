@@ -1,0 +1,148 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { itemsFor, listOrders } from "@/lib/shipping";
+import { allShortfalls, getPO } from "@/lib/purchasing";
+import { getSettings } from "@/lib/settings";
+import { PrintButton } from "./PrintButton";
+
+export const dynamic = "force-dynamic";
+
+type Line = { sku: string; title: string; row: string; supplier: string; qty: number; extra?: string };
+const GROUPS = { sku: "SKU", supplier: "Supplier", item: "Item", row: "Stockroom row" } as const;
+type Group = keyof typeof GROUPS;
+
+function keyOf(l: Line, g: Group) {
+  return g === "sku" ? l.sku : g === "supplier" ? l.supplier || "No supplier" : g === "item" ? l.title || l.sku : l.row || "No row";
+}
+
+/** Natural sort so "Row 2" comes before "Row 10". */
+const nat = (a: string, b: string) => a.localeCompare(b, "en-GB", { numeric: true, sensitivity: "base" });
+
+function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyLabel: string }) {
+  const groups = new Map<string, Line[]>();
+  for (const l of lines) {
+    const k = keyOf(l, group);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(l);
+  }
+  const keys = [...groups.keys()].sort((a, b) => Number(a.startsWith("No ")) - Number(b.startsWith("No ")) || nat(a, b));
+  return (
+    <>
+      {keys.map((k) => {
+        const ls = groups.get(k)!.sort((a, b) => nat(a.row, b.row) || nat(a.sku, b.sku));
+        return (
+          <section key={k} className="print-group">
+            <h2>{GROUPS[group]}: {k} <span className="muted">({ls.reduce((a, l) => a + l.qty, 0)} units)</span></h2>
+            <table style={{ tableLayout: "fixed" }}>
+              <thead><tr><th style={{ width: 30 }}>✓</th><th>{qtyLabel}</th><th>SKU</th><th>Item</th><th>Row</th><th>Supplier</th><th>Notes</th></tr></thead>
+              <tbody>
+                {ls.map((l, i) => (
+                  <tr key={i}><td>☐</td><td><strong>{l.qty}</strong></td><td>{l.sku}</td><td>{l.title}</td><td>{l.row}</td><td>{l.supplier}</td><td>{l.extra}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string }> }) {
+  const sp = await searchParams;
+  const type = sp.type ?? "picklist";
+  const group = (sp.group && sp.group in GROUPS ? sp.group : "row") as Group;
+  const s = getSettings();
+  let title = "";
+  let body: React.ReactNode = null;
+
+  if (type === "picklist" || type === "packing") {
+    const batch = Number(sp.batch) || undefined;
+    const orders = batch ? listOrders({ batch }) : listOrders({ status: "new" });
+    const live = orders.filter((o) => o.status !== "cancelled");
+    const items = itemsFor(live.map((o) => o.id));
+    if (type === "picklist") {
+      title = `Pick list${batch ? `, shipping file ${batch}` : ", orders to ship"}`;
+      const merged = new Map<string, Line>();
+      for (const i of items) {
+        const k = i.sku ?? i.title ?? "?";
+        const m = merged.get(k);
+        if (m) {
+          m.qty += i.qty;
+          m.extra += `, ${i.order_ref}`;
+        } else
+          merged.set(k, { sku: i.sku ?? "", title: i.product_title || i.title || "", row: i.stock_location ?? "", supplier: i.supplier_name ?? "", qty: i.qty, extra: i.order_ref });
+      }
+      body = <Grouped lines={[...merged.values()]} group={group} qtyLabel="Pick" />;
+    } else {
+      title = `Packing slips${batch ? `, shipping file ${batch}` : ""}`;
+      body = live.map((o) => (
+        <section key={o.id} className="slip">
+          <div className="spread">
+            <div>
+              <strong>{o.buyer_name}</strong><br />
+              {[o.address1, o.address2, o.address3, o.city, o.county, o.postcode].filter(Boolean).join(", ")}
+            </div>
+            <div style={{ textAlign: "right" }}>Order {o.order_ref}<br />{o.order_date.slice(0, 10)}<br />{o.account_name}</div>
+          </div>
+          <table style={{ marginTop: 8 }}>
+            <thead><tr><th>Qty</th><th>SKU</th><th>Item</th><th>Row</th></tr></thead>
+            <tbody>
+              {items.filter((i) => i.order_id === o.id).map((i, n) => (
+                <tr key={n}><td>{i.qty}</td><td>{i.sku}</td><td>{i.product_title || i.title}</td><td>{i.stock_location}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {s.business_name && <p className="muted">Thank you for your order. {s.business_name}</p>}
+        </section>
+      ));
+    }
+  } else if (type === "shortfall") {
+    title = "What to order";
+    const lines: Line[] = allShortfalls().flatMap(({ supplier, lines }) =>
+      lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: supplier.name, qty: l.need, extra: l.supplier_sku ?? "" })),
+    );
+    body = <Grouped lines={lines} group={group} qtyLabel="Order" />;
+  } else if (type === "stock") {
+    title = "Stock list";
+    const rows = db()
+      .prepare(`SELECT p.sku, p.title, p.stock_location, p.stock_qty, s.name AS supplier FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id`)
+      .all() as { sku: string; title: string | null; stock_location: string | null; stock_qty: number; supplier: string | null }[];
+    body = <Grouped lines={rows.map((r) => ({ sku: r.sku, title: r.title ?? "", row: r.stock_location ?? "", supplier: r.supplier ?? "", qty: r.stock_qty, extra: "Count: ____" }))} group={group} qtyLabel="In hand" />;
+  } else if (type === "po") {
+    const po = getPO(Number(sp.po));
+    title = po ? `Purchase order ${po.po_number}` : "Purchase order";
+    body = po && (
+      <>
+        <div className="spread" style={{ alignItems: "flex-start" }}>
+          <div><strong>{s.business_name}</strong><br /><span style={{ whiteSpace: "pre-line" }}>{s.business_address}</span><br />{s.business_email} {s.business_phone}</div>
+          <div style={{ textAlign: "right" }}>To: <strong>{po.supplier_name}</strong><br />{po.supplier_email}<br />Date: {po.created_at.slice(0, 10)}</div>
+        </div>
+        <Grouped lines={po.lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: po.supplier_name, qty: l.qty, extra: l.supplier_sku ?? "" }))} group={group === "row" ? "supplier" : group} qtyLabel="Qty" />
+      </>
+    );
+  }
+
+  const base = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as [string, string][]);
+  const groupLink = (g: Group) => {
+    const p = new URLSearchParams(base);
+    p.set("group", g);
+    return `/print?${p}`;
+  };
+  return (
+    <div className="print-page">
+      <div className="spread no-print" style={{ marginBottom: 12 }}>
+        <div className="row">
+          Group by:
+          {(Object.keys(GROUPS) as Group[]).map((g) => (
+            <Link key={g} href={groupLink(g)} className={`button ${g === group ? "" : "secondary"}`}>{GROUPS[g]}</Link>
+          ))}
+        </div>
+        <PrintButton />
+      </div>
+      <h1>{title}</h1>
+      <p className="muted">Printed {new Date().toLocaleString("en-GB", { timeZone: "Europe/London" })}</p>
+      {body}
+    </div>
+  );
+}
