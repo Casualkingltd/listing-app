@@ -15,7 +15,7 @@ export const ACCOUNT_FIELDS = [
   { key: "postage_policy", label: "Postage policy or service", hint: "Name of the policy on that marketplace, e.g. Free 48h" },
   { key: "returns_policy", label: "Returns policy", hint: "Name of the policy, e.g. 30 days free returns" },
   { key: "payment_policy", label: "Payment policy" },
-  { key: "item_location", label: "Item location", hint: "e.g. Birmingham, B10" },
+  { key: "item_location", label: "Item location", hint: "Town and postcode, e.g. Birmingham, B10 0AA" },
   { key: "vat_rate", label: "VAT rate (%)", type: "number" },
   { key: "category", label: "Default category", hint: "Used when no category is set on the listing" },
   { key: "title_prefix", label: "Title starts with" },

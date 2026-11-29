@@ -2,6 +2,7 @@ import { db, type Supplier } from "./db";
 import { getSettings, ukNow } from "./settings";
 import { createPurchaseOrder, emailPurchaseOrder } from "./purchasing";
 import { createShippingBatch } from "./shipping";
+import { pushStockAll, syncAll } from "./connectors";
 
 // Runs inside the web server, once a minute. Each job runs at most once per UK day,
 // at or after its cut-off time, and the day it last ran is stored so a restart
@@ -42,12 +43,30 @@ export async function tick(now = new Date()) {
   }
 }
 
-const g = globalThis as unknown as { __scheduler?: NodeJS.Timeout };
+const g = globalThis as unknown as { __scheduler?: NodeJS.Timeout; __syncing?: boolean; __lastFull?: number };
+
+// Marketplace sync: stock goes out every minute (only what changed);
+// orders, tracking and Click & Drop tracking every 5 minutes.
+export async function syncTick() {
+  if (g.__syncing) return;
+  g.__syncing = true;
+  try {
+    if (!g.__lastFull || Date.now() - g.__lastFull >= 5 * 60_000) {
+      g.__lastFull = Date.now();
+      await syncAll();
+    } else {
+      await pushStockAll();
+    }
+  } finally {
+    g.__syncing = false;
+  }
+}
 
 export function startScheduler() {
   if (g.__scheduler) return;
   g.__scheduler = setInterval(() => {
     tick().catch((e) => console.error("[scheduler]", e));
+    syncTick().catch((e) => console.error("[sync]", e));
   }, 60_000);
   console.log("[scheduler] started");
 }

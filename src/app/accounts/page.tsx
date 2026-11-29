@@ -6,12 +6,14 @@ import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
-export default function AccountsPage() {
+export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
   const accounts = listAccounts();
   const users = listUsers();
   return (
     <>
       <h1>Selling accounts</h1>
+      {error && <p className="error">{error}</p>}
       <p className="muted">Add every marketplace account you sell on, for example 3 eBay, 3 Amazon and 3 Etsy accounts. When you list a product you choose which of these it goes to.</p>
       {accounts.length > 0 && (
         <table style={{ marginBottom: 20 }}>
@@ -31,13 +33,13 @@ export default function AccountsPage() {
                       {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                     </select>
                     <span className={`badge ${a.connected ? "listed" : ""}`} style={{ width: 120, textAlign: "center" }}>
-                      {a.connected ? "Connected" : "Not connected yet"}
+                      {a.connected ? (a.sync_error ? "Connected, problem" : "Connected") : "Not connected yet"}
                     </span>
                     <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
                       <input type="checkbox" name="active" defaultChecked={!!a.active} style={{ width: "auto" }} /> In use
                     </label>
                     <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
-                    <a className="button secondary" href={`/accounts/${a.id}`}>Default settings</a>
+                    <a className="button secondary" href={`/accounts/${a.id}`}>{a.connected ? "Settings" : "Connect and settings"}</a>
                     <button className="secondary" formAction={deleteAccount} title={`Remove ${marketplaceLabel(a.channel)} account`}>Remove</button>
                   </form>
                 </td>
@@ -64,7 +66,7 @@ export default function AccountsPage() {
             </select>
           </label>
         </div>
-        <p className="hint">Connecting an account so the app can publish to it comes next (eBay first, then Amazon). Until then, use Export to download a spreadsheet for it.</p>
+        <p className="hint">After adding it, open Connect and settings to sign in to eBay, Etsy or Amazon. Once connected, the app lists to it, keeps its stock in step and brings its orders in by itself. Other marketplaces use Export.</p>
         <div><SubmitButton pending="Adding...">Add account</SubmitButton></div>
       </form>
     </>

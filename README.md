@@ -22,10 +22,13 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Photos: channel-ready versions (enhance, sharpen, white background, size, file limit), on/off per channel and per product.
 - Couriers: Click & Drop, Evri, DPD, Parcelforce and any other, each with its own editable CSV column layout; rules pick the courier by account, weight, value or postcode; change per order.
 
-## Coming next
+- Direct connections to eBay, Etsy and Amazon (UK): connect each account, publish a product to every ticked account at once, orders come into the one Orders screen every 5 minutes, stock is sent to every listing within a minute of any change, and tracking goes back automatically. Each needs its app keys in `.env.example`.
+- Royal Mail Click & Drop: send a shipping file's Royal Mail orders straight into Click & Drop, print labels there, and tracking comes back by itself.
 
-1. Connect eBay accounts: publish, stock sync, orders and tracking.
-2. Connect Amazon accounts, then Etsy.
+## Phase 2
+
+- Accounting sync (Xero, QuickBooks).
+- Direct connections for TikTok Shop, OnBuy, Temu and other couriers' APIs.
 
 ## Running it
 

@@ -197,6 +197,22 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE products ADD COLUMN photo_mode TEXT NOT NULL DEFAULT 'auto';`,
   `ALTER TABLE accounts ADD COLUMN defaults TEXT;
    ALTER TABLE listing_targets ADD COLUMN overrides TEXT;`,
+  `ALTER TABLE order_items ADD COLUMN external_line_id TEXT;
+   ALTER TABLE orders ADD COLUMN clickdrop_id TEXT;
+   ALTER TABLE orders ADD COLUMN tracking_error TEXT;
+   ALTER TABLE listing_targets ADD COLUMN pushed_qty INTEGER;
+   ALTER TABLE listing_targets ADD COLUMN offer_id TEXT;
+   ALTER TABLE accounts ADD COLUMN last_sync TEXT;
+   ALTER TABLE accounts ADD COLUMN sync_error TEXT;
+   ALTER TABLE accounts ADD COLUMN last_order_time TEXT;
+   CREATE TABLE sync_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     account_id INTEGER,
+     kind TEXT NOT NULL,
+     message TEXT NOT NULL,
+     ok INTEGER NOT NULL DEFAULT 1,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 function migrate(db: Database.Database) {
@@ -264,6 +280,9 @@ export type Account = {
   connected: number;
   active: number;
   owner_name?: string | null;
+  last_sync?: string | null;
+  sync_error?: string | null;
+  last_order_time?: string | null;
 };
 
 export type ListingRow = {

@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
-import { getListings, getProduct, getTargets, listSuppliers } from "@/lib/products";
+import { getListings, getProduct, getTargets, listAccounts, listSuppliers } from "@/lib/products";
+import { isConnectable } from "@/lib/connectors";
+import { publishAllAction, publishOneAction } from "@/app/connector-actions";
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
@@ -15,10 +17,10 @@ export default async function ProductPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; msg?: string; bad?: string }>;
 }) {
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, msg, bad } = await searchParams;
   const p = getProduct(Number(id));
   if (!p) notFound();
   const suppliers = listSuppliers();
@@ -28,6 +30,7 @@ export default async function ProductPage({
   const m = p.master;
   const targets = getTargets(p.id);
   const accounts = accountOptions().map((a) => ({ ...a, status: targets[a.id]?.status }));
+  const accountInfo = Object.fromEntries(listAccounts(true).map((a) => [a.id, a]));
 
   return (
     <>
@@ -162,9 +165,57 @@ export default async function ProductPage({
             ))}
           </div>
         )}
-        <p className="hint">Each account uses the listing for its marketplace above, plus that account&apos;s default settings. Publishing straight to eBay and Amazon accounts is coming next; for now use Export.</p>
+        <p className="hint">Each account uses the listing for its marketplace above, plus that account&apos;s default settings. Save, then publish below.</p>
         <div><SubmitButton className="secondary" pending="Saving...">Save accounts</SubmitButton></div>
       </form>
+
+      {Object.keys(targets).length > 0 && (
+        <div className="card stack" id="where">
+          <h2 style={{ marginTop: 0 }}>Publish</h2>
+          {msg && <p className={bad ? "warn" : "ok"}>{msg}</p>}
+          <table>
+            <thead><tr><th>Account</th><th>Status</th><th>Details</th><th></th></tr></thead>
+            <tbody>
+              {accounts.filter((a) => targets[a.id]).map((a) => {
+                const t = targets[a.id];
+                const info = accountInfo[a.id];
+                const direct = isConnectable(a.channel);
+                const link =
+                  t.status === "listed" && t.external_id
+                    ? a.channel === "ebay" ? `https://www.ebay.co.uk/itm/${t.external_id}`
+                    : a.channel === "etsy" ? `https://www.etsy.com/listing/${t.external_id}`
+                    : `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`
+                    : null;
+                return (
+                  <tr key={a.id}>
+                    <td>{a.channelLabel}: {a.name}</td>
+                    <td><span className={`badge ${t.status}`}>{t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : "Not published"}</span></td>
+                    <td className={t.status === "error" ? "error" : "muted"}>
+                      {t.status === "error" && t.error}
+                      {t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}</>}
+                      {t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
+                    </td>
+                    <td>
+                      {direct && !!info?.connected && (
+                        <form action={publishOneAction}>
+                          <input type="hidden" name="product_id" value={p.id} />
+                          <input type="hidden" name="account_id" value={a.id} />
+                          <SubmitButton className="secondary" pending="Publishing...">{t.status === "listed" ? "Update" : "Publish"}</SubmitButton>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <form action={publishAllAction} className="row">
+            <input type="hidden" name="product_id" value={p.id} />
+            <SubmitButton pending="Publishing to all accounts...">Publish to all connected accounts</SubmitButton>
+            <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
+          </form>
+        </div>
+      )}
 
       <form action={regenerate} className="card stack">
         <h2 style={{ marginTop: 0 }}>Rewrite with AI</h2>

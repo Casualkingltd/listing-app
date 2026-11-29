@@ -217,3 +217,59 @@ export function importTracking(text: string): TrackingResult {
   })();
   return res;
 }
+
+// ---------- Orders from connected accounts ----------
+
+export type NormalOrder = {
+  order_ref: string;
+  order_date: string; // any format parseDate understands, or ISO
+  buyer_name?: string | null;
+  address1?: string | null;
+  address2?: string | null;
+  address3?: string | null;
+  city?: string | null;
+  county?: string | null;
+  postcode?: string | null;
+  country?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  shipping_service?: string | null;
+  total?: number | null;
+  items: { sku?: string | null; title?: string | null; qty: number; price?: number | null; external_line_id?: string | null }[];
+};
+
+/**
+ * Adds an order pulled from a marketplace. Skips it if the same order number
+ * is already in (from this account, or from a file with no account), so stock
+ * is never reduced twice. Returns true if it was new.
+ */
+export function insertOrder(o: NormalOrder, accountId: number | null): { added: boolean; unknown: string[] } {
+  const d = db();
+  const exists = d
+    .prepare(`SELECT id FROM orders WHERE order_ref = ? AND (account_id IS ? OR account_id IS NULL OR ? IS NULL)`)
+    .get(o.order_ref, accountId, accountId) as { id: number } | undefined;
+  if (exists || !o.items.length) return { added: false, unknown: [] };
+  const unknown: string[] = [];
+  d.transaction(() => {
+    const r = d
+      .prepare(
+        `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        accountId, o.order_ref, parseDate(o.order_date), o.buyer_name ?? null, o.address1 ?? null, o.address2 ?? null, o.address3 ?? null,
+        o.city ?? null, o.county ?? null, o.postcode ?? null, o.country || "GB", o.phone ?? null, o.email ?? null, o.shipping_service ?? null, o.total ?? null,
+      );
+    const orderId = Number(r.lastInsertRowid);
+    const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
+    for (const it of o.items) {
+      const p = it.sku ? (findProduct.get(it.sku) as { id: number } | undefined) : undefined;
+      d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price, external_line_id) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+        orderId, p?.id ?? null, it.sku ?? null, it.title ?? null, it.qty, it.price ?? null, it.external_line_id ?? null,
+      );
+      if (p) moveStock(p.id, -it.qty, "sale", o.order_ref);
+      else unknown.push(it.sku || it.title || "?");
+    }
+  })();
+  return { added: true, unknown };
+}

@@ -1,0 +1,293 @@
+import crypto from "node:crypto";
+import { api, ApiError, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import type { NormalOrder } from "../orders";
+
+// eBay Sell APIs (Inventory, Fulfillment, Account, Taxonomy), eBay UK.
+// App keys come from hosting settings: EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RUNAME.
+// Each eBay account signs in once (OAuth); its refresh token is stored encrypted.
+
+const SANDBOX = process.env.EBAY_ENV === "sandbox";
+const API = SANDBOX ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
+const AUTH = SANDBOX ? "https://auth.sandbox.ebay.com" : "https://auth.ebay.com";
+const MARKETPLACE = "EBAY_GB";
+const SCOPES = [
+  "https://api.ebay.com/oauth/api_scope",
+  "https://api.ebay.com/oauth/api_scope/sell.inventory",
+  "https://api.ebay.com/oauth/api_scope/sell.account",
+  "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
+];
+
+export function ebayConfigured() {
+  return !!(process.env.EBAY_CLIENT_ID && process.env.EBAY_CLIENT_SECRET && process.env.EBAY_RUNAME);
+}
+
+const basic = () => "Basic " + Buffer.from(`${process.env.EBAY_CLIENT_ID}:${process.env.EBAY_CLIENT_SECRET}`).toString("base64");
+
+export function ebayAuthUrl(state: string) {
+  const q = new URLSearchParams({
+    client_id: process.env.EBAY_CLIENT_ID!,
+    redirect_uri: process.env.EBAY_RUNAME!,
+    response_type: "code",
+    scope: SCOPES.join(" "),
+    state,
+  });
+  return `${AUTH}/oauth2/authorize?${q}`;
+}
+
+export async function ebayFinishAuth(accountId: number, code: string) {
+  const t = await api<{ access_token: string; expires_in: number; refresh_token: string; refresh_token_expires_in: number }>(
+    `${API}/identity/v1/oauth2/token`,
+    {
+      method: "POST",
+      headers: { authorization: basic(), "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: process.env.EBAY_RUNAME! }).toString(),
+    },
+  );
+  saveCreds(accountId, {
+    access_token: t.access_token,
+    access_expires: Date.now() + (t.expires_in - 120) * 1000,
+    refresh_token: t.refresh_token,
+    refresh_expires: Date.now() + t.refresh_token_expires_in * 1000,
+  });
+}
+
+async function token(accountId: number): Promise<string> {
+  const c = readCreds(accountId);
+  if (!c.refresh_token) throw new Error("This eBay account is not connected. Press Connect on the Accounts page.");
+  if (c.access_token && Number(c.access_expires) > Date.now()) return String(c.access_token);
+  const t = await api<{ access_token: string; expires_in: number }>(`${API}/identity/v1/oauth2/token`, {
+    method: "POST",
+    headers: { authorization: basic(), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: String(c.refresh_token), scope: SCOPES.join(" ") }).toString(),
+  });
+  saveCreds(accountId, { ...c, access_token: t.access_token, access_expires: Date.now() + (t.expires_in - 120) * 1000 });
+  return t.access_token;
+}
+
+async function call<T>(accountId: number, path: string, init: RequestInit & { json?: unknown } = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${await token(accountId)}`);
+  headers.set("content-language", "en-GB");
+  headers.set("accept-language", "en-GB");
+  headers.set("x-ebay-c-marketplace-id", MARKETPLACE);
+  return api<T>(`${API}${path}`, { ...init, headers });
+}
+
+// ---------- Publishing ----------
+
+const CONDITIONS: [RegExp, string][] = [
+  [/new with tags/i, "NEW_WITH_TAGS"],
+  [/new without tags/i, "NEW_WITHOUT_TAGS"],
+  [/new with (defects|imperfections)/i, "NEW_WITH_DEFECTS"],
+  [/open box|other/i, "NEW_OTHER"],
+  [/refurb/i, "SELLER_REFURBISHED"],
+  [/like new/i, "LIKE_NEW"],
+  [/used.*(excellent)/i, "USED_EXCELLENT"],
+  [/used/i, "USED_GOOD"],
+  [/parts|not working/i, "FOR_PARTS_OR_NOT_WORKING"],
+  [/new/i, "NEW"],
+];
+const conditionEnum = (s: unknown) => CONDITIONS.find(([re]) => re.test(String(s ?? "")))?.[1] ?? "NEW";
+
+async function categoryId(accountId: number, listing: Record<string, unknown>, extra: Record<string, string | number>): Promise<string> {
+  const direct = [listing.category_id, extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v));
+  if (direct) return direct;
+  const q = String(listing.category_suggestion || listing.title || "").split(">").pop()!.trim() || String(listing.title);
+  const r = await call<{ categorySuggestions?: { category: { categoryId: string; categoryName: string } }[] }>(
+    accountId,
+    `/commerce/taxonomy/v1/category_tree/3/get_category_suggestions?q=${encodeURIComponent(q.slice(0, 100))}`,
+  );
+  const id = r.categorySuggestions?.[0]?.category.categoryId;
+  if (!id) throw new Error(`eBay found no category for "${q}". Put an eBay category number in the account's default category.`);
+  return id;
+}
+
+type Policy = { name: string; id: string };
+async function policies(accountId: number) {
+  const get = async (kind: "fulfillment" | "payment" | "return") => {
+    const r = await call<Record<string, { name: string; fulfillmentPolicyId?: string; paymentPolicyId?: string; returnPolicyId?: string }[]>>(
+      accountId,
+      `/sell/account/v1/${kind}_policy?marketplace_id=${MARKETPLACE}`,
+    );
+    const list = r[`${kind}Policies`] ?? [];
+    return list.map((p) => ({ name: p.name, id: (p.fulfillmentPolicyId || p.paymentPolicyId || p.returnPolicyId)! })) as Policy[];
+  };
+  return { fulfillment: await get("fulfillment"), payment: await get("payment"), return: await get("return") };
+}
+const pick = (list: Policy[], name: unknown, kind: string) => {
+  const n = String(name ?? "").trim().toLowerCase();
+  const p = (n && list.find((x) => x.name.toLowerCase() === n)) || list[0];
+  if (!p) throw new Error(`This eBay account has no ${kind} policy. Create one in eBay Seller Hub (Account > Business policies).`);
+  return p.id;
+};
+
+async function locationKey(accountId: number, extra: Record<string, string | number>): Promise<string> {
+  const r = await call<{ locations?: { merchantLocationKey: string }[] }>(accountId, `/sell/inventory/v1/location?limit=20`);
+  if (r.locations?.length) return r.locations[0].merchantLocationKey;
+  const loc = String(extra["Item location"] || "");
+  const postcode = loc.match(/\b[A-Z]{1,2}\d[A-Z\d]?(\s*\d[A-Z]{2})?\b/i)?.[0];
+  if (!postcode) throw new Error("Set the item location (with postcode) in this account's default settings, so the app can create an eBay stock location.");
+  await call(accountId, `/sell/inventory/v1/location/main`, {
+    method: "POST",
+    json: { location: { address: { postalCode: postcode, country: "GB", city: loc.split(",")[0].trim() } }, locationTypes: ["WAREHOUSE"], merchantLocationStatus: "ENABLED", name: "Main" },
+  });
+  return "main";
+}
+
+export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
+  const l = p.listing;
+  const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
+  const aspects: Record<string, string[]> = {};
+  for (const s of specifics) if (s.name && s.value) aspects[s.name] = [s.value];
+  if (p.price == null) throw new Error("Set a selling price first.");
+  if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
+  const master = p.master ?? {};
+
+  await call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(p.sku)}`, {
+    method: "PUT",
+    json: {
+      availability: { shipToLocationAvailability: { quantity: Math.max(0, p.quantity) } },
+      condition: conditionEnum(l.condition ?? p.extra.Condition),
+      product: {
+        title: String(l.title).slice(0, 80),
+        description: String(l.description_html ?? ""),
+        aspects,
+        imageUrls: p.imageUrls.slice(0, 24),
+        ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
+        ...(master.mpn ? { mpn: String(master.mpn) } : {}),
+        ...(master.gtin ? { ean: [String(master.gtin)] } : {}),
+      },
+    },
+  });
+
+  const pol = await policies(p.accountId);
+  const offer = {
+    sku: p.sku,
+    marketplaceId: MARKETPLACE,
+    format: "FIXED_PRICE",
+    availableQuantity: Math.max(0, p.quantity),
+    categoryId: await categoryId(p.accountId, l, p.extra),
+    listingDescription: String(l.description_html ?? ""),
+    listingPolicies: {
+      fulfillmentPolicyId: pick(pol.fulfillment, p.extra["Postage policy"], "postage"),
+      paymentPolicyId: pick(pol.payment, p.extra["Payment policy"], "payment"),
+      returnPolicyId: pick(pol.return, p.extra["Returns policy"], "returns"),
+    },
+    pricingSummary: { price: { value: p.price.toFixed(2), currency: "GBP" } },
+    merchantLocationKey: await locationKey(p.accountId, p.extra),
+    ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
+  };
+
+  let offerId = p.offerId ?? null;
+  if (!offerId) {
+    const existing = await call<{ offers?: { offerId: string }[] }>(p.accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(p.sku)}&marketplace_id=${MARKETPLACE}`).catch(
+      (e: ApiError) => (e.status === 404 ? { offers: [] } : Promise.reject(e)),
+    );
+    offerId = existing.offers?.[0]?.offerId ?? null;
+  }
+  if (offerId) await call(p.accountId, `/sell/inventory/v1/offer/${offerId}`, { method: "PUT", json: offer });
+  else offerId = (await call<{ offerId: string }>(p.accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer })).offerId;
+
+  const pub = await call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/${offerId}/publish`, { method: "POST" });
+  return { externalId: pub.listingId, offerId, url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
+}
+
+// ---------- Stock ----------
+
+export async function ebayUpdateStock(accountId: number, items: { sku: string; quantity: number; offerId?: string | null }[]) {
+  for (let i = 0; i < items.length; i += 25) {
+    const batch = items.slice(i, i + 25);
+    await call(accountId, `/sell/inventory/v1/bulk_update_price_quantity`, {
+      method: "POST",
+      json: {
+        requests: batch.map((b) => ({
+          sku: b.sku,
+          shipToLocationAvailability: { quantity: Math.max(0, b.quantity) },
+          ...(b.offerId ? { offers: [{ offerId: b.offerId, availableQuantity: Math.max(0, b.quantity) }] } : {}),
+        })),
+      },
+    });
+  }
+}
+
+// ---------- Orders ----------
+
+type EbayOrder = {
+  orderId: string;
+  creationDate: string;
+  orderFulfillmentStatus: string;
+  cancelStatus?: { cancelState?: string };
+  pricingSummary?: { total?: { value: string } };
+  buyer?: { username?: string; buyerRegistrationAddress?: { email?: string } };
+  fulfillmentStartInstructions?: {
+    shippingStep?: {
+      shippingServiceCode?: string;
+      shipTo?: {
+        fullName?: string;
+        email?: string;
+        primaryPhone?: { phoneNumber?: string };
+        contactAddress?: { addressLine1?: string; addressLine2?: string; city?: string; stateOrProvince?: string; postalCode?: string; countryCode?: string };
+      };
+    };
+  }[];
+  lineItems: { lineItemId: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
+};
+
+export async function ebayFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
+  const out: NormalOrder[] = [];
+  let path = `/sell/fulfillment/v1/order?limit=200&filter=${encodeURIComponent(`creationdate:[${since.toISOString()}..]`)}`;
+  for (let page = 0; page < 20 && path; page++) {
+    const r = await call<{ orders?: EbayOrder[]; next?: string }>(accountId, path);
+    for (const o of r.orders ?? []) {
+      if (o.cancelStatus?.cancelState === "CANCELED") continue;
+      const ship = o.fulfillmentStartInstructions?.[0]?.shippingStep;
+      const a = ship?.shipTo?.contactAddress ?? {};
+      out.push({
+        order_ref: o.orderId,
+        order_date: o.creationDate,
+        buyer_name: ship?.shipTo?.fullName ?? o.buyer?.username ?? null,
+        address1: a.addressLine1,
+        address2: a.addressLine2,
+        city: a.city,
+        county: a.stateOrProvince,
+        postcode: a.postalCode,
+        country: a.countryCode,
+        phone: ship?.shipTo?.primaryPhone?.phoneNumber,
+        email: ship?.shipTo?.email ?? o.buyer?.buyerRegistrationAddress?.email,
+        shipping_service: ship?.shippingServiceCode,
+        total: o.pricingSummary?.total ? Number(o.pricingSummary.total.value) : null,
+        items: o.lineItems.map((li) => ({
+          sku: li.sku ?? null,
+          title: li.title,
+          qty: li.quantity,
+          price: li.lineItemCost ? Number(li.lineItemCost.value) / Math.max(1, li.quantity) : null,
+          external_line_id: li.lineItemId,
+        })),
+      });
+    }
+    path = r.next ? r.next.replace(API, "") : "";
+  }
+  return out;
+}
+
+// ---------- Tracking ----------
+
+export async function ebaySendTracking(
+  accountId: number,
+  order: { order_ref: string; tracking_number: string; carrier: string | null; shipped_at: string | null },
+  lines: { external_line_id: string | null; qty: number }[],
+) {
+  const lineItems = lines.filter((l) => l.external_line_id).map((l) => ({ lineItemId: l.external_line_id!, quantity: l.qty }));
+  if (!lineItems.length) throw new Error("This order has no eBay line numbers (it was imported from a file).");
+  await call(accountId, `/sell/fulfillment/v1/order/${encodeURIComponent(order.order_ref)}/shipping_fulfillment`, {
+    method: "POST",
+    json: {
+      lineItems,
+      shippedDate: new Date(order.shipped_at ? order.shipped_at.replace(" ", "T") + "Z" : Date.now()).toISOString(),
+      shippingCarrierCode: carrierFor("ebay", order.carrier),
+      trackingNumber: order.tracking_number,
+    },
+  });
+}
+
+export const ebayState = () => crypto.randomBytes(16).toString("hex");

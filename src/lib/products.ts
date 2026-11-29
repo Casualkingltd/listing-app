@@ -65,7 +65,7 @@ export function getSupplier(id: number): Supplier | null {
 export function listAccounts(activeOnly = false): Account[] {
   return db()
     .prepare(
-      `SELECT a.id, a.channel, a.name, a.owner_user_id, a.connected, a.active, u.name AS owner_name
+      `SELECT a.id, a.channel, a.name, a.owner_user_id, a.connected, a.active, a.last_sync, a.sync_error, u.name AS owner_name
        FROM accounts a LEFT JOIN users u ON u.id = a.owner_user_id
        ${activeOnly ? "WHERE a.active = 1" : ""}
        ORDER BY a.channel, a.name COLLATE NOCASE`,

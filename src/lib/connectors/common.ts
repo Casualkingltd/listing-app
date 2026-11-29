@@ -1,0 +1,98 @@
+import { db, type Account } from "../db";
+import { decrypt, encrypt } from "../secrets";
+
+export class ApiError extends Error {
+  constructor(message: string, public status?: number, public body?: unknown) {
+    super(message);
+  }
+}
+
+/** fetch + JSON with readable errors. */
+export async function api<T = unknown>(url: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  let body = init.body;
+  if (init.json !== undefined) {
+    headers.set("content-type", "application/json");
+    body = JSON.stringify(init.json);
+  }
+  if (!headers.has("accept")) headers.set("accept", "application/json");
+  const res = await fetch(url, { ...init, headers, body, signal: init.signal ?? AbortSignal.timeout(60_000) });
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    throw new ApiError(`${res.status} ${summarise(data) || res.statusText}`, res.status, data);
+  }
+  return data as T;
+}
+
+/** Pulls the human-readable part out of marketplace error bodies. */
+export function summarise(data: unknown): string {
+  if (!data) return "";
+  if (typeof data === "string") return data.slice(0, 300);
+  const d = data as Record<string, unknown>;
+  const errs = (d.errors ?? d.Errors ?? d.issues) as { message?: string; longMessage?: string; Message?: string }[] | undefined;
+  if (Array.isArray(errs) && errs.length) return errs.map((e) => e.longMessage || e.message || e.Message).filter(Boolean).join("; ").slice(0, 500);
+  if (typeof d.error_description === "string") return d.error_description;
+  if (typeof d.error === "string") return d.error;
+  if (typeof d.message === "string") return d.message;
+  return JSON.stringify(d).slice(0, 300);
+}
+
+export type Creds = Record<string, string | number | undefined>;
+
+export function getAccount(id: number): Account & { credentials: string | null } {
+  return db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(id) as Account & { credentials: string | null };
+}
+
+export function readCreds(accountId: number): Creds {
+  return decrypt<Creds>(getAccount(accountId)?.credentials) ?? {};
+}
+
+export function saveCreds(accountId: number, creds: Creds, connected = true) {
+  db().prepare(`UPDATE accounts SET credentials = ?, connected = ?, sync_error = NULL WHERE id = ?`).run(encrypt(creds), connected ? 1 : 0, accountId);
+}
+
+export function log(accountId: number | null, kind: string, message: string, ok = true) {
+  db().prepare(`INSERT INTO sync_log (account_id, kind, message, ok) VALUES (?, ?, ?, ?)`).run(accountId, kind, message.slice(0, 1000), ok ? 1 : 0);
+  if (!ok && accountId) db().prepare(`UPDATE accounts SET sync_error = ? WHERE id = ?`).run(message.slice(0, 500), accountId);
+}
+
+export function appUrl() {
+  const u = process.env.APP_URL;
+  if (!u) throw new Error("Set APP_URL (your app's web address) in your hosting settings.");
+  return u.replace(/\/$/, "");
+}
+
+/** What a connector needs to publish one product to one account. */
+export type PublishInput = {
+  accountId: number;
+  productId: number;
+  sku: string;
+  quantity: number;
+  price: number | null;
+  listing: Record<string, unknown>; // already has account defaults applied
+  extra: Record<string, string | number>;
+  master: Record<string, unknown> | null;
+  imageUrls: string[];
+  offerId?: string | null;
+  externalId?: string | null;
+};
+
+export type PublishResult = { externalId: string; offerId?: string; url?: string };
+
+/** eBay/Amazon/Etsy carrier names for common UK couriers. */
+export function carrierFor(channel: "ebay" | "etsy" | "amazon", carrier: string | null): string {
+  const c = (carrier || "Royal Mail").toLowerCase();
+  const table: Record<string, Record<string, string>> = {
+    ebay: { "royal mail": "RoyalMail", evri: "Evri", hermes: "Evri", dpd: "DPD", parcelforce: "Parcelforce", yodel: "Yodel", dhl: "DHL", ups: "UPS", fedex: "FedEx" },
+    etsy: { "royal mail": "royal-mail", evri: "evri", hermes: "evri", dpd: "dpd-uk", parcelforce: "parcelforce", yodel: "yodel", dhl: "dhl", ups: "ups", fedex: "fedex" },
+    amazon: { "royal mail": "Royal Mail", evri: "Evri", hermes: "Evri", dpd: "DPD UK", parcelforce: "Parcelforce", yodel: "Yodel", dhl: "DHL", ups: "UPS", fedex: "FedEx" },
+  };
+  for (const [k, v] of Object.entries(table[channel])) if (c.includes(k)) return v;
+  return carrier || "Other";
+}

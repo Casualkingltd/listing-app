@@ -1,0 +1,37 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { currentUser } from "@/lib/users";
+import { log } from "@/lib/connectors/common";
+import { ebayFinishAuth } from "@/lib/connectors/ebay";
+import { etsyFinishAuth } from "@/lib/connectors/etsy";
+
+export const dynamic = "force-dynamic";
+
+// eBay and Etsy send the browser back here after the seller agrees.
+export async function GET(req: NextRequest, { params }: { params: Promise<{ channel: string }> }) {
+  const { channel } = await params;
+  if (!(await currentUser())) return NextResponse.redirect(new URL("/login", req.url));
+  let saved: { state: string; id: number; verifier: string } | null = null;
+  try {
+    saved = JSON.parse(req.cookies.get("connect")?.value || "null");
+  } catch {}
+  const q = req.nextUrl.searchParams;
+  const to = (path: string) => {
+    const r = NextResponse.redirect(new URL(path, req.url));
+    r.cookies.delete({ name: "connect", path: "/connect" });
+    return r;
+  };
+  if (!saved || q.get("state") !== saved.state) return to(`/accounts?error=${encodeURIComponent("The sign-in timed out or came from somewhere else. Press Connect again.")}`);
+  const code = q.get("code");
+  if (!code) return to(`/accounts/${saved.id}?error=${encodeURIComponent(q.get("error_description") || q.get("error") || "Sign-in was cancelled.")}`);
+  try {
+    if (channel === "ebay") await ebayFinishAuth(saved.id, code);
+    else if (channel === "etsy") await etsyFinishAuth(saved.id, code, saved.verifier);
+    else throw new Error("Unknown marketplace");
+    log(saved.id, "connect", "Connected");
+    return to(`/accounts/${saved.id}?connected=1`);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    log(saved.id, "connect", msg, false);
+    return to(`/accounts/${saved.id}?error=${encodeURIComponent(msg)}`);
+  }
+}
