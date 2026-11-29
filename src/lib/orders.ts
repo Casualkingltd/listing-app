@@ -6,7 +6,7 @@ import { db } from "./db";
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const COLUMNS: Record<string, string[]> = {
-  order_ref: ["ordernumber", "orderid", "orderreference", "channelreference", "salesrecordnumber", "orderno", "amazonorderid", "reference", "orderref"],
+  order_ref: ["ordernumber", "orderid", "orderreference", "channelreference", "salesrecordnumber", "orderno", "amazonorderid", "customerreference", "yourreference", "senderreference", "shipmentreference", "consignmentreference", "reference", "orderref", "ref"],
   order_date: ["orderdate", "purchasedate", "saledate", "paidondate", "createdon", "date", "ordercreated"],
   buyer_name: ["recipientname", "shiptoname", "postagename", "recipient", "fullname", "buyername", "customername", "name"],
   address1: ["addressline1", "shipaddress1", "postaddress1", "shiptoaddress1", "address1", "deliveryaddressline1", "street"],
@@ -24,7 +24,7 @@ const COLUMNS: Record<string, string[]> = {
   qty: ["quantity", "quantitypurchased", "qty", "itemquantity"],
   price: ["itemprice", "unitprice", "soldfor", "price", "itemtotal"],
   total: ["ordertotal", "totalprice", "total", "grandtotal"],
-  tracking: ["trackingnumber", "tracking", "trackingno", "trackingcode", "trackingid", "barcode"],
+  tracking: ["trackingnumber", "tracking", "trackingno", "trackingcode", "trackingid", "trackingreference", "parcelnumber", "parcelcode", "consignmentnumber", "barcode"],
   carrier: ["carrier", "carriername", "shippingcarrier", "courier", "postagecarrier"],
 };
 

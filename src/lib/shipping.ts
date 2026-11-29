@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { getSettings } from "./settings";
 import { toCsv } from "./csv";
+import { chooseCourier, getCourier, listCouriers, listRules, parseColumns } from "./couriers";
 
 export type OrderRow = {
   id: number;
@@ -27,6 +28,7 @@ export type OrderRow = {
   shipping_batch_id: number | null;
   shipped_at: string | null;
   tracking_sent: number;
+  courier_id: number | null;
 };
 
 export type ItemRow = {
@@ -79,15 +81,45 @@ export function itemsFor(orderIds: number[]): ItemRow[] {
     .all(...orderIds) as ItemRow[];
 }
 
+function orderWeightValue(o: OrderRow, its: ItemRow[], defaultWeight: number) {
+  const weight_g = its.reduce((a, i) => a + (i.weight_g ?? defaultWeight) * i.qty, 0);
+  const value = o.total ?? its.reduce((a, i) => a + (i.price ?? 0) * i.qty, 0);
+  return { weight_g, value };
+}
+
+/** Gives each new order without a courier one, using the courier rules. */
+export function assignCouriers(orderIds?: number[]) {
+  const d = db();
+  const s = getSettings();
+  const defW = Number(s.default_weight_g) || 0;
+  const orders = (listOrders({ status: "new" }) as OrderRow[]).filter((o) => !o.courier_id && (!orderIds || orderIds.includes(o.id)));
+  if (!orders.length) return;
+  const items = itemsFor(orders.map((o) => o.id));
+  const rules = listRules();
+  const couriers = listCouriers(true);
+  const upd = d.prepare(`UPDATE orders SET courier_id = ? WHERE id = ?`);
+  for (const o of orders) {
+    const its = items.filter((i) => i.order_id === o.id);
+    const { weight_g, value } = orderWeightValue(o, its, defW);
+    const c = chooseCourier({ account_id: o.account_id, postcode: o.postcode, weight_g, value }, rules, couriers);
+    if (c) upd.run(c, o.id);
+  }
+}
+
 /** Puts every new order into a shipping batch (the labels for today's dispatch). */
 export function createShippingBatch(auto = false): number | null {
   const d = db();
+  assignCouriers();
   const ids = (d.prepare(`SELECT id FROM orders WHERE status = 'new'`).all() as { id: number }[]).map((r) => r.id);
   if (!ids.length) return null;
   let batch = 0;
   d.transaction(() => {
     batch = Number(d.prepare(`INSERT INTO shipping_batches (order_count, auto) VALUES (?, ?)`).run(ids.length, auto ? 1 : 0).lastInsertRowid);
-    d.prepare(`UPDATE orders SET status = 'labelling', shipping_batch_id = ? WHERE status = 'new'`).run(batch);
+    d.prepare(
+      `UPDATE orders SET status = 'labelling', shipping_batch_id = ?,
+         carrier = COALESCE((SELECT name FROM couriers WHERE couriers.id = orders.courier_id), carrier)
+       WHERE status = 'new'`,
+    ).run(batch);
   })();
   return batch;
 }
@@ -96,39 +128,53 @@ export function listBatches() {
   return db().prepare(`SELECT * FROM shipping_batches ORDER BY id DESC LIMIT 60`).all() as { id: number; created_at: string; order_count: number; auto: number }[];
 }
 
-/**
- * CSV for Royal Mail Click & Drop's order import (or any courier's bulk upload).
- * Click & Drop lets you match these column names once and saves the mapping.
- */
-export function clickAndDropCsv(batchId: number) {
+/** How many orders in a batch go with each courier. */
+export function batchCouriers(batchId: number) {
+  return db()
+    .prepare(
+      `SELECT o.courier_id, COALESCE(c.name, 'No courier') AS name, COUNT(*) n FROM orders o LEFT JOIN couriers c ON c.id = o.courier_id
+       WHERE o.shipping_batch_id = ? AND o.status != 'cancelled' GROUP BY o.courier_id ORDER BY c.sort`,
+    )
+    .all(batchId) as { courier_id: number | null; name: string; n: number }[];
+}
+
+/** The upload file for one courier, in that courier's column layout. */
+export function courierCsv(batchId: number, courierId: number) {
   const s = getSettings();
-  const orders = listOrders({ batch: batchId }).filter((o) => o.status !== "cancelled");
+  const courier = getCourier(courierId);
+  if (!courier) return "";
+  const cols = parseColumns(courier.columns);
+  const orders = listOrders({ batch: batchId }).filter((o) => o.status !== "cancelled" && o.courier_id === courierId);
   const items = itemsFor(orders.map((o) => o.id));
+  const defW = Number(s.default_weight_g) || 0;
   const rows = orders.map((o) => {
     const its = items.filter((i) => i.order_id === o.id);
-    const weight = its.reduce((a, i) => a + (i.weight_g ?? (Number(s.default_weight_g) || 0)) * i.qty, 0);
-    return {
-      "Order reference": o.order_ref,
-      "Full name": o.buyer_name ?? "",
-      "Address line 1": o.address1 ?? "",
-      "Address line 2": o.address2 ?? "",
-      "Address line 3": o.address3 ?? "",
-      Town: o.city ?? "",
-      County: o.county ?? "",
-      Postcode: o.postcode ?? "",
-      "Country code": o.country ?? "GB",
-      Email: o.email ?? "",
-      Phone: o.phone ?? "",
-      "Order date": o.order_date.slice(0, 10),
-      "Order value": o.total ?? its.reduce((a, i) => a + (i.price ?? 0) * i.qty, 0),
-      "Weight (g)": weight || "",
-      "Package size": s.default_package || "",
-      "Shipping service": o.shipping_service || s.default_service || "",
-      Channel: o.account_name ?? "",
-      SKUs: its.map((i) => `${i.sku ?? "?"} x${i.qty}`).join("; "),
-      "Item description": its.map((i) => i.product_title || i.title || i.sku).join("; "),
-      "Stock rows": [...new Set(its.map((i) => i.stock_location).filter(Boolean))].join(", "),
+    const { weight_g, value } = orderWeightValue(o, its, defW);
+    const v: Record<string, string | number> = {
+      order_ref: o.order_ref,
+      name: o.buyer_name ?? "",
+      address1: o.address1 ?? "",
+      address2: o.address2 ?? "",
+      address3: o.address3 ?? "",
+      town: o.city ?? "",
+      county: o.county ?? "",
+      postcode: o.postcode ?? "",
+      country: o.country ?? "GB",
+      email: o.email ?? "",
+      phone: o.phone ?? "",
+      order_date: o.order_date.slice(0, 10),
+      value: Math.round(value * 100) / 100,
+      weight_g: weight_g || "",
+      weight_kg: weight_g ? Math.round(weight_g) / 1000 : "",
+      service: o.shipping_service || courier.default_service || s.default_service || "",
+      package: s.default_package || "",
+      description: its.map((i) => i.product_title || i.title || i.sku).join("; ").slice(0, 200),
+      skus: its.map((i) => `${i.sku ?? "?"} x${i.qty}`).join("; "),
+      units: its.reduce((a, i) => a + i.qty, 0),
+      rows: [...new Set(its.map((i) => i.stock_location).filter(Boolean))].join(", "),
+      channel: o.account_name ?? "",
     };
+    return Object.fromEntries(cols.map((c) => [c.header, c.fixed ?? (c.field ? v[c.field] : "")]));
   });
   return toCsv(rows);
 }

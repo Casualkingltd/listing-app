@@ -16,6 +16,9 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Purchase orders: at each supplier's cut-off the shortfall (sold beyond stock, minus open POs) becomes a PO and is emailed. Book goods in to add stock.
 - Shipping: at the dispatch cut-off, new orders go into a Click & Drop CSV. Upload the tracking file back; download tracking files per account.
 - Printing: pick lists, packing slips, POs, stock lists grouped by SKU, supplier, item or stockroom row.
+- Supplier messages: editable templates (standard, collection today, urgent) with placeholders; a default per supplier, changeable per PO.
+- Local suppliers: set to "straight away" and their PO is emailed as soon as orders are imported.
+- Couriers: Click & Drop, Evri, DPD, Parcelforce and any other, each with its own editable CSV column layout; rules pick the courier by account, weight, value or postcode; change per order.
 
 ## Coming next
 

@@ -21,6 +21,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <Link href="/stock">Stock</Link>
             <Link href="/purchasing">Purchase orders</Link>
             <Link href="/shipping">Shipping</Link>
+            <Link href="/couriers">Couriers</Link>
             <Link href="/suppliers">Suppliers</Link>
             <Link href="/accounts">Accounts</Link>
             <Link href="/export">Export</Link>

@@ -158,6 +158,42 @@ const MIGRATIONS: string[] = [
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
    CREATE TABLE job_runs (key TEXT PRIMARY KEY, last_date TEXT NOT NULL);
    ALTER TABLE products ADD COLUMN weight_g INTEGER;`,
+  `CREATE TABLE message_templates (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     subject TEXT NOT NULL,
+     body TEXT NOT NULL
+   );
+   INSERT INTO message_templates (name, subject, body) VALUES
+   ('Standard order', 'Purchase order {po_number} from {business_name}',
+    'Hello {contact_name},\n\nPlease supply the items below for purchase order {po_number} ({total_units} units in total).\nPlease confirm the order and let us know the delivery date.\n\nThank you,\n{business_name}'),
+   ('Collection today (local)', 'Order {po_number} for collection today - {business_name}',
+    'Hello {contact_name},\n\nPlease get the items below ready for collection. I will pick them up today.\nPurchase order {po_number}, {total_units} units in total.\n\nPlease let me know straight away if anything is out of stock.\n\nThank you,\n{business_name}'),
+   ('Urgent order', 'URGENT: purchase order {po_number} from {business_name}',
+    'Hello {contact_name},\n\nThis order is urgent. Please send the items below today if possible.\nPurchase order {po_number}, {total_units} units in total.\n\nThank you,\n{business_name}');
+   ALTER TABLE suppliers ADD COLUMN template_id INTEGER REFERENCES message_templates(id) ON DELETE SET NULL;
+   ALTER TABLE suppliers ADD COLUMN order_mode TEXT NOT NULL DEFAULT 'cutoff';
+   ALTER TABLE purchase_orders ADD COLUMN message TEXT;
+   CREATE TABLE couriers (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     default_service TEXT,
+     columns TEXT NOT NULL,
+     active INTEGER NOT NULL DEFAULT 1,
+     sort INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE courier_rules (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     courier_id INTEGER NOT NULL REFERENCES couriers(id) ON DELETE CASCADE,
+     account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+     min_weight_g INTEGER,
+     max_weight_g INTEGER,
+     min_value REAL,
+     max_value REAL,
+     postcode_prefix TEXT,
+     sort INTEGER NOT NULL DEFAULT 0
+   );
+   ALTER TABLE orders ADD COLUMN courier_id INTEGER REFERENCES couriers(id) ON DELETE SET NULL;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -188,6 +224,8 @@ export type Supplier = {
   address: string | null;
   cutoff_time: string | null;
   notes: string | null;
+  template_id: number | null;
+  order_mode: string;
 };
 
 export type ProductRow = {

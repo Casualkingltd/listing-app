@@ -12,16 +12,19 @@ export default function SuppliersPage() {
   );
   return (
     <>
-      <h1>Suppliers</h1>
+      <div className="spread">
+        <h1>Suppliers</h1>
+        <a className="button secondary" href="/suppliers/messages">Supplier messages</a>
+      </div>
       {suppliers.length > 0 && (
         <table style={{ marginBottom: 20 }}>
-          <thead><tr><th>Name</th><th>Email</th><th>Cut-off</th><th>Products</th></tr></thead>
+          <thead><tr><th>Name</th><th>Email</th><th>Sends orders</th><th>Products</th></tr></thead>
           <tbody>
             {suppliers.map((s) => (
               <tr key={s.id}>
                 <td><Link href={`/suppliers/${s.id}`}>{s.name}</Link></td>
                 <td>{s.email}</td>
-                <td>{s.cutoff_time}</td>
+                <td>{s.order_mode === "instant" ? "Straight away" : s.cutoff_time ? `Daily at ${s.cutoff_time}` : "Cut-off not set"}</td>
                 <td>{counts[s.id] ?? 0}</td>
               </tr>
             ))}

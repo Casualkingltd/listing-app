@@ -1,15 +1,22 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPO } from "@/lib/purchasing";
+import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate } from "@/lib/purchasing";
+import { db } from "@/lib/db";
 import { cancelPOAction, emailPOAction, receivePOAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
-export default async function POPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function POPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tpl?: string }> }) {
   const po = getPO(Number((await params).id));
   if (!po) notFound();
+  const { tpl } = await searchParams;
   const open = po.status === "open";
+  const templates = listTemplates();
+  const chosen = getTemplate(Number(tpl)) ?? supplierTemplate(po.supplier_id);
+  const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null } | undefined)?.contact_name;
+  const message = tpl || !po.message ? renderTemplate(chosen?.body ?? "", po, contact) : po.message;
+  const subject = renderTemplate(chosen?.subject ?? "Purchase order {po_number}", po, contact);
   return (
     <>
       <div className="spread">
@@ -28,9 +35,17 @@ export default async function POPage({ params }: { params: Promise<{ id: string 
         {po.email_error && <span className="error"> {po.email_error}</span>}
       </p>
       {open && (
-        <form action={emailPOAction} style={{ marginBottom: 16 }}>
+        <form action={emailPOAction} className="card stack">
           <input type="hidden" name="id" value={po.id} />
-          <SubmitButton className="secondary" pending="Sending...">{po.email_status === "sent" ? "Email again" : "Email to supplier"}</SubmitButton>
+          <div className="row">
+            Message:
+            {templates.map((t) => (
+              <Link key={t.id} href={`/purchasing/${po.id}?tpl=${t.id}`} className={`button ${chosen?.id === t.id ? "" : "secondary"}`}>{t.name}</Link>
+            ))}
+          </div>
+          <label>Subject<input name="subject" defaultValue={subject} key={`s-${chosen?.id}`} /></label>
+          <label>Message<textarea name="message" rows={7} defaultValue={message} key={`m-${chosen?.id}`} /><span className="hint">The list of items is added below this message.</span></label>
+          <div><SubmitButton pending="Sending...">{po.email_status === "sent" ? "Email again" : "Email to supplier"}</SubmitButton></div>
         </form>
       )}
       <form action={receivePOAction} className="card stack">

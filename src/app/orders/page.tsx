@@ -2,7 +2,8 @@ import Link from "next/link";
 import { itemsFor, listOrders } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
-import { cancelOrderAction, importOrdersAction } from "@/app/workflow-actions";
+import { cancelOrderAction, importOrdersAction, setOrderCourierAction } from "@/app/workflow-actions";
+import { listCouriers } from "@/lib/couriers";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const orders = listOrders({ status: status === "all" ? undefined : status, q: sp.q });
   const items = itemsFor(orders.map((o) => o.id));
   const accounts = listAccounts();
+  const couriers = listCouriers(true);
   return (
     <>
       <div className="spread">
@@ -60,7 +62,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <p className="muted">No orders here.</p>
       ) : (
         <table>
-          <thead><tr><th>Order</th><th>Date</th><th>Account</th><th>Buyer</th><th>Items</th><th>Tracking</th><th></th></tr></thead>
+          <thead><tr><th>Order</th><th>Date</th><th>Account</th><th>Buyer</th><th>Items</th><th>Courier / tracking</th><th></th></tr></thead>
           <tbody>
             {orders.map((o) => (
               <tr key={o.id}>
@@ -76,7 +78,20 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                     </div>
                   ))}
                 </td>
-                <td>{o.tracking_number}</td>
+                <td>
+                  {o.status === "new" || o.status === "labelling" ? (
+                    <form action={setOrderCourierAction} className="row">
+                      <input type="hidden" name="id" value={o.id} />
+                      <select name="courier_id" defaultValue={o.courier_id ?? ""} style={{ width: 170 }}>
+                        <option value="">Choose courier</option>
+                        {couriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                      <button className="secondary" style={{ padding: "6px 10px" }}>Set</button>
+                    </form>
+                  ) : (
+                    <>{o.carrier}<br />{o.tracking_number}</>
+                  )}
+                </td>
                 <td>
                   {o.status !== "cancelled" && o.status !== "shipped" && (
                     <form action={cancelOrderAction}><input type="hidden" name="id" value={o.id} /><button className="secondary" title="Cancel and put items back in stock">Cancel</button></form>

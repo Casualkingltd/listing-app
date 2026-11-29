@@ -70,6 +70,7 @@ export type PO = {
   sent_at: string | null;
   received_at: string | null;
   created_at: string;
+  message: string | null;
   supplier_id: number;
   supplier_name: string;
   supplier_email: string | null;
@@ -106,7 +107,46 @@ export function poCsv(po: PO & { lines: POLine[] }) {
   return toCsv(po.lines.map((l) => ({ "Your code": l.supplier_sku ?? "", "Our SKU": l.sku, Description: l.title ?? "", Quantity: l.qty })));
 }
 
-export async function emailPurchaseOrder(id: number) {
+export type Template = { id: number; name: string; subject: string; body: string };
+
+export function listTemplates(): Template[] {
+  return db().prepare(`SELECT * FROM message_templates ORDER BY id`).all() as Template[];
+}
+
+export function getTemplate(id?: number | null): Template | null {
+  if (!id) return null;
+  return (db().prepare(`SELECT * FROM message_templates WHERE id = ?`).get(id) as Template | undefined) ?? null;
+}
+
+/** Fills {placeholders} in a template for this PO. */
+export function renderTemplate(text: string, po: PO & { lines: POLine[] }, contactName?: string | null) {
+  const s = getSettings();
+  const values: Record<string, string> = {
+    supplier_name: po.supplier_name,
+    contact_name: contactName || po.supplier_name,
+    po_number: po.po_number,
+    business_name: s.business_name || "Our business",
+    business_phone: s.business_phone,
+    total_units: String(po.lines.reduce((a, l) => a + l.qty, 0)),
+    line_count: String(po.lines.length),
+    date: ukNow().date.split("-").reverse().join("/"),
+  };
+  return text.replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+}
+
+export const PLACEHOLDERS = ["{supplier_name}", "{contact_name}", "{po_number}", "{business_name}", "{business_phone}", "{total_units}", "{line_count}", "{date}"];
+
+/** The template a supplier uses by default (falls back to the first one). */
+export function supplierTemplate(supplierId: number): Template | null {
+  const row = db().prepare(`SELECT template_id FROM suppliers WHERE id = ?`).get(supplierId) as { template_id: number | null } | undefined;
+  return getTemplate(row?.template_id) ?? listTemplates()[0] ?? null;
+}
+
+/**
+ * Emails a PO. The message is, in order of preference: the text given here,
+ * the message saved on the PO, or the supplier's default template.
+ */
+export async function emailPurchaseOrder(id: number, opts: { subject?: string; message?: string } = {}) {
   const po = getPO(id);
   if (!po) throw new Error("Purchase order not found");
   if (!po.supplier_email) {
@@ -114,22 +154,25 @@ export async function emailPurchaseOrder(id: number) {
     throw new Error(`${po.supplier_name} has no email address`);
   }
   const s = getSettings();
-  const biz = s.business_name || "Our business";
+  const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null }).contact_name;
+  const tpl = supplierTemplate(po.supplier_id);
+  const message = opts.message ?? po.message ?? renderTemplate(tpl?.body ?? "Please supply the items below.", po, contact);
+  const subject = opts.subject || renderTemplate(tpl?.subject ?? "Purchase order {po_number} from {business_name}", po, contact);
+  db().prepare(`UPDATE purchase_orders SET message = ? WHERE id = ?`).run(message, id);
+
   const rows = po.lines
     .map((l) => `<tr><td>${esc(l.supplier_sku)}</td><td>${esc(l.sku)}</td><td>${esc(l.title)}</td><td style="text-align:right">${l.qty}</td></tr>`)
     .join("");
-  const html = `<p>Hello ${esc(po.supplier_name)},</p>
-<p>Please supply the following for purchase order <strong>${esc(po.po_number)}</strong>.</p>
+  const html = `<div>${esc(message).replace(/\n/g, "<br>")}</div>
+<p><strong>Purchase order ${esc(po.po_number)}</strong></p>
 <table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse">
 <tr><th>Your code</th><th>Our SKU</th><th>Description</th><th>Qty</th></tr>${rows}</table>
-<p>Total units: ${po.lines.reduce((a, l) => a + l.qty, 0)}</p>
-${s.business_address ? `<p>Deliver to:<br>${esc(s.business_address).replace(/\n/g, "<br>")}</p>` : ""}
-<p>Thank you,<br>${esc(biz)}${s.business_phone ? `<br>${esc(s.business_phone)}` : ""}</p>`;
-  const text = `Purchase order ${po.po_number}\n\n${po.lines.map((l) => `${l.supplier_sku ?? ""}\t${l.sku}\t${l.title ?? ""}\tx${l.qty}`).join("\n")}\n\n${biz}`;
+${s.business_address ? `<p>Deliver to:<br>${esc(s.business_address).replace(/\n/g, "<br>")}</p>` : ""}`;
+  const text = `${message}\n\nPurchase order ${po.po_number}\n${po.lines.map((l) => `${l.supplier_sku ?? ""}\t${l.sku}\t${l.title ?? ""}\tx${l.qty}`).join("\n")}`;
   try {
     await sendEmail({
       to: po.supplier_email,
-      subject: `Purchase order ${po.po_number} from ${biz}`,
+      subject,
       html,
       text,
       replyTo: s.business_email || undefined,
@@ -140,6 +183,23 @@ ${s.business_address ? `<p>Deliver to:<br>${esc(s.business_address).replace(/\n/
     db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run(e instanceof Error ? e.message : String(e), id);
     throw e;
   }
+}
+
+/** For suppliers set to "send straight away": order any shortfall now. */
+export async function sendInstantOrders(): Promise<number[]> {
+  const ids: number[] = [];
+  const sups = db().prepare(`SELECT id FROM suppliers WHERE order_mode = 'instant'`).all() as { id: number }[];
+  for (const s of sups) {
+    const id = createPurchaseOrder(s.id);
+    if (!id) continue;
+    ids.push(id);
+    try {
+      await emailPurchaseOrder(id);
+    } catch {
+      /* stored on the PO */
+    }
+  }
+  return ids;
 }
 
 /** Book goods in: adds received units to stock. Closes the PO when everything has arrived. */

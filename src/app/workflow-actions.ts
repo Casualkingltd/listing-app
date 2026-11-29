@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
 import { cancelOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createPurchaseOrder, emailPurchaseOrder, receivePO } from "@/lib/purchasing";
+import { cancelPO, createPurchaseOrder, emailPurchaseOrder, receivePO, sendInstantOrders } from "@/lib/purchasing";
+import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
 
@@ -28,6 +29,9 @@ export async function importOrdersAction(f: FormData) {
   if (r.missing.length) msg = `Could not find these columns in the file: ${r.missing.join(", ")}.`;
   else {
     msg = `Imported ${r.added} new orders (${r.items} items). ${r.skipped ? `${r.skipped} were already in and were skipped. ` : ""}`;
+    const instant = r.added ? await sendInstantOrders() : [];
+    if (instant.length) msg += `${instant.length} purchase order(s) sent straight away to local suppliers. `;
+    if (r.added) assignCouriers();
     if (r.unknownSkus.length) msg += `Unknown SKUs (not taken off stock until you add them): ${r.unknownSkus.slice(0, 15).join(", ")}${r.unknownSkus.length > 15 ? "..." : ""}`;
   }
   redirect("/orders" + q({ msg }));
@@ -91,8 +95,10 @@ export async function createAllPOsAction(f: FormData) {
 export async function emailPOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
+  const subject = typeof f.get("subject") === "string" ? String(f.get("subject")).trim() : undefined;
+  const message = typeof f.get("message") === "string" ? String(f.get("message")) : undefined;
   try {
-    await emailPurchaseOrder(id);
+    await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
   } catch {
     /* error is stored and shown on the PO page */
   }
@@ -151,4 +157,74 @@ export async function saveSettingsAction(f: FormData) {
     }
   }
   redirect("/settings?saved=1");
+}
+
+// ---------- Message templates ----------
+
+export async function saveTemplateAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id")) || null;
+  const name = String(f.get("name") || "").trim();
+  const subject = String(f.get("subject") || "").trim();
+  const body = String(f.get("body") || "");
+  if (!name || !subject || !body.trim()) redirect("/suppliers/messages?msg=" + encodeURIComponent("Fill in the name, subject and message."));
+  if (id) db().prepare(`UPDATE message_templates SET name = ?, subject = ?, body = ? WHERE id = ?`).run(name, subject, body, id);
+  else db().prepare(`INSERT INTO message_templates (name, subject, body) VALUES (?, ?, ?)`).run(name, subject, body);
+  redirect("/suppliers/messages?msg=Saved");
+}
+
+export async function deleteTemplateAction(f: FormData) {
+  await requireUser();
+  db().prepare(`DELETE FROM message_templates WHERE id = ?`).run(Number(f.get("id")));
+  redirect("/suppliers/messages");
+}
+
+// ---------- Couriers ----------
+
+export async function saveCourierAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id")) || null;
+  const name = String(f.get("name") || "").trim();
+  const columns = String(f.get("columns") || "").trim();
+  if (!name || !columns) redirect("/couriers?msg=" + encodeURIComponent("A courier needs a name and at least one column."));
+  const service = String(f.get("default_service") || "").trim() || null;
+  const active = f.get("active") === "on" || !id ? 1 : 0;
+  const sort = Number(f.get("sort")) || 0;
+  if (id) db().prepare(`UPDATE couriers SET name = ?, default_service = ?, columns = ?, active = ?, sort = ? WHERE id = ?`).run(name, service, columns, active, sort, id);
+  else db().prepare(`INSERT INTO couriers (name, default_service, columns, sort) VALUES (?, ?, ?, ?)`).run(name, service, columns, sort);
+  redirect("/couriers?msg=Saved");
+}
+
+export async function deleteCourierAction(f: FormData) {
+  await requireUser();
+  db().prepare(`DELETE FROM couriers WHERE id = ?`).run(Number(f.get("id")));
+  redirect("/couriers");
+}
+
+export async function saveRuleAction(f: FormData) {
+  await requireUser();
+  const n = (k: string) => {
+    const v = String(f.get(k) ?? "").trim();
+    return v === "" ? null : Number(v);
+  };
+  const courier = Number(f.get("courier_id"));
+  if (!courier) redirect("/couriers");
+  db()
+    .prepare(`INSERT INTO courier_rules (courier_id, account_id, min_weight_g, max_weight_g, min_value, max_value, postcode_prefix, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(courier, n("account_id"), n("min_weight_g"), n("max_weight_g"), n("min_value"), n("max_value"), String(f.get("postcode_prefix") || "").trim() || null, n("sort") ?? 0);
+  redirect("/couriers?msg=Rule added");
+}
+
+export async function deleteRuleAction(f: FormData) {
+  await requireUser();
+  db().prepare(`DELETE FROM courier_rules WHERE id = ?`).run(Number(f.get("id")));
+  redirect("/couriers");
+}
+
+export async function setOrderCourierAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const c = Number(f.get("courier_id")) || null;
+  db().prepare(`UPDATE orders SET courier_id = ?, carrier = COALESCE((SELECT name FROM couriers WHERE id = ?), carrier) WHERE id = ? AND status IN ('new', 'labelling')`).run(c, c, id);
+  revalidatePath("/orders");
 }

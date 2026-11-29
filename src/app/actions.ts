@@ -204,14 +204,15 @@ export async function saveSupplier(f: FormData) {
   const id = num(f, "id");
   const name = str(f, "name");
   if (!name) return;
-  const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), str(f, "cutoff_time"), str(f, "notes")];
+  const mode = f.get("order_mode") === "instant" ? "instant" : "cutoff";
+  const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), str(f, "cutoff_time"), str(f, "notes"), num(f, "template_id"), mode];
   if (id) {
     db()
-      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=? WHERE id=?`)
+      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=? WHERE id=?`)
       .run(...vals, id);
   } else {
     db()
-      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes) VALUES (?,?,?,?,?,?,?)`)
+      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode) VALUES (?,?,?,?,?,?,?,?,?)`)
       .run(...vals);
   }
   redirect("/suppliers");

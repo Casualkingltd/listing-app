@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { listBatches } from "@/lib/shipping";
+import { batchCouriers, listBatches } from "@/lib/shipping";
 import { getSettings } from "@/lib/settings";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
@@ -29,7 +29,8 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
           {s.shipping_auto === "1" && s.dispatch_cutoff
             ? `Automatic: at ${s.dispatch_cutoff} each day, every order received up to then goes into a shipping file.`
             : "Automatic shipping files are off. Set a dispatch cut-off in Settings, or create the file here."}{" "}
-          Upload the file to Royal Mail Click &amp; Drop (Import orders) or your courier to print the labels.
+          Each courier gets its own file. Upload it to that courier&apos;s website (for Royal Mail, Click &amp; Drop &gt; Import orders) to print the labels.
+          Choose couriers and their file layouts on the <Link href="/couriers">Couriers</Link> page.
         </p>
         <form action={createBatchAction} className="row">
           <SubmitButton pending="Creating...">Create shipping file now ({waiting} orders waiting)</SubmitButton>
@@ -44,7 +45,13 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
                   <td>{b.created_at.slice(0, 16)}</td>
                   <td>{b.order_count}</td>
                   <td className="row">
-                    <a className="button" href={`/shipping/batch/${b.id}`}>Click &amp; Drop CSV</a>
+                    {batchCouriers(b.id).map((c) =>
+                      c.courier_id ? (
+                        <a key={c.courier_id} className="button" href={`/shipping/batch/${b.id}?courier=${c.courier_id}`}>{c.name} file ({c.n})</a>
+                      ) : (
+                        <Link key="none" className="button secondary" href="/orders?status=labelling">{c.n} with no courier</Link>
+                      ),
+                    )}
                     <Link className="button secondary" href={`/print?type=picklist&batch=${b.id}&group=row`}>Pick list</Link>
                     <Link className="button secondary" href={`/print?type=packing&batch=${b.id}`}>Packing slips</Link>
                   </td>
@@ -57,7 +64,7 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
 
       <form action={importTrackingAction} className="card stack">
         <h2 style={{ marginTop: 0 }}>2. Add tracking numbers</h2>
-        <p className="muted">After printing labels, export the shipped orders from Click &amp; Drop (or your courier) with the order reference and tracking number, and upload the file here. The orders are marked as shipped.</p>
+        <p className="muted">After printing labels, download the shipped orders from Click &amp; Drop, Evri, DPD or any courier (with the order reference and tracking number), and upload the file here. You can upload one file per courier. The orders are marked as shipped.</p>
         <label>Tracking file (CSV)<input type="file" name="file" accept=".csv,.txt,text/csv" required /></label>
         <div><SubmitButton pending="Reading...">Upload tracking</SubmitButton></div>
       </form>

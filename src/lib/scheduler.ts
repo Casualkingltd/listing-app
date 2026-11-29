@@ -20,7 +20,7 @@ export async function tick(now = new Date()) {
   const s = getSettings();
 
   if (s.po_auto_send === "1") {
-    const suppliers = db().prepare(`SELECT * FROM suppliers WHERE cutoff_time IS NOT NULL AND cutoff_time != ''`).all() as Supplier[];
+    const suppliers = db().prepare(`SELECT * FROM suppliers WHERE order_mode != 'instant' AND cutoff_time IS NOT NULL AND cutoff_time != ''`).all() as Supplier[];
     for (const sup of suppliers) {
       const key = `po:${sup.id}`;
       if (sup.cutoff_time! > time || ranToday(key, date)) continue;
