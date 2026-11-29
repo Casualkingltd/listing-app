@@ -194,6 +194,7 @@ const MIGRATIONS: string[] = [
      sort INTEGER NOT NULL DEFAULT 0
    );
    ALTER TABLE orders ADD COLUMN courier_id INTEGER REFERENCES couriers(id) ON DELETE SET NULL;`,
+  `ALTER TABLE products ADD COLUMN photo_mode TEXT NOT NULL DEFAULT 'auto';`,
 ];
 
 function migrate(db: Database.Database) {
@@ -239,6 +240,7 @@ export type ProductRow = {
   stock_qty: number;
   stock_location: string | null;
   weight_g: number | null;
+  photo_mode: string;
   source_url: string | null;
   source_text: string | null;
   notes: string | null;

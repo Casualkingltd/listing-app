@@ -21,6 +21,14 @@ export function NewProductForm({ suppliers, accounts }: { suppliers: { id: numbe
           <span className="hint">Your own product photos. Up to 8 are sent to the AI.</span>
         </label>
         <label>
+          Photos for each channel
+          <select name="photo_mode" defaultValue="auto">
+            <option value="auto">Make channel-ready versions (sharpen, enhance, resize, white background)</option>
+            <option value="original">Keep my original photos as they are</option>
+          </select>
+          <span className="hint">You can change this later on the product page. Defaults are in Settings, Photo settings.</span>
+        </label>
+        <label>
           Supplier or product link
           <input type="url" name="source_url" placeholder="https://..." />
         </label>

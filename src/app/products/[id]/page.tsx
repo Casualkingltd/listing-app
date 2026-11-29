@@ -3,8 +3,10 @@ import { getListings, getProduct, getTargets, listSuppliers } from "@/lib/produc
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
+import { setPhotoModeAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ListingEditor } from "./ListingEditor";
+import { PHOTO_CHANNELS } from "@/lib/imagePresets";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +56,34 @@ export default async function ProductPage({
           <input type="file" name="photos" accept="image/*" multiple style={{ width: "auto" }} />
           <SubmitButton className="secondary" pending="Uploading...">Add photos</SubmitButton>
         </form>
+        {p.images.length > 0 && (
+          <>
+            <div className="spread">
+              <h3>Photos for each channel <a className="hint" href="/settings/photos">(default settings)</a></h3>
+              <form action={setPhotoModeAction} className="row">
+                <input type="hidden" name="id" value={p.id} />
+                <select name="photo_mode" defaultValue={p.photo_mode} style={{ width: 330 }}>
+                  <option value="auto">Make channel-ready versions</option>
+                  <option value="original">Keep my original photos as they are</option>
+                </select>
+                <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
+              </form>
+            </div>
+            {PHOTO_CHANNELS.map((c) => (
+              <div key={c.key} className="row" style={{ marginBottom: 8 }}>
+                <span style={{ width: 150, fontWeight: 600 }}>{c.label}</span>
+                <div className="photos">
+                  {p.images.map((img) => (
+                    <a key={img} href={`/files/${c.key}/${img}`} target="_blank" download={`${p.sku}-${c.key}-${p.images.indexOf(img) + 1}.jpg`}>
+                      <img src={`/files/${c.key}/${img}?m=${p.photo_mode}`} alt="" loading="lazy" style={{ width: 80, height: 80, objectFit: "contain", background: "#fff" }} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <p className="hint">Click a photo to download it. Exports and listings use these versions.</p>
+          </>
+        )}
       </div>
 
       <form action={updateProduct} className="card stack">

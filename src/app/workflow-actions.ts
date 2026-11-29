@@ -228,3 +228,41 @@ export async function setOrderCourierAction(f: FormData) {
   db().prepare(`UPDATE orders SET courier_id = ?, carrier = COALESCE((SELECT name FROM couriers WHERE id = ?), carrier) WHERE id = ? AND status IN ('new', 'labelling')`).run(c, c, id);
   revalidatePath("/orders");
 }
+
+// ---------- Photo settings ----------
+
+export async function savePhotoPresetAction(f: FormData) {
+  await requireUser();
+  const { getPresets, savePresets, cleanPreset, DEFAULT_PRESETS } = await import("@/lib/imagePresets");
+  const ch = String(f.get("channel"));
+  const all = getPresets();
+  if (!all[ch]) redirect("/settings/photos");
+  all[ch] = cleanPreset(
+    {
+      width: f.get("width"), height: f.get("height"), fill: f.get("fill"), background: f.get("background"),
+      brightness: f.get("brightness"), saturation: f.get("saturation"), sharpen: f.get("sharpen"),
+      quality: f.get("quality"), maxKb: f.get("maxKb"), enabled: f.get("enabled") === "on", trim: f.get("trim") === "on", whiten: f.get("whiten") === "on", enhance: f.get("enhance") === "on",
+    },
+    DEFAULT_PRESETS[ch],
+  );
+  savePresets(all);
+  redirect("/settings/photos?saved=1");
+}
+
+export async function resetPhotoPresetAction(f: FormData) {
+  await requireUser();
+  const { getPresets, savePresets, DEFAULT_PRESETS } = await import("@/lib/imagePresets");
+  const ch = String(f.get("channel"));
+  const all = getPresets();
+  if (DEFAULT_PRESETS[ch]) all[ch] = DEFAULT_PRESETS[ch];
+  savePresets(all);
+  redirect("/settings/photos?saved=1");
+}
+
+export async function setPhotoModeAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const mode = f.get("photo_mode") === "original" ? "original" : "auto";
+  db().prepare(`UPDATE products SET photo_mode = ? WHERE id = ?`).run(mode, id);
+  revalidatePath(`/products/${id}`);
+}

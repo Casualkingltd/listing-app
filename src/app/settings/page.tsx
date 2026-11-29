@@ -16,7 +16,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   );
   return (
     <>
-      <h1>Settings</h1>
+      <div className="spread"><h1>Settings</h1><a className="button secondary" href="/settings/photos">Photo settings</a></div>
       {saved && <p className="muted">Saved.</p>}
       <form action={saveSettingsAction} className="stack">
         <div className="card stack">

@@ -97,8 +97,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
 
   const res = db()
     .prepare(
-      `INSERT INTO products (sku, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, stock_location, source_url, source_text, notes, images, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'generating', ?)`,
+      `INSERT INTO products (sku, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, stock_location, source_url, source_text, notes, images, status, created_by, photo_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'generating', ?, ?)`,
     )
     .run(
       sku,
@@ -113,6 +113,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       notes,
       JSON.stringify(images),
       user.id,
+      f.get("photo_mode") === "original" ? "original" : "auto",
     );
   const id = Number(res.lastInsertRowid);
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);

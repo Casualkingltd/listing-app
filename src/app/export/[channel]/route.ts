@@ -45,7 +45,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
       } else row[k] = v;
     }
     const imgs = JSON.parse(r.images || "[]") as string[];
-    imgs.forEach((n, i) => (row[`image_${i + 1}`] = `${base}/files/${n}`));
+    imgs.forEach((n, i) => (row[`image_${i + 1}`] = `${base}/files/${channel}/${n}`));
     row.Supplier = r.supplier ?? "";
     return row;
   });
