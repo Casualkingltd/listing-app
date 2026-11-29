@@ -6,7 +6,7 @@ export const COOKIE_MAX_AGE = 14 * 24 * 3600;
 
 function secret() {
   const s = process.env.SESSION_SECRET;
-  if (!s || s.length < 16) throw new Error("Set SESSION_SECRET (at least 16 characters) in your hosting settings.");
+  if (!s || !s.trim()) throw new Error("Set SESSION_SECRET in your hosting settings.");
   return s;
 }
 

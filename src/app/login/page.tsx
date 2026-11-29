@@ -57,6 +57,14 @@ const ERRORS: Record<string, string> = {
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
+  const missing = ["SESSION_SECRET", ...(userCount() === 0 ? ["SETUP_CODE"] : [])].filter((k) => !process.env[k]?.trim());
+  if (missing.length)
+    return (
+      <div className="card narrow">
+        <h1>Almost there</h1>
+        <p className="error">Add {missing.join(" and ")} in Railway (Variables), with something typed after the = sign. The app restarts by itself, then reload this page.</p>
+      </div>
+    );
   const firstRun = userCount() === 0;
   return (
     <div className="card narrow">
