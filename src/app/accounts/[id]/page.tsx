@@ -15,6 +15,7 @@ const KEY_NAMES: Record<string, string> = {
   ebay: "EBAY_CLIENT_ID, EBAY_CLIENT_SECRET and EBAY_RUNAME",
   etsy: "ETSY_API_KEY and ETSY_SHARED_SECRET",
   amazon: "AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET and AMAZON_APP_ID",
+  tiktok: "TIKTOK_APP_KEY, TIKTOK_APP_SECRET and TIKTOK_SERVICE_ID",
 };
 
 export default async function AccountSettingsPage({

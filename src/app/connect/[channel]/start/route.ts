@@ -5,6 +5,7 @@ import { getAccount } from "@/lib/connectors/common";
 import { ebayAuthUrl, ebayConfigured } from "@/lib/connectors/ebay";
 import { etsyAuthStart, etsyConfigured } from "@/lib/connectors/etsy";
 import { amazonAuthUrl, amazonOAuthReady } from "@/lib/connectors/amazon";
+import { tiktokAuthUrl, tiktokConfigured } from "@/lib/connectors/tiktok";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
   } else if (channel === "amazon") {
     if (!amazonOAuthReady()) return back("Amazon app keys are not set up yet (AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET, AMAZON_APP_ID).", id);
     url = amazonAuthUrl(state);
+  } else if (channel === "tiktok") {
+    if (!tiktokConfigured()) return back("TikTok Shop app keys are not set up yet (TIKTOK_APP_KEY, TIKTOK_APP_SECRET, TIKTOK_SERVICE_ID).", id);
+    url = tiktokAuthUrl(state);
   } else return back("This marketplace connects from its account page.", id);
   const res = NextResponse.redirect(url);
   res.cookies.set("connect", JSON.stringify({ state, id, verifier }), { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", maxAge: 900, path: "/connect" });

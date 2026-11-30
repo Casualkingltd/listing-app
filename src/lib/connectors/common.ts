@@ -81,6 +81,7 @@ export type PublishInput = {
   imageUrls: string[];
   offerId?: string | null;
   externalId?: string | null;
+  weightG?: number | null;
   /** Variations, when the product has them. */
   variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string> }[];
 };
@@ -88,7 +89,8 @@ export type PublishInput = {
 export type PublishResult = { externalId: string; offerId?: string; url?: string };
 
 /** eBay/Amazon/Etsy carrier names for common UK couriers. */
-export function carrierFor(channel: "ebay" | "etsy" | "amazon", carrier: string | null): string {
+export function carrierFor(channel: "ebay" | "etsy" | "amazon" | "tiktok", carrier: string | null): string {
+  if (channel === "tiktok") channel = "amazon";
   const c = (carrier || "Royal Mail").toLowerCase();
   const table: Record<string, Record<string, string>> = {
     ebay: { "royal mail": "RoyalMail", evri: "Evri", hermes: "Evri", dpd: "DPD", parcelforce: "Parcelforce", yodel: "Yodel", dhl: "DHL", ups: "UPS", fedex: "FedEx" },

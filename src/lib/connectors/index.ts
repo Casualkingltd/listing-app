@@ -9,14 +9,15 @@ import { log, appUrl, type PublishInput, type PublishResult } from "./common";
 import { ebayConfigured, ebayFetchOrders, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
 import { amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
+import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { clickDropConfigured, clickDropCreate, clickDropStatus, type CdOrder } from "./clickdrop";
 
-export const CONNECTABLE = ["ebay", "etsy", "amazon"] as const;
+export const CONNECTABLE = ["ebay", "etsy", "amazon", "tiktok"] as const;
 export type Connectable = (typeof CONNECTABLE)[number];
 export const isConnectable = (c: string): c is Connectable => (CONNECTABLE as readonly string[]).includes(c);
 
 export function appKeysReady(channel: string) {
-  return channel === "ebay" ? ebayConfigured() : channel === "etsy" ? etsyConfigured() : channel === "amazon" ? amazonConfigured() : false;
+  return channel === "ebay" ? ebayConfigured() : channel === "etsy" ? etsyConfigured() : channel === "amazon" ? amazonConfigured() : channel === "tiktok" ? tiktokConfigured() : false;
 }
 
 // ---------- Publishing ----------
@@ -36,7 +37,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
   const applied = listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed });
   const base = appUrl();
   const kids = listVariants(p.id);
-  if (kids.length && a.channel !== "ebay") throw new Error(`This product has variations. Direct publishing of variations works for eBay now; for ${a.channel === "etsy" ? "Etsy" : "Amazon"} use Export for the moment.`);
+  if (kids.length && a.channel !== "ebay" && a.channel !== "tiktok") throw new Error(`This product has variations. Direct publishing of variations works for eBay and TikTok now; for ${a.channel === "etsy" ? "Etsy" : "Amazon"} use Export for the moment.`);
   const accSettings = getAccountSettings(a.id);
   const input: PublishInput = {
     accountId: a.id,
@@ -50,10 +51,11 @@ export async function publishTarget(productId: number, accountId: number): Promi
     imageUrls: imagesForChannel(p, listingKeyFor(a.channel)).map((n) => `${base}/files/${listingKeyFor(a.channel)}/${n}`),
     offerId: t?.offer_id,
     externalId: t?.external_id,
+    weightG: p.weight_g,
     variants: kids.map((k) => ({ sku: k.sku, quantity: Math.max(0, k.stock_qty), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options })),
   };
   try {
-    const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : await amazonPublish(input);
+    const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : a.channel === "tiktok" ? await tiktokPublish(input) : await amazonPublish(input);
     db()
       .prepare(
         `INSERT INTO listing_targets (product_id, account_id, status, external_id, offer_id, error, published_at, pushed_qty) VALUES (?, ?, 'listed', ?, ?, NULL, datetime('now'), ?)
@@ -78,7 +80,7 @@ export async function publishAll(productId: number) {
   const rows = db()
     .prepare(
       `SELECT t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id
-       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon')`,
+       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon','tiktok')`,
     )
     .all(productId) as { account_id: number }[];
   const results: { accountId: number; ok: boolean; message: string }[] = [];
@@ -106,8 +108,8 @@ export async function pushStock(accountId: number) {
     .all(accountId) as { product_id: number; external_id: string; offer_id: string | null; sku: string; stock_qty: number; sell_price: number | null }[];
   // Products with variations: send each variation's stock when any of them changed.
   const groups = (db()
-    .prepare(`SELECT t.product_id, t.pushed_sig FROM listing_targets t WHERE t.account_id = ? AND t.status = 'listed' AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = t.product_id)`)
-    .all(accountId) as { product_id: number; pushed_sig: string | null }[])
+    .prepare(`SELECT t.product_id, t.pushed_sig, t.external_id, t.offer_id FROM listing_targets t WHERE t.account_id = ? AND t.status = 'listed' AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = t.product_id)`)
+    .all(accountId) as { product_id: number; pushed_sig: string | null; external_id: string | null; offer_id: string | null }[])
     .map((g) => ({ ...g, sig: stockSignature(g.product_id) }))
     .filter((g) => g.sig !== g.pushed_sig);
   const groupIds = new Set(groups.map((g) => g.product_id));
@@ -115,11 +117,12 @@ export async function pushStock(accountId: number) {
   if (!singles.length && !groups.length) return 0;
   const items = [
     ...singles.map((r) => ({ sku: r.sku, quantity: Math.max(0, r.stock_qty), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
-    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: v.sku, quantity: Math.max(0, v.stock_qty), offerId: null, externalId: "", productType: null }))),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: v.sku, quantity: Math.max(0, v.stock_qty), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" ? g.external_id ?? "" : "", productType: null }))),
   ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
   else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);
   else if (a.channel === "amazon") await amazonUpdateStock(accountId, items);
+  else if (a.channel === "tiktok") await tiktokUpdateStock(accountId, items);
   const upd = db().prepare(`UPDATE listing_targets SET pushed_qty = ? WHERE product_id = ? AND account_id = ?`);
   for (const r of singles) upd.run(Math.max(0, r.stock_qty), r.product_id, accountId);
   const updSig = db().prepare(`UPDATE listing_targets SET pushed_sig = ? WHERE product_id = ? AND account_id = ?`);
@@ -139,6 +142,7 @@ export async function pullOrders(accountId: number) {
   if (a.channel === "ebay") orders = await ebayFetchOrders(accountId, since);
   else if (a.channel === "etsy") orders = await etsyFetchOrders(accountId, since);
   else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, since);
+  else if (a.channel === "tiktok") orders = await tiktokFetchOrders(accountId, since);
   let added = 0;
   for (const o of orders) if (insertOrder(o, accountId).added) added++;
   db().prepare(`UPDATE accounts SET last_order_time = ? WHERE id = ?`).run(started, accountId);
@@ -158,6 +162,7 @@ export async function pushTracking(accountId: number) {
       if (a.channel === "ebay") await ebaySendTracking(accountId, o, lines);
       else if (a.channel === "etsy") await etsySendTracking(accountId, o);
       else if (a.channel === "amazon") await amazonSendTracking(accountId, o, lines);
+      else if (a.channel === "tiktok") await tiktokSendTracking(accountId, o, lines);
       db().prepare(`UPDATE orders SET tracking_sent = 1, tracking_error = NULL WHERE id = ?`).run(o.id);
       sent++;
     } catch (e) {
@@ -173,7 +178,7 @@ export async function pushTracking(accountId: number) {
 /** One full sync of every connected account: orders in, then stock out to all, then tracking. */
 export async function syncAll() {
   const accounts = db()
-    .prepare(`SELECT * FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon')`)
+    .prepare(`SELECT * FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon','tiktok')`)
     .all() as Account[];
   // Orders first from every account, so a sale on one account lowers stock on all the others in the same run.
   for (const a of accounts) {
@@ -274,7 +279,7 @@ export async function clickDropFetchTracking() {
 /** Stock only: cheap when nothing changed, so it runs every minute. */
 export async function pushStockAll() {
   const accounts = db()
-    .prepare(`SELECT id FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon')`)
+    .prepare(`SELECT id FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon','tiktok')`)
     .all() as { id: number }[];
   for (const a of accounts) {
     try {
