@@ -21,8 +21,8 @@ export function userCount() {
   return (db().prepare(`SELECT COUNT(*) n FROM users`).get() as { n: number }).n;
 }
 
-export function listUsers(): User[] {
-  return db().prepare(`SELECT id, name, username, is_admin FROM users ORDER BY id`).all() as User[];
+export function listUsers(): (User & { totp_enabled?: number; password_changed_at?: string | null })[] {
+  return db().prepare(`SELECT id, name, username, is_admin, totp_enabled, password_changed_at FROM users ORDER BY id`).all() as User[];
 }
 
 export async function currentUser(): Promise<User | null> {

@@ -10,8 +10,9 @@ import { generateListings } from "@/lib/ai";
 import { getProduct, saveGeneration } from "@/lib/products";
 import { isChannel } from "@/lib/channels";
 import { COOKIE } from "@/lib/auth";
-import { hashPassword, requireAdmin, requireUser } from "@/lib/users";
+import { checkPassword, hashPassword, requireAdmin, requireUser } from "@/lib/users";
 import { MARKETPLACES } from "@/lib/channels";
+import { passwordProblem, resetTotp, secUser, setPassword } from "@/lib/security";
 import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice } from "@/lib/prompts";
 import { listVariants, variantSummary } from "@/lib/variants";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
@@ -308,9 +309,13 @@ export async function addUser(f: FormData) {
   const name = str(f, "name");
   const username = str(f, "username");
   const password = String(f.get("password") || "");
-  if (!name || !username || password.length < 8) redirect("/people?error=short");
+  if (!name || !username) redirect("/people?error=short");
+  const problem = passwordProblem(password, username);
+  if (problem) redirect(`/people?msg=${encodeURIComponent(problem)}`);
   if (db().prepare(`SELECT 1 FROM users WHERE username = ?`).get(username)) redirect("/people?error=taken");
-  db().prepare(`INSERT INTO users (name, username, password_hash, is_admin) VALUES (?, ?, ?, ?)`).run(name, username, hashPassword(password), f.get("is_admin") === "on" ? 1 : 0);
+  // A password set by someone else must be changed by its owner at first login.
+  db().prepare(`INSERT INTO users (name, username, password_hash, is_admin, password_changed_at, must_change_password) VALUES (?, ?, ?, ?, datetime('now'), 1)`)
+    .run(name, username, hashPassword(password), f.get("is_admin") === "on" ? 1 : 0);
   redirect("/people?ok=1");
 }
 
@@ -319,8 +324,34 @@ export async function changePassword(f: FormData) {
   const id = Number(f.get("id"));
   if (id !== me.id && !me.is_admin) redirect("/people");
   const password = String(f.get("password") || "");
-  if (password.length < 8) redirect("/people?error=short");
-  db().prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(hashPassword(password), id);
+  const target = db().prepare(`SELECT username FROM users WHERE id = ?`).get(id) as { username: string } | undefined;
+  const problem = passwordProblem(password, target?.username);
+  if (problem) redirect(`/people?msg=${encodeURIComponent(problem)}`);
+  setPassword(id, hashPassword(password));
+  // Reset by an admin: the person picks their own at next login.
+  if (id !== me.id) db().prepare(`UPDATE users SET must_change_password = 1 WHERE id = ?`).run(id);
+  redirect("/people?ok=1");
+}
+
+export async function changeOwnPassword(f: FormData) {
+  const me = await requireUser();
+  const u = secUser(me.id)!;
+  const back = (e: string) => redirect(`/change-password?error=${encodeURIComponent(e)}`);
+  if (!checkPassword(String(f.get("current") || ""), u.password_hash)) back("The current password is not right.");
+  const password = String(f.get("password") || "");
+  if (password !== String(f.get("password2") || "")) back("The two new passwords are different.");
+  const problem = passwordProblem(password, u.username);
+  if (problem) back(problem);
+  if (checkPassword(password, u.password_hash)) back("Choose a password you have not used before.");
+  setPassword(me.id, hashPassword(password));
+  redirect("/?pw=1");
+}
+
+export async function resetTwoStepAction(f: FormData) {
+  const me = await requireAdmin();
+  const id = Number(f.get("id"));
+  if (id === me.id) redirect("/people");
+  resetTotp(id);
   redirect("/people?ok=1");
 }
 

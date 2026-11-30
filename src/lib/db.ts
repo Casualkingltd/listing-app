@@ -252,6 +252,15 @@ const MIGRATIONS: string[] = [
      ('channel', 'tiktok', 'Standard TikTok Shop', 'Short, punchy, easy to read on a phone.', '{"main_photo":"white"}'),
      ('channel', 'other', 'Standard OnBuy / Temu', 'Plain, factual listing.', '{"main_photo":"white"}'),
      ('category', NULL, 'General', 'No special rules for this category.', NULL);`,
+  `ALTER TABLE users ADD COLUMN totp_secret TEXT;
+   ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE users ADD COLUMN password_changed_at TEXT;
+   ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE users ADD COLUMN locked_until TEXT;
+   ALTER TABLE users ADD COLUMN last_totp_step INTEGER;
+   -- Existing passwords were set under the old 8-character rule: ask for a new one at next login.
+   UPDATE users SET must_change_password = 1, password_changed_at = datetime('now');`,
 ];
 
 function migrate(db: Database.Database) {
