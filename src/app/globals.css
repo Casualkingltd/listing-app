@@ -193,7 +193,7 @@ button.linkish:hover { background: #f2f4f7; }
 .om-toast a { color: #84caff; font-weight: 600; }
 .om-x { all: unset; cursor: pointer; opacity: .7; }
 
-/* Website watch */
+/* Watch List */
 .watch-layout { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
 @media (max-width: 1000px) { .watch-layout { grid-template-columns: 1fr; } }
 .watch-sites { padding: 8px; }

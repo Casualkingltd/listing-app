@@ -4,7 +4,7 @@ import net from "node:net";
 import { db } from "./db";
 import { emailConfigured, sendEmail } from "./email";
 
-// Website watch: Arif saves category pages from other websites. Each page is checked on a timer;
+// Watch List: Arif saves category pages from other websites. Each page is checked on a timer;
 // products not seen before are stored with their picture and announced by email and/or WhatsApp.
 // The first check of a page only records what is already there, so old products don't count as new.
 

@@ -56,7 +56,7 @@ export default async function WatchPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <div className="spread">
-        <h1>Website watch{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.name}</span>}</h1>
+        <h1>Watch List{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.name}</span>}</h1>
       </div>
       <p className="hint">Add the link to a page that lists products, such as a supplier&apos;s “New in” or a category page. The app looks at it on a timer and shows any product that wasn&apos;t there before, with its picture, under the day it appeared.</p>
       {sp.msg && <p className="ok">{sp.msg}</p>}
