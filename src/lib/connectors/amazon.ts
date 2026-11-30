@@ -13,6 +13,41 @@ export function amazonConfigured() {
   return !!(process.env.AMAZON_LWA_CLIENT_ID && process.env.AMAZON_LWA_CLIENT_SECRET);
 }
 
+// Website sign-in for each Amazon account (also works while the app is still a draft, with version=beta).
+export const amazonOAuthReady = () => amazonConfigured() && !!process.env.AMAZON_APP_ID;
+const draft = () => process.env.AMAZON_APP_DRAFT !== "0";
+
+export function amazonAuthUrl(state: string) {
+  const q = new URLSearchParams({ application_id: process.env.AMAZON_APP_ID!, state, ...(draft() ? { version: "beta" } : {}) });
+  return `https://sellercentral.amazon.co.uk/apps/authorize/consent?${q}`;
+}
+
+/** Amazon first sends the browser to the Login URI; we send it straight back to finish. */
+export function amazonLoginContinue(callbackUri: string, amazonState: string, state: string, redirectUri: string) {
+  const u = new URL(callbackUri);
+  if (!/(^|\.)amazon\.[a-z.]+$/.test(u.hostname)) throw new Error("Unexpected Amazon address");
+  u.searchParams.set("redirect_uri", redirectUri);
+  u.searchParams.set("amazon_state", amazonState);
+  u.searchParams.set("state", state);
+  if (draft()) u.searchParams.set("version", "beta");
+  return u.toString();
+}
+
+export async function amazonFinishAuth(accountId: number, code: string, sellerId: string, redirectUri: string) {
+  const t = await api<{ refresh_token: string }>("https://api.amazon.com/auth/o2/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      client_id: process.env.AMAZON_LWA_CLIENT_ID!,
+      client_secret: process.env.AMAZON_LWA_CLIENT_SECRET!,
+    }).toString(),
+  });
+  await amazonSaveSellerAuth(accountId, sellerId, t.refresh_token);
+}
+
 export async function amazonSaveSellerAuth(accountId: number, sellerId: string, refreshToken: string) {
   saveCreds(accountId, { seller_id: sellerId.trim(), refresh_token: refreshToken.trim() }, false);
   await token(accountId); // proves the refresh token works

@@ -4,6 +4,7 @@ import { currentUser } from "@/lib/users";
 import { getAccount } from "@/lib/connectors/common";
 import { ebayAuthUrl, ebayConfigured } from "@/lib/connectors/ebay";
 import { etsyAuthStart, etsyConfigured } from "@/lib/connectors/etsy";
+import { amazonAuthUrl, amazonOAuthReady } from "@/lib/connectors/amazon";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     } catch (e) {
       return back(e instanceof Error ? e.message : String(e), id);
     }
+  } else if (channel === "amazon") {
+    if (!amazonOAuthReady()) return back("Amazon app keys are not set up yet (AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET, AMAZON_APP_ID).", id);
+    url = amazonAuthUrl(state);
   } else return back("This marketplace connects from its account page.", id);
   const res = NextResponse.redirect(url);
   res.cookies.set("connect", JSON.stringify({ state, id, verifier }), { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", maxAge: 900, path: "/connect" });

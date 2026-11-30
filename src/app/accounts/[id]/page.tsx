@@ -5,6 +5,7 @@ import { getAccountSettings } from "@/lib/accountSettings";
 import { saveAccountSettingsAction } from "@/app/workflow-actions";
 import { amazonConnectAction, disconnectAction, syncNowAction } from "@/app/connector-actions";
 import { appKeysReady, isConnectable, syncLog } from "@/lib/connectors";
+import { amazonOAuthReady } from "@/lib/connectors/amazon";
 import { AccountSettingsFields } from "@/components/AccountSettingsFields";
 import { SubmitButton } from "@/components/SubmitButton";
 
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
 const KEY_NAMES: Record<string, string> = {
   ebay: "EBAY_CLIENT_ID, EBAY_CLIENT_SECRET and EBAY_RUNAME",
   etsy: "ETSY_API_KEY and ETSY_SHARED_SECRET",
-  amazon: "AMAZON_LWA_CLIENT_ID and AMAZON_LWA_CLIENT_SECRET",
+  amazon: "AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET and AMAZON_APP_ID",
 };
 
 export default async function AccountSettingsPage({
@@ -61,8 +62,16 @@ export default async function AccountSettingsPage({
                 <span className="hint">Sign in with the {marketplaceLabel(a.channel)} login for this account ({a.name}).</span>
               </div>
             )}
+            {a.channel === "amazon" && amazonOAuthReady() && (
+              <div className="row">
+                <a className="button" href={`/connect/amazon/start?account=${a.id}`}>{a.connected ? "Connect again" : "Connect to Amazon"}</a>
+                <span className="hint">Sign in to Seller Central with the login for this account ({a.name}) and press Confirm.</span>
+              </div>
+            )}
             {a.channel === "amazon" && (
-              <form action={amazonConnectAction} className="stack">
+              <details>
+              <summary className="hint" style={{ cursor: "pointer" }}>Or paste a refresh token (for the account that owns the developer app)</summary>
+              <form action={amazonConnectAction} className="stack" style={{ marginTop: 10 }}>
                 <input type="hidden" name="id" value={a.id} />
                 <p className="hint">In Seller Central for this account, open Apps and Services, Develop Apps, then press Authorise on your app. Copy the refresh token it shows, and your Seller ID (Settings, Account Info, Merchant Token).</p>
                 <div className="grid2">
@@ -71,6 +80,7 @@ export default async function AccountSettingsPage({
                 </div>
                 <div><SubmitButton pending="Checking...">{a.connected ? "Replace and test" : "Connect and test"}</SubmitButton></div>
               </form>
+              </details>
             )}
             {!!a.connected && (
               <div className="row">
