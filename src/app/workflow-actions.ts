@@ -299,3 +299,40 @@ export async function deleteOrderAction(f: FormData) {
   const back = String(f.get("back") || "");
   redirect(back.startsWith("/orders") ? back : "/orders");
 }
+
+// ---------- Orders table ----------
+
+export async function setOrderTagsAction(f: FormData) {
+  await requireUser();
+  const tags = String(f.get("tags") || "").split(",").map((t) => t.trim()).filter(Boolean);
+  db().prepare(`UPDATE orders SET tags = ? WHERE id = ?`).run(tags.length ? [...new Set(tags)].join(", ") : null, Number(f.get("id")));
+  revalidatePath("/orders");
+}
+
+/** One action for the ticked orders: courier, add tag, cancel or delete. */
+export async function bulkOrdersAction(f: FormData) {
+  const user = await requireUser();
+  const ids = String(f.get("ids") || "").split(",").map(Number).filter((n) => n > 0);
+  const op = String(f.get("op"));
+  const d = db();
+  for (const id of ids) {
+    if (op === "courier") {
+      const c = Number(f.get("courier_id")) || null;
+      d.prepare(`UPDATE orders SET courier_id = ?, carrier = COALESCE((SELECT name FROM couriers WHERE id = ?), carrier) WHERE id = ? AND status IN ('new', 'labelling')`).run(c, c, id);
+    } else if (op === "tag") {
+      const tag = String(f.get("tag") || "").trim();
+      if (!tag) break;
+      const cur = (d.prepare(`SELECT tags FROM orders WHERE id = ?`).get(id) as { tags: string | null } | undefined)?.tags;
+      const list = (cur || "").split(",").map((t) => t.trim()).filter(Boolean);
+      if (!list.includes(tag)) list.push(tag);
+      d.prepare(`UPDATE orders SET tags = ? WHERE id = ?`).run(list.join(", "), id);
+    } else if (op === "untag") {
+      d.prepare(`UPDATE orders SET tags = NULL WHERE id = ?`).run(id);
+    } else if (op === "cancel") {
+      const st = (d.prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status;
+      if (st === "new" || st === "labelling") cancelOrder(id, user.id);
+    }
+    else if (op === "delete") deleteOrder(id, user.id);
+  }
+  revalidatePath("/orders");
+}

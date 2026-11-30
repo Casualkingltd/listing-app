@@ -261,6 +261,7 @@ const MIGRATIONS: string[] = [
    ALTER TABLE users ADD COLUMN last_totp_step INTEGER;
    -- Existing passwords were set under the old 8-character rule: ask for a new one at next login.
    UPDATE users SET must_change_password = 1, password_changed_at = datetime('now');`,
+  `ALTER TABLE orders ADD COLUMN tags TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

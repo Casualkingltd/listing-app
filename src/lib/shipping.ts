@@ -29,6 +29,9 @@ export type OrderRow = {
   shipped_at: string | null;
   tracking_sent: number;
   courier_id: number | null;
+  tags?: string | null;
+  channel_label?: string | null;
+  tracking_error?: string | null;
 };
 
 export type ItemRow = {
@@ -47,7 +50,7 @@ export type ItemRow = {
 
 const ORDER_SELECT = `SELECT o.*, a.name AS account_name, a.channel AS account_channel FROM orders o LEFT JOIN accounts a ON a.id = o.account_id`;
 
-export function listOrders(filter: { status?: string; batch?: number; q?: string } = {}): OrderRow[] {
+export function listOrders(filter: { status?: string; batch?: number; q?: string; limit?: number } = {}): OrderRow[] {
   const where: string[] = [];
   const args: unknown[] = [];
   if (filter.status) {
@@ -64,7 +67,7 @@ export function listOrders(filter: { status?: string; batch?: number; q?: string
     args.push(l, l, l, l);
   }
   return db()
-    .prepare(`${ORDER_SELECT} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY o.order_date DESC, o.id DESC LIMIT 500`)
+    .prepare(`${ORDER_SELECT} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY o.order_date DESC, o.id DESC LIMIT ${Math.min(filter.limit ?? 500, 20000)}`)
     .all(...args) as OrderRow[];
 }
 
