@@ -262,6 +262,12 @@ const MIGRATIONS: string[] = [
    -- Existing passwords were set under the old 8-character rule: ask for a new one at next login.
    UPDATE users SET must_change_password = 1, password_changed_at = datetime('now');`,
   `ALTER TABLE orders ADD COLUMN tags TEXT;`,
+  `ALTER TABLE orders ADD COLUMN group_key TEXT;
+   CREATE TABLE order_groups (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 function migrate(db: Database.Database) {

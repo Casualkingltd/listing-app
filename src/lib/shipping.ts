@@ -31,6 +31,7 @@ export type OrderRow = {
   courier_id: number | null;
   tags?: string | null;
   channel_label?: string | null;
+  group_key?: string | null;
   tracking_error?: string | null;
 };
 

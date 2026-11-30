@@ -326,6 +326,9 @@ export async function bulkOrdersAction(f: FormData) {
       const list = (cur || "").split(",").map((t) => t.trim()).filter(Boolean);
       if (!list.includes(tag)) list.push(tag);
       d.prepare(`UPDATE orders SET tags = ? WHERE id = ?`).run(list.join(", "), id);
+    } else if (op === "group") {
+      const { setGroup } = await import("@/lib/orderGroups");
+      setGroup([id], String(f.get("group") ?? ""));
     } else if (op === "untag") {
       d.prepare(`UPDATE orders SET tags = NULL WHERE id = ?`).run(id);
     } else if (op === "cancel") {
@@ -334,5 +337,19 @@ export async function bulkOrdersAction(f: FormData) {
     }
     else if (op === "delete") deleteOrder(id, user.id);
   }
-  revalidatePath("/orders");
+  revalidatePath("/", "layout");
+}
+
+export async function addOrderGroupAction(f: FormData) {
+  await requireUser();
+  const { addOrderGroup } = await import("@/lib/orderGroups");
+  addOrderGroup(String(f.get("name") || ""));
+  revalidatePath("/", "layout");
+}
+
+export async function deleteOrderGroupAction(f: FormData) {
+  await requireUser();
+  const { deleteOrderGroup } = await import("@/lib/orderGroups");
+  deleteOrderGroup(Number(f.get("id")));
+  redirect("/orders");
 }

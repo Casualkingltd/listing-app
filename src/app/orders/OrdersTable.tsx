@@ -35,9 +35,11 @@ export type OrderView = {
   status: string;
   statusLabel: string;
   canEdit: boolean;
+  group: string;
+  groupManual: boolean;
 };
 
-type ColId = "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
+type ColId = "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
 const COLS: { id: ColId; label: string; width?: number }[] = [
   { id: "channel", label: "Channel & reference", width: 190 },
   { id: "value", label: "Order value", width: 90 },
@@ -51,11 +53,12 @@ const COLS: { id: ColId; label: string; width?: number }[] = [
   { id: "tracking", label: "Tracking", width: 150 },
   { id: "enhancements", label: "Enhancements", width: 110 },
   { id: "store_service", label: "Store shipping service", width: 150 },
+  { id: "group", label: "Group", width: 140 },
 ];
 const DEFAULT_ORDER = COLS.map((c) => c.id);
 
 // Filterable fields. "is" fields get a pick list, "text" fields a Contains box.
-type FieldId = "trading" | "channel" | "ref" | "value" | "tags" | "date" | "batch" | "customer" | "product" | "package" | "service" | "tracking" | "enhancements" | "store_service" | "status";
+type FieldId = "group" | "trading" | "channel" | "ref" | "value" | "tags" | "date" | "batch" | "customer" | "product" | "package" | "service" | "tracking" | "enhancements" | "store_service" | "status";
 type Field = { id: FieldId; label: string; kind: "is" | "text" | "sort"; get: (o: OrderView) => string | number };
 const FIELDS: Record<FieldId, Field> = {
   trading: { id: "trading", label: "Trading name", kind: "is", get: (o) => o.trading },
@@ -73,6 +76,7 @@ const FIELDS: Record<FieldId, Field> = {
   enhancements: { id: "enhancements", label: "Enhancements", kind: "is", get: (o) => o.enhancements },
   store_service: { id: "store_service", label: "Store shipping service", kind: "is", get: (o) => o.storeService },
   status: { id: "status", label: "Status", kind: "is", get: (o) => o.statusLabel },
+  group: { id: "group", label: "Group", kind: "is", get: (o) => o.group },
 };
 const COL_FIELDS: Record<ColId | "order" | "status", FieldId[]> = {
   order: ["trading", "channel", "ref"],
@@ -89,6 +93,7 @@ const COL_FIELDS: Record<ColId | "order" | "status", FieldId[]> = {
   enhancements: ["enhancements"],
   store_service: ["store_service"],
   status: ["status"],
+  group: ["group"],
 };
 const DATE_CHOICES = ["Today", "Yesterday", "Last 7 days", "Last 30 days"];
 
@@ -146,7 +151,17 @@ function flag(cc: string) {
   return String.fromCodePoint(...[...(c === "UK" ? "GB" : c)].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 
-export function OrdersTable({ orders, couriers, backHref }: { orders: OrderView[]; couriers: { id: number; name: string }[]; backHref: string }) {
+export function OrdersTable({
+  orders,
+  couriers,
+  groups,
+  backHref,
+}: {
+  orders: OrderView[];
+  couriers: { id: number; name: string }[];
+  groups: { key: string; label: string; kind: string }[];
+  backHref: string;
+}) {
   const [prefs, setPrefs] = useState<Prefs>({ order: DEFAULT_ORDER, hidden: [], perPage: 50 });
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -302,6 +317,23 @@ export function OrdersTable({ orders, couriers, backHref }: { orders: OrderView[
               {couriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
             <button className="secondary">Set service</button>
+          </form>
+          <form action={bulkOrdersAction} className="row" onSubmit={() => setTimeout(() => setSelected(new Set()), 0)}>
+            <input type="hidden" name="ids" value={ids} />
+            <input type="hidden" name="op" value="group" />
+            <select name="group" defaultValue="" style={{ width: 210 }}>
+              <option value="">Automatic (by supplier)</option>
+              <optgroup label="Suppliers">
+                {groups.filter((g) => g.kind === "supplier").map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+              </optgroup>
+              {groups.some((g) => g.kind === "group") && (
+                <optgroup label="Your groups">
+                  {groups.filter((g) => g.kind === "group").map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+                </optgroup>
+              )}
+              <option value="misc">Miscellaneous orders</option>
+            </select>
+            <button className="secondary">Move to group</button>
           </form>
           <form action={bulkOrdersAction} className="row">
             <input type="hidden" name="ids" value={ids} />
@@ -468,6 +500,13 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
       return o.enhancements || <span className="muted">-</span>;
     case "store_service":
       return o.storeService || <span className="muted">-</span>;
+    case "group":
+      return (
+        <div>
+          <div>{o.group}</div>
+          <div className="muted" style={{ fontSize: 12 }}>{o.groupManual ? "Moved by hand" : "Automatic"}</div>
+        </div>
+      );
   }
 }
 

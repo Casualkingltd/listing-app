@@ -1,11 +1,12 @@
 import "./globals.css";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { passwordExpired, secUser } from "@/lib/security";
 import { logout } from "./actions";
 import { currentUser } from "@/lib/users";
 import { Sidebar } from "@/components/Sidebar";
+import { orderGroups } from "@/lib/orderGroups";
 
 export const metadata = { title: "Listing App" };
 
@@ -19,7 +20,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="en-GB">
       <body className={user ? "with-sidebar" : ""}>
-        {user && <Sidebar userName={user.name} logout={logout} />}
+        {user && (
+          <Suspense>
+            <Sidebar userName={user.name} logout={logout} groups={orderGroups().filter((g) => g.kind !== "supplier" || g.count > 0)} />
+          </Suspense>
+        )}
         <main>{children}</main>
       </body>
     </html>

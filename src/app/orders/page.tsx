@@ -2,7 +2,9 @@ import Link from "next/link";
 import { itemsFor, listOrders } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel, shapeOf } from "@/lib/channels";
-import { importOrdersAction } from "@/app/workflow-actions";
+import { addOrderGroupAction, deleteOrderGroupAction, importOrdersAction } from "@/app/workflow-actions";
+import { groupKeys, orderGroups } from "@/lib/orderGroups";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { listCouriers } from "@/lib/couriers";
 import { SubmitButton } from "@/components/SubmitButton";
 import { getSettings } from "@/lib/settings";
@@ -65,10 +67,20 @@ function countryCode(c: string | null) {
   return "";
 }
 
-export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string }> }) {
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string }> }) {
   const sp = await searchParams;
   const status = sp.status ?? "new";
-  const orders = listOrders({ status: status === "all" ? undefined : status, q: sp.q, limit: 10000 });
+  const allOrders = listOrders({ status: status === "all" ? undefined : status, q: sp.q, limit: 10000 });
+  const keys = groupKeys(allOrders.map((o) => o.id));
+  const groups = orderGroups();
+  const groupLabel = new Map(groups.map((g) => [g.key, g.label]));
+  const current = sp.group ? groups.find((g) => g.key === sp.group) : undefined;
+  const orders = current ? allOrders.filter((o) => keys.get(o.id) === current.key) : allOrders;
+  const qs = (extra: Record<string, string | undefined>) => {
+    const u = new URLSearchParams();
+    for (const [k, v] of Object.entries({ status, q: sp.q, group: current?.key, ...extra })) if (v) u.set(k, v);
+    return `/orders?${u}`;
+  };
   const items = itemsFor(orders.map((o) => o.id));
   const accounts = listAccounts();
   const couriers = listCouriers(true);
@@ -129,14 +141,19 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       status: o.status,
       statusLabel: STATUS_LABEL[o.status] ?? o.status,
       canEdit: o.status === "new" || o.status === "labelling",
+      group: groupLabel.get(keys.get(o.id) ?? "misc") ?? "Miscellaneous orders",
+      groupManual: !!o.group_key,
     };
   });
   return (
     <>
       <div className="spread">
-        <h1>Orders</h1>
+        <h1>
+          Orders{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.label}</span>}
+        </h1>
         <form className="row">
           <input type="hidden" name="status" value={status} />
+          {current && <input type="hidden" name="group" value={current.key} />}
           <input name="q" defaultValue={sp.q} placeholder="Order, buyer, postcode, tracking" style={{ width: 260 }} />
           <button className="secondary">Search</button>
         </form>
@@ -166,10 +183,44 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
       <div className="tabs">
         {TABS.map(([k, label]) => (
-          <Link key={k} href={`/orders?status=${k}${sp.q ? `&q=${encodeURIComponent(sp.q)}` : ""}`} className={`button ${status === k ? "" : "secondary"}`} style={{ marginRight: 4 }}>{label}</Link>
+          <Link key={k} href={qs({ status: k })} className={`button ${status === k ? "" : "secondary"}`} style={{ marginRight: 4 }}>{label}</Link>
         ))}
       </div>
-      <OrdersTable orders={view} couriers={couriers.map((c) => ({ id: c.id, name: c.name }))} backHref={`/orders?status=${status}`} />
+      {current && (
+        <p className="hint">
+          {current.kind === "supplier"
+            ? `Orders where every item comes from ${current.label}. Orders moved here by hand show here too.`
+            : current.kind === "misc"
+              ? "Orders with items from no supplier, an unknown SKU, or more than one supplier, plus orders moved here by hand."
+              : "Orders you moved into this group."}{" "}
+          Tick orders and use “Move to group” to change where they go.
+        </p>
+      )}
+      <OrdersTable
+        orders={view}
+        couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
+        groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
+        backHref={qs({})}
+      />
+      <div className="card" style={{ marginTop: 16 }}>
+        <h2 style={{ marginTop: 0 }}>Order groups</h2>
+        <p className="hint">Each supplier gets its own group under Orders in the left menu. Add your own groups here, for example “Gifts” or “Wholesale”.</p>
+        <form action={addOrderGroupAction} className="row">
+          <input name="name" placeholder="New group name" style={{ width: 240 }} required />
+          <button className="secondary">Add group</button>
+        </form>
+        {groups.some((g) => g.kind === "group") && (
+          <div className="row" style={{ marginTop: 10 }}>
+            {groups.filter((g) => g.kind === "group").map((g) => (
+              <form key={g.key} action={deleteOrderGroupAction} className="row" style={{ gap: 4 }}>
+                <input type="hidden" name="id" value={g.key.slice(2)} />
+                <span className="badge">{g.label}</span>
+                <ConfirmButton className="danger-outline" message={`Remove the group “${g.label}”? Its orders go back to their supplier or Miscellaneous.`}>Remove</ConfirmButton>
+              </form>
+            ))}
+          </div>
+        )}
+      </div>
     </>
   );
 }

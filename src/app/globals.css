@@ -173,3 +173,7 @@ button.linkish:hover { background: #f2f4f7; }
 .ot-cols label { flex-direction: row !important; align-items: center; text-align: left; }
 .ot-col.fixed { padding-left: 30px; }
 .ot-tags + .ot-mini, .ot-date { white-space: normal; }
+.nav-sub { margin: 2px 0 6px 22px; border-left: 1px solid rgba(255,255,255,.12); padding-left: 6px; }
+.sidebar nav .nav-sub a { padding: 5px 8px; font-size: 13px; font-weight: 400; justify-content: space-between; }
+.nav-sub-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-count { flex: none; background: rgba(255,255,255,.14); color: #fff; border-radius: 99px; font-size: 11px; padding: 0 7px; line-height: 18px; }

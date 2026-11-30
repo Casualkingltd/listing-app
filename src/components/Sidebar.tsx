@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 const SECTIONS: { title: string; links: [string, string, string][] }[] = [
   { title: "Selling", links: [["/", "Products", "▦"], ["/products/new", "Add product", "＋"], ["/prompts", "AI prompts", "✎"], ["/accounts", "Selling accounts", "◎"], ["/export", "Export", "⇩"]] },
@@ -9,8 +9,12 @@ const SECTIONS: { title: string; links: [string, string, string][] }[] = [
   { title: "Admin", links: [["/settings", "Settings", "⚙"], ["/people", "People", "☺"]] },
 ];
 
-export function Sidebar({ userName, logout }: { userName: string; logout: () => Promise<void> }) {
+type Group = { key: string; label: string; kind: string; count: number };
+
+export function Sidebar({ userName, logout, groups = [] }: { userName: string; logout: () => Promise<void>; groups?: Group[] }) {
   const path = usePathname();
+  const sp = useSearchParams();
+  const group = path === "/orders" ? sp.get("group") : null;
   const active = (href: string) => (href === "/" ? path === "/" || (path.startsWith("/products/") && path !== "/products/new") : path === href || path.startsWith(href + "/"));
   return (
     <aside className="sidebar">
@@ -20,9 +24,21 @@ export function Sidebar({ userName, logout }: { userName: string; logout: () => 
           <div key={s.title} className="nav-section">
             <div className="nav-title">{s.title}</div>
             {s.links.map(([href, label, icon]) => (
-              <Link key={href} href={href} className={active(href) ? "active" : ""}>
-                <span className="nav-icon" aria-hidden>{icon}</span>{label}
-              </Link>
+              <div key={href}>
+                <Link href={href} className={active(href) && !(href === "/orders" && group) ? "active" : ""}>
+                  <span className="nav-icon" aria-hidden>{icon}</span>{label}
+                </Link>
+                {href === "/orders" && groups.length > 0 && (
+                  <div className="nav-sub">
+                    {groups.map((g) => (
+                      <Link key={g.key} href={`/orders?group=${g.key}`} className={group === g.key ? "active" : ""} title={g.kind === "supplier" ? `Orders for ${g.label}` : g.label}>
+                        <span className="nav-sub-label">{g.label}</span>
+                        {g.count > 0 && <span className="nav-count">{g.count}</span>}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         ))}
