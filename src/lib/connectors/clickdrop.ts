@@ -56,3 +56,26 @@ export async function clickDropStatus(ids: string[]): Promise<{ orderIdentifier:
   }
   return out;
 }
+
+/** Label PDF for orders already in Click & Drop. Only works on accounts that allow labels through the API. */
+export async function clickDropLabels(ids: string[]): Promise<Buffer> {
+  const res = await fetch(`${API}/orders/${ids.join(";")}/label?documentType=postageLabel&includeReturnsLabel=false&includeCN=true`, {
+    headers: { ...headers(), accept: "application/pdf" },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    let msg = t;
+    try {
+      const j = JSON.parse(t);
+      msg = (Array.isArray(j) ? j[0]?.message ?? j[0]?.errorMessage : j.message ?? j.details) || t;
+    } catch {}
+    throw new Error(`Click & Drop would not make the labels (${res.status}${msg ? `: ${String(msg).slice(0, 200)}` : ""}). Print them in Click & Drop instead.`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Manifests every eligible Royal Mail order in Click & Drop (end-of-day collection list). */
+export async function clickDropManifest(): Promise<{ manifestNumber?: number; documentPdf?: string }> {
+  return api(`${API}/manifests`, { method: "POST", headers: headers(), json: { carrierName: "Royal Mail" } });
+}

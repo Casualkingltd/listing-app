@@ -48,7 +48,7 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
   );
 }
 
-export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string }> }) {
+export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string }> }) {
   const sp = await searchParams;
   const type = sp.type ?? "picklist";
   const group = (sp.group && sp.group in GROUPS ? sp.group : "row") as Group;
@@ -58,7 +58,10 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
 
   if (type === "picklist" || type === "packing") {
     const batch = Number(sp.batch) || undefined;
-    const orders = batch ? listOrders({ batch }) : listOrders({ status: "new" });
+    const pick = (sp.ids ?? "").split(",").map(Number).filter((n) => n > 0);
+    const orders = pick.length
+      ? listOrders({ limit: 20000 }).filter((o) => pick.includes(o.id))
+      : batch ? listOrders({ batch }) : listOrders({ status: "new" });
     const live = orders.filter((o) => o.status !== "cancelled" && o.status !== "deleted");
     const items = itemsFor(live.map((o) => o.id));
     if (type === "picklist") {
@@ -75,7 +78,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       }
       body = <Grouped lines={[...merged.values()]} group={group} qtyLabel="Pick" />;
     } else {
-      title = `Packing slips${batch ? `, shipping file ${batch}` : ""}`;
+      title = `${pick.length ? "Despatch notes" : "Packing slips"}${batch ? `, shipping file ${batch}` : ""}`;
       body = live.map((o) => (
         <section key={o.id} className="slip">
           <div className="spread">

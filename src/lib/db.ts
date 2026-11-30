@@ -268,6 +268,7 @@ const MIGRATIONS: string[] = [
      name TEXT NOT NULL,
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  `ALTER TABLE orders ADD COLUMN clone_of INTEGER;`,
 ];
 
 function migrate(db: Database.Database) {

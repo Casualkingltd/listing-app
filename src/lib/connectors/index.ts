@@ -153,7 +153,7 @@ export async function pullOrders(accountId: number) {
 export async function pushTracking(accountId: number) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account;
   const orders = db()
-    .prepare(`SELECT id, order_ref, tracking_number, carrier, shipped_at FROM orders WHERE account_id = ? AND status = 'shipped' AND tracking_sent = 0 AND tracking_number IS NOT NULL`)
+    .prepare(`SELECT id, order_ref, tracking_number, carrier, shipped_at FROM orders WHERE account_id = ? AND status = 'shipped' AND tracking_sent = 0 AND tracking_number IS NOT NULL AND clone_of IS NULL`)
     .all(accountId) as { id: number; order_ref: string; tracking_number: string; carrier: string | null; shipped_at: string | null }[];
   let sent = 0;
   for (const o of orders) {
@@ -209,11 +209,21 @@ export async function syncAll() {
 // ---------- Royal Mail Click & Drop ----------
 
 export async function sendBatchToClickDrop(batchId: number) {
+  const ids = (db()
+    .prepare(`SELECT id FROM orders WHERE shipping_batch_id = ? AND status = 'labelling' AND clickdrop_id IS NULL AND courier_id IN (SELECT id FROM couriers WHERE name LIKE '%Royal Mail%' OR name LIKE '%Click%')`)
+    .all(batchId) as { id: number }[]).map((r) => r.id);
+  return sendOrdersToClickDrop(ids);
+}
+
+/** Sends the given orders to Click & Drop (any courier), skipping ones already there. */
+export async function sendOrdersToClickDrop(orderIds: number[]) {
   const s = getSettings();
   const defW = Number(s.default_weight_g) || 100;
-  const orders = db()
-    .prepare(`SELECT * FROM orders WHERE shipping_batch_id = ? AND status = 'labelling' AND clickdrop_id IS NULL AND courier_id IN (SELECT id FROM couriers WHERE name LIKE '%Royal Mail%' OR name LIKE '%Click%')`)
-    .all(batchId) as (Record<string, string | number | null> & { id: number })[];
+  const orders = (orderIds.length
+    ? db()
+        .prepare(`SELECT * FROM orders WHERE id IN (${orderIds.map(() => "?").join(",")}) AND clickdrop_id IS NULL AND status IN ('new','labelling')`)
+        .all(...orderIds)
+    : []) as (Record<string, string | number | null> & { id: number })[];
   if (!orders.length) return { sent: 0, failed: [] as string[] };
   const payload: CdOrder[] = orders.map((o) => {
     const items = db()
@@ -251,8 +261,8 @@ export async function sendBatchToClickDrop(batchId: number) {
     };
   });
   const r = await clickDropCreate(payload);
-  const upd = db().prepare(`UPDATE orders SET clickdrop_id = ? WHERE order_ref = ? AND shipping_batch_id = ?`);
-  for (const c of r.createdOrders ?? []) upd.run(String(c.orderIdentifier), c.orderReference, batchId);
+  const upd = db().prepare(`UPDATE orders SET clickdrop_id = ? WHERE order_ref = ? AND id IN (${orders.map(() => "?").join(",")})`);
+  for (const c of r.createdOrders ?? []) upd.run(String(c.orderIdentifier), c.orderReference, ...orders.map((o) => o.id));
   const failed = (r.failedOrders ?? []).map((f) => `${f.order.orderReference}: ${f.errors.map((e) => e.errorMessage).join(", ")}`);
   log(null, "clickdrop", `Sent ${r.successCount} order(s) to Click & Drop${failed.length ? `, ${failed.length} failed` : ""}`, !failed.length);
   return { sent: r.successCount, failed };

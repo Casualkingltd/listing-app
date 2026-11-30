@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { bulkOrdersAction, setOrderCourierAction, setOrderTagsAction } from "@/app/workflow-actions";
+import { setOrderCourierAction, setOrderTagsAction } from "@/app/workflow-actions";
+import { OrderMenu, OrderToast } from "./OrderMenu";
 
 export type OrderView = {
   id: number;
@@ -281,10 +282,10 @@ export function OrdersTable({
     );
   };
 
-  const ids = [...selected].join(",");
 
   return (
     <div className="ot">
+      <OrderToast />
       <div className="ot-bar">
         <button type="button" className="secondary ot-iconbtn" onClick={() => setShowCols(true)} title="Choose columns">
           ☰ Columns <span className="ot-count">{visible.length + 2}</span>
@@ -309,49 +310,19 @@ export function OrdersTable({
       {selected.size > 0 && (
         <div className="ot-bulk">
           <b>{selected.size} selected</b>
-          <form action={bulkOrdersAction} className="row" onSubmit={() => setTimeout(() => setSelected(new Set()), 0)}>
-            <input type="hidden" name="ids" value={ids} />
-            <input type="hidden" name="op" value="courier" />
-            <select name="courier_id" defaultValue="" style={{ width: 190 }}>
-              <option value="">Choose shipping service</option>
-              {couriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-            <button className="secondary">Set service</button>
-          </form>
-          <form action={bulkOrdersAction} className="row" onSubmit={() => setTimeout(() => setSelected(new Set()), 0)}>
-            <input type="hidden" name="ids" value={ids} />
-            <input type="hidden" name="op" value="group" />
-            <select name="group" defaultValue="" style={{ width: 210 }}>
-              <option value="">Automatic (by supplier)</option>
-              <optgroup label="Suppliers">
-                {groups.filter((g) => g.kind === "supplier").map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
-              </optgroup>
-              {groups.some((g) => g.kind === "group") && (
-                <optgroup label="Your groups">
-                  {groups.filter((g) => g.kind === "group").map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
-                </optgroup>
-              )}
-              <option value="misc">Miscellaneous orders</option>
-            </select>
-            <button className="secondary">Move to group</button>
-          </form>
-          <form action={bulkOrdersAction} className="row">
-            <input type="hidden" name="ids" value={ids} />
-            <input type="hidden" name="op" value="tag" />
-            <input name="tag" placeholder="Tag, e.g. Priority" style={{ width: 150 }} list="ot-tags" />
-            <datalist id="ot-tags">{(options.tags ?? []).map((t) => <option key={t} value={t} />)}</datalist>
-            <button className="secondary">Add tag</button>
-          </form>
-          <form action={bulkOrdersAction} onSubmit={(e) => { if (!confirm(`Cancel ${selected.size} order(s)? Items go back into stock.`)) e.preventDefault(); else setTimeout(() => setSelected(new Set()), 0); }}>
-            <input type="hidden" name="ids" value={ids} />
-            <input type="hidden" name="op" value="cancel" />
-            <button className="secondary">Cancel</button>
-          </form>
-          <form action={bulkOrdersAction} onSubmit={(e) => { if (!confirm(`Delete ${selected.size} order(s)? They disappear from every list.`)) e.preventDefault(); else setTimeout(() => setSelected(new Set()), 0); }}>
-            <input type="hidden" name="ids" value={ids} />
-            <input type="hidden" name="op" value="delete" />
-            <button className="danger-outline">Delete</button>
-          </form>
+          {selected.size < shown.length && (
+            <button type="button" className="secondary" onClick={() => setSelected(new Set(shown.map((o) => o.id)))}>
+              Select all {shown.length}
+            </button>
+          )}
+          <OrderMenu
+            ids={[...selected]}
+            couriers={couriers}
+            groups={groups}
+            button={<>Actions ▾</>}
+            single
+            onDone={() => setSelected(new Set())}
+          />
           <button type="button" className="secondary" onClick={() => setSelected(new Set())}>Clear selection</button>
         </div>
       )}
@@ -383,8 +354,8 @@ export function OrdersTable({
                 <td className="ot-sticky">
                   <div className="row" style={{ flexWrap: "nowrap", gap: 8 }}>
                     <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={`Select order ${o.ref}`} />
-                    <b className="ot-num">{o.id}</b>
-                    <RowMenu o={o} backHref={backHref} />
+                    <Link href={`/orders/${o.id}`} className="ot-num" title="Manage order"><b>{o.id}</b></Link>
+                    <OrderMenu ids={[o.id]} status={o.status} couriers={couriers} groups={groups} button="⋯" />
                   </div>
                 </td>
                 {visible.map((c) => <td key={c}>{cell(c, o, couriers)}</td>)}
@@ -508,36 +479,6 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
         </div>
       );
   }
-}
-
-function RowMenu({ o, backHref }: { o: OrderView; backHref: string }) {
-  const [pos, setPos] = useState({ top: 0, left: 0 });
-  return (
-    <details
-      className="ot-menu"
-      onToggle={(e) => {
-        const r = (e.currentTarget.querySelector("summary") as HTMLElement).getBoundingClientRect();
-        setPos({ top: Math.min(r.bottom + 2, window.innerHeight - 100), left: r.left });
-      }}
-    >
-      <summary aria-label="Order actions">⋯</summary>
-      <div className="ot-menu-box" style={{ top: pos.top, left: pos.left }}>
-        {o.canEdit && (
-          <form action={bulkOrdersAction} onSubmit={(e) => { if (!confirm(`Cancel order ${o.ref}? Items go back into stock.`)) e.preventDefault(); }}>
-            <input type="hidden" name="ids" value={o.id} />
-            <input type="hidden" name="op" value="cancel" />
-            <button className="linkish">Cancel order</button>
-          </form>
-        )}
-        <form action={bulkOrdersAction} onSubmit={(e) => { if (!confirm(`Delete order ${o.ref}?${o.canEdit ? " Its items go back into stock." : ""}`)) e.preventDefault(); }}>
-          <input type="hidden" name="ids" value={o.id} />
-          <input type="hidden" name="op" value="delete" />
-          <input type="hidden" name="back" value={backHref} />
-          <button className="linkish danger-text">Delete order</button>
-        </form>
-      </div>
-    </details>
-  );
 }
 
 function FilterPanel({
