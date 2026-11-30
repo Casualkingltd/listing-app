@@ -192,3 +192,24 @@ button.linkish:hover { background: #f2f4f7; }
 .om-toast.bad { background: #b42318; }
 .om-toast a { color: #84caff; font-weight: 600; }
 .om-x { all: unset; cursor: pointer; opacity: .7; }
+
+/* Website watch */
+.watch-layout { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
+@media (max-width: 1000px) { .watch-layout { grid-template-columns: 1fr; } }
+.watch-sites { padding: 8px; }
+.watch-sites a { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--text); font-weight: 500; }
+.watch-sites a:hover { background: #f2f4f7; text-decoration: none; }
+.watch-sites a.on { background: #eef4ff; color: #155eef; }
+.watch-site-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-count.dark { background: #f2f4f7; color: #344054; }
+.watch-head { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.watch-url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.watch-day h2 { margin: 18px 0 10px; }
+.watch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.wi { display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; color: var(--text); box-shadow: var(--shadow); transition: transform .1s, box-shadow .1s; }
+.wi:hover { text-decoration: none; transform: translateY(-2px); box-shadow: 0 8px 20px rgba(16,24,40,.12); }
+.wi img, .wi-noimg { width: 100%; aspect-ratio: 1; object-fit: cover; background: #f2f4f7; }
+.wi-noimg { display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.wi-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
+.wi-title { font-size: 13px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 34px; }
+.wi-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; }

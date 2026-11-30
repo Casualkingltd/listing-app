@@ -269,6 +269,32 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
   `ALTER TABLE orders ADD COLUMN clone_of INTEGER;`,
+  `CREATE TABLE watch_sites (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     url TEXT NOT NULL,
+     notify TEXT NOT NULL DEFAULT 'none',
+     email TEXT,
+     whatsapp TEXT,
+     every_min INTEGER NOT NULL DEFAULT 60,
+     active INTEGER NOT NULL DEFAULT 1,
+     last_checked TEXT,
+     last_error TEXT,
+     last_found INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE watch_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     site_id INTEGER NOT NULL REFERENCES watch_sites(id) ON DELETE CASCADE,
+     url TEXT NOT NULL,
+     title TEXT NOT NULL,
+     image TEXT,
+     price TEXT,
+     baseline INTEGER NOT NULL DEFAULT 0,
+     first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+     UNIQUE(site_id, url)
+   );
+   CREATE INDEX watch_items_seen ON watch_items(first_seen);`,
 ];
 
 function migrate(db: Database.Database) {

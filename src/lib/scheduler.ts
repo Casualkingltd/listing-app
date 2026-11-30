@@ -61,6 +61,7 @@ export function startScheduler() {
   g.__scheduler = setInterval(() => {
     tick().catch((e) => console.error("[scheduler]", e));
     syncTick().catch((e) => console.error("[sync]", e));
+    import("./watch").then((w) => w.watchTick()).catch((e) => console.error("[watch]", e));
   }, 60_000);
   console.log("[scheduler] started");
 }
