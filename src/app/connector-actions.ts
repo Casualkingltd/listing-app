@@ -21,11 +21,18 @@ export async function amazonConnectAction(f: FormData) {
   const token = String(f.get("refresh_token") || "").trim();
   if (!sellerId || !token) redirect(`/accounts/${id}?error=${enc("Enter both the Seller ID and the refresh token.")}`);
   try {
-    await amazonSaveSellerAuth(id, sellerId, token);
+    await amazonSaveSellerAuth(id, sellerId, token, {
+      marketplace: String(f.get("marketplace") || "UK"),
+      lwaId: String(f.get("lwa_id") || ""),
+      lwaSecret: String(f.get("lwa_secret") || ""),
+    });
     log(id, "connect", "Connected");
   } catch (e) {
-    log(id, "connect", msgOf(e), false);
-    redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);
+    let m = msgOf(e);
+    if (/invalid.?grant/i.test(m)) m = "Amazon did not accept this refresh token. In Seller Central press Authorise again, copy the new token in full, and check it belongs to this account's app keys.";
+    if (/invalid.?client/i.test(m)) m = "Amazon did not accept the LWA client ID or secret. Copy them again from Developer Central (View, next to LWA credentials).";
+    log(id, "connect", m, false);
+    redirect(`/accounts/${id}?error=${enc(m)}`);
   }
   redirect(`/accounts/${id}?connected=1`);
 }

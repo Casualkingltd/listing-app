@@ -9,6 +9,25 @@ import type { NormalOrder } from "../orders";
 const API = "https://sellingpartnerapi-eu.amazon.com";
 export const AMAZON_UK = "A1F83G8C2ARO7P";
 
+/** Marketplaces served by the Europe endpoint. */
+export const AMAZON_MARKETS = [
+  { code: "UK", id: "A1F83G8C2ARO7P", lang: "en_GB", currency: "GBP", label: "United Kingdom" },
+  { code: "IE", id: "A28R8C7NBKEWEA", lang: "en_IE", currency: "EUR", label: "Ireland" },
+  { code: "DE", id: "A1PA6795UKMFR9", lang: "de_DE", currency: "EUR", label: "Germany" },
+  { code: "FR", id: "A13V1IB3VIYZZH", lang: "fr_FR", currency: "EUR", label: "France" },
+  { code: "IT", id: "APJ6JRA9NG5V4", lang: "it_IT", currency: "EUR", label: "Italy" },
+  { code: "ES", id: "A1RKKUPIHCS9HS", lang: "es_ES", currency: "EUR", label: "Spain" },
+  { code: "NL", id: "A1805IZSGTT6HS", lang: "nl_NL", currency: "EUR", label: "Netherlands" },
+  { code: "SE", id: "A2NODRKZP88ZB9", lang: "sv_SE", currency: "SEK", label: "Sweden" },
+  { code: "PL", id: "A1C3SOZRARQ6R3", lang: "pl_PL", currency: "PLN", label: "Poland" },
+] as const;
+const market = (accountId: number) => AMAZON_MARKETS.find((m) => m.code === readCreds(accountId).marketplace) ?? AMAZON_MARKETS[0];
+/** The account's own app keys if it has them (each Amazon account can have its own private app), else the shared ones. */
+const lwa = (accountId: number) => {
+  const c = readCreds(accountId);
+  return { id: String(c.lwa_id || process.env.AMAZON_LWA_CLIENT_ID || ""), secret: String(c.lwa_secret || process.env.AMAZON_LWA_CLIENT_SECRET || "") };
+};
+
 export function amazonConfigured() {
   return !!(process.env.AMAZON_LWA_CLIENT_ID && process.env.AMAZON_LWA_CLIENT_SECRET);
 }
@@ -48,8 +67,20 @@ export async function amazonFinishAuth(accountId: number, code: string, sellerId
   await amazonSaveSellerAuth(accountId, sellerId, t.refresh_token);
 }
 
-export async function amazonSaveSellerAuth(accountId: number, sellerId: string, refreshToken: string) {
-  saveCreds(accountId, { seller_id: sellerId.trim(), refresh_token: refreshToken.trim() }, false);
+export async function amazonSaveSellerAuth(accountId: number, sellerId: string, refreshToken: string, opts: { marketplace?: string; lwaId?: string; lwaSecret?: string } = {}) {
+  const old = readCreds(accountId);
+  saveCreds(
+    accountId,
+    {
+      seller_id: sellerId.trim(),
+      refresh_token: refreshToken.trim(),
+      marketplace: opts.marketplace || old.marketplace || "UK",
+      lwa_id: opts.lwaId?.trim() || old.lwa_id,
+      lwa_secret: opts.lwaSecret?.trim() || old.lwa_secret,
+    },
+    false,
+  );
+  if (!lwa(accountId).id || !lwa(accountId).secret) throw new Error("Add the app's LWA client ID and client secret (on this page or in Railway).");
   await token(accountId); // proves the refresh token works
   saveCreds(accountId, { ...readCreds(accountId) }, true);
 }
@@ -64,8 +95,8 @@ async function token(accountId: number) {
     body: new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: String(c.refresh_token),
-      client_id: process.env.AMAZON_LWA_CLIENT_ID!,
-      client_secret: process.env.AMAZON_LWA_CLIENT_SECRET!,
+      client_id: lwa(accountId).id,
+      client_secret: lwa(accountId).secret,
     }).toString(),
   });
   saveCreds(accountId, { ...c, access_token: t.access_token, access_expires: Date.now() + (t.expires_in - 120) * 1000 }, !!c.seller_id);
@@ -90,8 +121,9 @@ type Issue = { code: string; message: string; severity: "ERROR" | "WARNING" | "I
 
 export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   const l = p.listing;
-  const mp = AMAZON_UK;
-  const lang = "en_GB";
+  const mk = market(p.accountId);
+  const mp = mk.id;
+  const lang = mk.lang;
   const productType = String(l.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
   if (p.price == null) throw new Error("Set a selling price first.");
   const master = p.master ?? {};
@@ -103,7 +135,7 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
     product_description: v(String(l.description ?? "")),
     generic_keyword: v(String(l.search_terms ?? "")),
     condition_type: [{ value: /used/i.test(String(p.extra.Condition)) ? "used_good" : "new_new", marketplace_id: mp }],
-    purchasable_offer: [{ currency: "GBP", marketplace_id: mp, our_price: [{ schedule: [{ value_with_tax: p.price }] }] }],
+    purchasable_offer: [{ currency: mk.currency, marketplace_id: mp, our_price: [{ schedule: [{ value_with_tax: p.price }] }] }],
     fulfillment_availability: [{ fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, p.quantity) }],
     ...(master.gtin
       ? { externally_assigned_product_identifier: [{ type: "ean", value: String(master.gtin), marketplace_id: mp }] }
@@ -120,7 +152,7 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
 
   const r = await call<{ status: string; submissionId: string; issues?: Issue[] }>(
     p.accountId,
-    `/listings/2021-08-01/items/${seller(p.accountId)}/${encodeURIComponent(p.sku)}?marketplaceIds=${mp}&issueLocale=en_GB`,
+    `/listings/2021-08-01/items/${seller(p.accountId)}/${encodeURIComponent(p.sku)}?marketplaceIds=${mp}&issueLocale=${lang}`,
     { method: "PUT", json: { productType, requirements: "LISTING", attributes: attrs } },
   );
   const errors = (r.issues ?? []).filter((i) => i.severity === "ERROR");
@@ -134,7 +166,7 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
 
 export async function amazonUpdateStock(accountId: number, items: { sku: string; quantity: number; productType?: string | null }[]) {
   for (const it of items) {
-    await call(accountId, `/listings/2021-08-01/items/${seller(accountId)}/${encodeURIComponent(it.sku)}?marketplaceIds=${AMAZON_UK}`, {
+    await call(accountId, `/listings/2021-08-01/items/${seller(accountId)}/${encodeURIComponent(it.sku)}?marketplaceIds=${market(accountId).id}`, {
       method: "PATCH",
       json: {
         productType: it.productType || "PRODUCT",
@@ -155,8 +187,8 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
   let next: string | undefined;
   for (let page = 0; page < 20; page++) {
     const q = next
-      ? `NextToken=${encodeURIComponent(next)}&MarketplaceIds=${AMAZON_UK}`
-      : `MarketplaceIds=${AMAZON_UK}&CreatedAfter=${encodeURIComponent(since.toISOString())}&OrderStatuses=Unshipped,PartiallyShipped`;
+      ? `NextToken=${encodeURIComponent(next)}&MarketplaceIds=${market(accountId).id}`
+      : `MarketplaceIds=${market(accountId).id}&CreatedAfter=${encodeURIComponent(since.toISOString())}&OrderStatuses=Unshipped,PartiallyShipped`;
     const r = await call<{ payload: { Orders: AmzOrder[]; NextToken?: string } }>(accountId, `/orders/v0/orders?${q}`);
     for (const o of r.payload.Orders) {
       if (o.FulfillmentChannel === "AFN") continue; // Fulfilled by Amazon: nothing for you to ship
@@ -205,7 +237,7 @@ export async function amazonSendTracking(
   await call(accountId, `/orders/v0/orders/${order.order_ref}/shipmentConfirmation`, {
     method: "POST",
     json: {
-      marketplaceId: AMAZON_UK,
+      marketplaceId: market(accountId).id,
       packageDetail: {
         packageReferenceId: "1",
         carrierCode: carrierFor("amazon", order.carrier),

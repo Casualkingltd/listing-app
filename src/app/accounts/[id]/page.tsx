@@ -5,7 +5,7 @@ import { getAccountSettings } from "@/lib/accountSettings";
 import { saveAccountSettingsAction } from "@/app/workflow-actions";
 import { amazonConnectAction, disconnectAction, syncNowAction } from "@/app/connector-actions";
 import { appKeysReady, isConnectable, syncLog } from "@/lib/connectors";
-import { amazonOAuthReady } from "@/lib/connectors/amazon";
+import { AMAZON_MARKETS, amazonConfigured, amazonOAuthReady } from "@/lib/connectors/amazon";
 import { AccountSettingsFields } from "@/components/AccountSettingsFields";
 import { SubmitButton } from "@/components/SubmitButton";
 
@@ -29,7 +29,8 @@ export default async function AccountSettingsPage({
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(id) as Account | undefined;
   if (!a) notFound();
   const direct = isConnectable(a.channel);
-  const keys = direct && appKeysReady(a.channel);
+  const keys = direct && (appKeysReady(a.channel) || a.channel === "amazon");
+  const sharedAmazonKeys = amazonConfigured();
   const listed = (db().prepare(`SELECT COUNT(*) n FROM listing_targets WHERE account_id = ? AND status = 'listed'`).get(id) as { n: number }).n;
   const logRows = syncLog(id, 20);
   return (
@@ -69,15 +70,29 @@ export default async function AccountSettingsPage({
               </div>
             )}
             {a.channel === "amazon" && (
-              <details>
-              <summary className="hint" style={{ cursor: "pointer" }}>Or paste a refresh token (for the account that owns the developer app)</summary>
+              <details open={!amazonOAuthReady()}>
+              <summary className="hint" style={{ cursor: "pointer" }}>{amazonOAuthReady() ? "Or paste a refresh token instead" : "Connect with a refresh token"}</summary>
               <form action={amazonConnectAction} className="stack" style={{ marginTop: 10 }}>
                 <input type="hidden" name="id" value={a.id} />
-                <p className="hint">In Seller Central for this account, open Apps and Services, Develop Apps, then press Authorise on your app. Copy the refresh token it shows, and your Seller ID (Settings, Account Info, Merchant Token).</p>
+                <p className="hint">In Seller Central for this account: Apps and Services, Develop Apps, press Authorise next to your app and copy the refresh token. Your Seller ID is under Settings, Account Info, Your Merchant Token. The token is stored encrypted and never shown again.</p>
                 <div className="grid2">
-                  <label>Seller ID (Merchant Token)<input name="seller_id" autoComplete="off" required /></label>
-                  <label>Refresh token<input name="refresh_token" type="password" autoComplete="off" required placeholder="Atzr|..." /></label>
+                  <label className="required">Seller ID (Merchant Token)<input name="seller_id" autoComplete="off" required /></label>
+                  <label className="required">Refresh token<input name="refresh_token" type="password" autoComplete="off" required placeholder="Atzr|..." /></label>
+                  <label>
+                    Marketplace
+                    <select name="marketplace" defaultValue="UK">
+                      {AMAZON_MARKETS.map((m) => <option key={m.code} value={m.code}>{m.label}</option>)}
+                    </select>
+                  </label>
                 </div>
+                <details open={!sharedAmazonKeys}>
+                  <summary className="hint" style={{ cursor: "pointer" }}>{sharedAmazonKeys ? "This account has its own developer app (optional)" : "App keys (LWA client ID and secret)"}</summary>
+                  <div className="grid2" style={{ marginTop: 8 }}>
+                    <label className={sharedAmazonKeys ? "" : "required"}>LWA client ID<input name="lwa_id" autoComplete="off" placeholder="amzn1.application-oa2-client..." required={!sharedAmazonKeys} /></label>
+                    <label className={sharedAmazonKeys ? "" : "required"}>LWA client secret<input name="lwa_secret" type="password" autoComplete="off" required={!sharedAmazonKeys} /></label>
+                  </div>
+                  <p className="hint">{sharedAmazonKeys ? "Only if this Amazon account registered its own app. Otherwise the keys in Railway are used." : "From Developer Central: View, next to LWA credentials. Or put them in Railway once as AMAZON_LWA_CLIENT_ID and AMAZON_LWA_CLIENT_SECRET for all accounts."}</p>
+                </details>
                 <div><SubmitButton pending="Checking...">{a.connected ? "Replace and test" : "Connect and test"}</SubmitButton></div>
               </form>
               </details>
