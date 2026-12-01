@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { saveListing } from "@/app/actions";
 import { LIMITS, sizeOf } from "@/lib/channels";
 
@@ -112,6 +112,18 @@ export function ListingEditor({
 }) {
   const available = channels.filter((c) => listings[c.key]);
   const [tab, setTab] = useState<string>(available[0]?.key ?? "ebay");
+  // "Change" on the preview links to #edit-<channel>: open that tab and scroll to it.
+  useEffect(() => {
+    const go = () => {
+      const m = window.location.hash.match(/^#edit-(.+)$/);
+      if (!m) return;
+      setTab(m[1]);
+      document.getElementById("edit")?.scrollIntoView({ behavior: "smooth" });
+    };
+    go();
+    window.addEventListener("hashchange", go);
+    return () => window.removeEventListener("hashchange", go);
+  }, []);
   if (!available.length) return <p className="muted">No listings yet.</p>;
   const current = listings[tab];
   return (

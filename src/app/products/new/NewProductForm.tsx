@@ -13,9 +13,9 @@ export function NewProductForm({ suppliers, accounts, prompts }: { suppliers: { 
   const [supplierId, setSupplierId] = useState("");
   const [supCode, setSupCode] = useState("");
   const [sku, setSku] = useState("");
-  const short = suppliers.find((x) => String(x.id) === supplierId)?.short_code ?? "";
-  const rest = (sku || supCode).trim();
-  const finalSku = short && rest ? (rest.toUpperCase().startsWith(short.toUpperCase() + "-") ? rest : `${short}-${rest}`) : sku;
+  const sup = suppliers.find((x) => String(x.id) === supplierId);
+  const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
+  const finalSku = sku.trim() ? (short && !sku.trim().toUpperCase().startsWith(short.toUpperCase() + "-") ? `${short}-${sku.trim()}` : sku.trim()) : "";
   return (
     <form action={action} className="stack">
       {state?.error && <p className="warn">{state.error}</p>}
@@ -68,8 +68,8 @@ export function NewProductForm({ suppliers, accounts, prompts }: { suppliers: { 
           <label className="required">Supplier&apos;s code for it<input name="supplier_sku" value={supCode} onChange={(e) => setSupCode(e.target.value)} placeholder="e.g. Hoodie001" /></label>
           <label>
             SKU
-            <input name="sku" value={sku} onChange={(e) => setSku(e.target.value)} placeholder={short ? "Made from the supplier's code" : "Leave blank to create one"} />
-            <span className="hint">{finalSku ? <>Will be saved as <strong>{finalSku}</strong></> : short ? `Starts with ${short}- for this supplier.` : "\u00a0"}</span>
+            <input name="sku" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Leave blank: the AI makes one" />
+            <span className="hint">{finalSku ? <>Will be <strong>{finalSku}</strong>. You approve it before listing.</> : <>The AI makes one from the product, like <strong>{short || "SW"}-Hoodie-BLK</strong> (sizes add -S, -M...). You approve it before anything is listed.</>}</span>
           </label>
           <label>Cost price (£)<input name="cost_price" inputMode="decimal" /></label>
           <label className="required">Selling price (£)<input name="sell_price" inputMode="decimal" /></label>

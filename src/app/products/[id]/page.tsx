@@ -14,7 +14,10 @@ import { listVariants, variantLabel } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
-import { createVariantsAction, deleteVariantAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
+import { approveSkusAction, createVariantsAction, deleteVariantAction, saveVariantsAction, setChannelMainAction, suggestSkuAction } from "@/app/product-actions";
+import { ListingPreview } from "./ListingPreview";
+import { listingKeyFor } from "@/lib/channels";
+import { shopCode, uniqueSku, withCode } from "@/lib/skus";
 
 export const dynamic = "force-dynamic";
 
@@ -23,10 +26,10 @@ export default async function ProductPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; msg?: string; bad?: string }>;
+  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string }>;
 }) {
   const { id } = await params;
-  const { error, msg, bad } = await searchParams;
+  const { error, msg, bad, skumsg } = await searchParams;
   const p = getProduct(Number(id));
   if (!p) notFound();
   const suppliers = listSuppliers();
@@ -42,6 +45,24 @@ export default async function ProductPage({
   const targets = getTargets(p.id);
   const accounts = accountOptions().map((a) => ({ ...a, status: targets[a.id]?.status }));
   const accountInfo = Object.fromEntries(listAccounts(true).map((a) => [a.id, a]));
+  const isParent = !p.parent_id;
+  const skuOk = p.sku_ok !== 0;
+  const code = shopCode(p.supplier_id);
+  const supplierName = suppliers.find((s) => s.id === p.supplier_id)?.name;
+  const aiSku = m?.sku_words ? uniqueSku(withCode(code, m.sku_words), p.id) : null;
+  const listingKeys = Object.keys(listings);
+  const approvedCount = listingKeys.filter((k) => listings[k].status === "approved").length;
+  const accountsFor: Record<string, string[]> = {};
+  for (const a of accounts.filter((a) => targets[a.id])) (accountsFor[listingKeyFor(a.channel)] ??= []).push(a.name);
+  const photoKeys = new Set<string>(PHOTO_CHANNELS.map((c) => c.key));
+  const previewImages = Object.fromEntries(
+    channelsList.map((c) => {
+      const k = photoKeys.has(c.key) ? c.key : "other";
+      const img = imagesForChannel(p, c.key)[0];
+      return [c.key, img ? `/files/${k}/${img}?m=${p.photo_mode}` : null];
+    }),
+  );
+  const step = !skuOk ? 1 : approvedCount < listingKeys.length || !listingKeys.length ? 2 : 3;
 
   return (
     <>
@@ -51,6 +72,55 @@ export default async function ProductPage({
       </div>
       {error && <p className="warn">{error}</p>}
       {p.ai_error && <p className="warn">{p.ai_error}</p>}
+
+      {isParent && (
+        <ol className="steps">
+          <li className={skuOk ? "done" : "now"}><a href="#skus">1. Approve SKUs</a></li>
+          <li className={step === 2 ? "now" : step > 2 ? "done" : ""}><a href="#preview">2. Check every channel&apos;s listing ({approvedCount} of {listingKeys.length} approved)</a></li>
+          <li className={step === 3 ? "now" : ""}><a href="#where">3. Start listing</a></li>
+        </ol>
+      )}
+
+      {isParent && !skuOk && (
+        <form action={approveSkusAction} className="card stack sku-card" id="skus">
+          <input type="hidden" name="id" value={p.id} />
+          <h2 style={{ marginTop: 0 }}>Step 1: Approve the SKUs</h2>
+          {skumsg && <p className={bad ? "warn" : "ok"}>{skumsg}</p>}
+          <p className="hint" style={{ margin: 0 }}>
+            {code ? <>SKUs start with <strong>{code}-</strong>, the shop code of {supplierName ?? "this supplier"}. </> : <>No supplier picked, so there is no shop code. </>}
+            Change any SKU below, then approve. Nothing is listed until you do.
+            {p.supplier_id ? <> <a href={`/suppliers/${p.supplier_id}`}>Change the shop code</a></> : null}
+          </p>
+          <div className="grid2">
+            <label>
+              Main SKU
+              <input name="sku" defaultValue={p.sku} />
+              {aiSku && aiSku !== p.sku && <span className="hint">AI suggests <strong>{aiSku}</strong> <button formAction={suggestSkuAction} className="linklike">Use it</button></span>}
+            </label>
+          </div>
+          {variants.length > 0 && (
+            <table>
+              <thead><tr><th>Variation</th><th>SKU</th></tr></thead>
+              <tbody>
+                {variants.map((v) => (
+                  <tr key={v.id}><td>{variantLabel(v.options)}</td><td><input name={`vsku_${v.id}`} defaultValue={v.sku} /></td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {variants.length > 0 && <p className="hint" style={{ margin: 0 }}>If you change the main SKU, the variation SKUs you did not touch change with it (for example {variants[0]?.sku} becomes {"<new SKU>"}{variants[0] ? variants[0].sku.slice(p.sku.length) : ""}).</p>}
+          <div className="row"><SubmitButton pending="Saving...">Approve SKUs</SubmitButton></div>
+        </form>
+      )}
+
+      {isParent && (
+        <div className="card stack" id="preview">
+          <h2 style={{ marginTop: 0 }}>Step 2: Preview of every channel</h2>
+          {skumsg && !bad && <p className="ok">{skumsg}</p>}
+          <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit it below, then Approve listing.</p>
+          <ListingPreview channels={channelsList} listings={listings} images={previewImages} price={p.sell_price} sku={p.sku} accountsFor={accountsFor} />
+        </div>
+      )}
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Photos</h2>
@@ -243,7 +313,7 @@ export default async function ProductPage({
         </div>
       )}
 
-      <div className="card">
+      <div className="card" id="edit">
         <h2 style={{ marginTop: 0 }}>Channel listings</h2>
         <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={requiredFor(choice)} />
       </div>
@@ -266,7 +336,8 @@ export default async function ProductPage({
 
       {Object.keys(targets).length > 0 && (
         <div className="card stack" id="where">
-          <h2 style={{ marginTop: 0 }}>Publish</h2>
+          <h2 style={{ marginTop: 0 }}>{isParent ? "Step 3: Start listing" : "Publish"}</h2>
+          {!skuOk && <p className="warn">Approve the SKUs in step 1 first. Nothing is listed until then.</p>}
           {msg && <p className={bad ? "warn" : "ok"}>{msg}</p>}
           <table>
             <thead><tr><th>Account</th><th>Status</th><th>Details</th><th></th></tr></thead>

@@ -16,6 +16,7 @@ import { passwordProblem, resetTotp, secUser, setPassword } from "@/lib/security
 import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice } from "@/lib/prompts";
 import { listVariants, variantSummary } from "@/lib/variants";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
+import { cleanSku, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -61,7 +62,11 @@ async function runAi(productId: number) {
 
 export async function createProduct(_prev: FormState, f: FormData): Promise<FormState> {
   const user = await requireUser();
-  const sku = supplierSku(num(f, "supplier_id"), str(f, "supplier_sku"), str(f, "sku")) || `SKU-${Date.now().toString(36).toUpperCase()}`;
+  // A typed SKU is used as typed (with the shop code in front). Otherwise the AI picks the words
+  // after the shop code (SW-Hoodie-BLK) once it has read the product; the seller approves them later.
+  const typedSku = str(f, "sku");
+  const code = shopCode(num(f, "supplier_id"));
+  const sku = typedSku ? withCode(code, typedSku) : uniqueSku(withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
   if (db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku)) {
     return { error: `SKU ${sku} already exists. Use a different SKU.` };
   }
@@ -107,8 +112,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
 
   const res = db()
     .prepare(
-      `INSERT INTO products (sku, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, stock_location, source_url, source_text, notes, images, status, created_by, photo_mode)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'generating', ?, ?)`,
+      `INSERT INTO products (sku, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, stock_location, source_url, source_text, notes, images, status, created_by, photo_mode, sku_ok)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'generating', ?, ?, 0)`,
     )
     .run(
       sku,
@@ -133,6 +138,16 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   for (const a of targets) ins.run(id, a);
   linkUnmatchedItems(id, sku);
   await runAi(id);
+  if (!typedSku) {
+    const words = getProduct(id)?.master?.sku_words;
+    if (words && cleanSku(words)) {
+      try {
+        renameSku(id, uniqueSku(withCode(code, words), id));
+      } catch {
+        /* keep the first SKU; the seller can change it when approving */
+      }
+    }
+  }
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
   }
@@ -221,17 +236,6 @@ export async function deleteProduct(f: FormData) {
 /** "Socks World" -> "SW" */
 function initials(name: string) {
   return name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase();
-}
-
-/** New products: SKU = supplier short code + "-" + supplier's own code (e.g. SW-Hoodie001). */
-function supplierSku(supplierId: number | null, supplierCode: string | null, typed: string | null): string | null {
-  if (!supplierId) return typed;
-  const s = db().prepare(`SELECT short_code FROM suppliers WHERE id = ?`).get(supplierId) as { short_code: string | null } | undefined;
-  const code = s?.short_code?.trim();
-  if (!code) return typed;
-  const rest = (typed || supplierCode || "").trim();
-  if (!rest) return null;
-  return rest.toUpperCase().startsWith(code.toUpperCase() + "-") ? rest : `${code}-${rest}`;
 }
 
 export async function saveSupplier(f: FormData) {

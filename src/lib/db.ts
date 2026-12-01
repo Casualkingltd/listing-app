@@ -306,6 +306,8 @@ const MIGRATIONS: string[] = [
      UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = NEW.product_id) WHERE id = NEW.id;
    END;`,
   `ALTER TABLE products ADD COLUMN ship_cost REAL;`,
+  // New products wait for the seller to approve their SKUs before anything is listed. Existing ones count as approved.
+  `ALTER TABLE products ADD COLUMN sku_ok INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -354,6 +356,7 @@ export type ProductRow = {
   cost_price: number | null;
   sell_price: number | null;
   ship_cost?: number | null;
+  sku_ok?: number;
   stock_qty: number;
   stock_location: string | null;
   weight_g: number | null;

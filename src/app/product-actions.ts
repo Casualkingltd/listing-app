@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
 import { createVariants, deleteVariant, listVariants, updateVariant } from "@/lib/variants";
+import { approveSkus, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, PROMPT_DEFAULTS, savePrompt, type PromptDefaults } from "@/lib/prompts";
 
 const enc = encodeURIComponent;
@@ -119,4 +120,34 @@ export async function deleteChannelAction(f: FormData) {
   await requireUser();
   deleteCustomChannel(String(f.get("key")));
   redirect(`/prompts`);
+}
+
+// ---------- SKU approval ----------
+
+export async function approveSkusAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const variants: Record<number, string> = {};
+  for (const [k, v] of f.entries()) {
+    const m = k.match(/^vsku_(\d+)$/);
+    if (m && typeof v === "string") variants[Number(m[1])] = v;
+  }
+  let msg = "SKUs approved. Now check each channel's listing below, change anything you need, and approve it.";
+  let bad = "";
+  try {
+    approveSkus(id, s(f, "sku") ?? "", variants);
+  } catch (e) {
+    msg = e instanceof Error ? e.message : String(e);
+    bad = "&bad=1";
+  }
+  redirect(`/products/${id}?skumsg=${enc(msg)}${bad}#${bad ? "skus" : "preview"}`);
+}
+
+export async function suggestSkuAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const p = db().prepare(`SELECT supplier_id, master FROM products WHERE id = ?`).get(id) as { supplier_id: number | null; master: string | null } | undefined;
+  const words = p?.master ? (JSON.parse(p.master).sku_words as string | undefined) : undefined;
+  if (p && words) renameSku(id, uniqueSku(withCode(shopCode(p.supplier_id), words), id));
+  redirect(`/products/${id}#skus`);
 }

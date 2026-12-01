@@ -225,3 +225,24 @@ button.linkish:hover { background: #f2f4f7; }
 .pc-summary.warn, .pc-summary.mid { background: #fffaeb; border-color: #fedf89; }
 .pc-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; color: #fff; }
 .pc-tag.good { background: #12b76a; } .pc-tag.mid { background: #f79009; } .pc-tag.warn { background: #dc6803; } .pc-tag.bad { background: #f04438; }
+
+/* Product steps: SKUs → preview → listing */
+.steps { list-style: none; display: flex; gap: 8px; padding: 0; margin: 0 0 16px; flex-wrap: wrap; }
+.steps li { flex: 1; min-width: 180px; border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 10px 14px; font-weight: 600; font-size: 14px; }
+.steps li a { color: var(--muted); text-decoration: none; }
+.steps li.now { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb inset; }
+.steps li.now a { color: #1d4ed8; }
+.steps li.done a { color: var(--ok); }
+.steps li.done a::before { content: "✓ "; }
+.sku-card { border-color: #2563eb; }
+.linklike { background: none; border: none; box-shadow: none; color: #2563eb; padding: 0 4px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.preview-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; background: #fff; }
+.preview-body { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; }
+.preview-body img, .preview-noimg { width: 96px; height: 96px; object-fit: contain; background: #f9fafb; border-radius: 8px; border: 1px solid var(--line); }
+.preview-noimg { display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); }
+.preview-title { font-weight: 600; line-height: 1.35; }
+.preview-price { font-size: 18px; font-weight: 700; margin-top: 4px; }
+.preview-price .muted { font-size: 12px; font-weight: 400; }
+.preview-bullets { margin: 0; padding-left: 18px; font-size: 13px; }
+.preview-desc { margin: 0; font-size: 13px; white-space: pre-line; color: #344054; }

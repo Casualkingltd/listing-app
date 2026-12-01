@@ -11,9 +11,9 @@ export function SupplierForm({ s }: { s?: Supplier }) {
       <div className="grid2">
         <label>Supplier name<input name="name" defaultValue={s?.name} required /></label>
         <label className="required">
-          Short code for SKUs
+          Shop code for SKUs
           <input name="short_code" defaultValue={s?.short_code ?? ""} placeholder="e.g. SW for Socks World" maxLength={8} style={{ textTransform: "uppercase" }} />
-          <span className="hint">New products from this supplier get SKUs like SW-Hoodie001. Left empty, it is made from the name&apos;s initials. Existing products keep their SKUs.</span>
+          <span className="hint">Every SKU for this supplier starts with it, e.g. SOCKS WORLDS → SW, so SW-Hoodie-BLK-S. Left empty, the name&apos;s initials are used. Existing products keep their SKUs.</span>
         </label>
         <label>Contact person<input name="contact_name" defaultValue={s?.contact_name ?? ""} /></label>
         <label>Email for purchase orders<input type="email" name="email" defaultValue={s?.email ?? ""} /></label>

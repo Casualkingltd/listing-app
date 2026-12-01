@@ -8,6 +8,9 @@ const NameValue = z.object({ name: z.string(), value: z.string() });
 
 export const MasterSchema = z.object({
   product_name: z.string().describe("Plain product name, no marketing words"),
+  sku_words: z
+    .string()
+    .describe("Short SKU body for the seller's stock system: product type in Title case, then colour as a 3-letter code, joined with hyphens, e.g. 'Hoodie-BLK', 'Joggers-GRY', 'Socks-MIX'. Colour codes: BLK WHT GRY NVY BLU RED GRN PNK PUR YEL ORG BRN BGE CRM MIX. No size, no brand, no supplier code, no spaces, max 20 characters"),
   brand: z.string().nullable().describe("Brand, or null if unbranded/unknown"),
   mpn: z.string().nullable().describe("Manufacturer part number if known"),
   gtin: z.string().nullable().describe("EAN/UPC/barcode only if it appears in the sources, never invented"),

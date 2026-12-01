@@ -21,7 +21,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
     .prepare(
       `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.images, p.channel_main, p.master, s.name AS supplier
        FROM listings l JOIN products p ON p.id = l.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id
-       WHERE l.channel = ? ${all ? "" : "AND l.status = 'approved'"}
+       WHERE l.channel = ? ${all ? "" : "AND l.status = 'approved' AND p.sku_ok = 1"}
        ${account ? "AND EXISTS (SELECT 1 FROM listing_targets t WHERE t.product_id = p.id AND t.account_id = ?)" : ""}
        ORDER BY p.sku`,
     )

@@ -32,7 +32,7 @@ export function backlogFor(accountId: number, limit = 5000): BacklogItem[] {
        FROM products p
        LEFT JOIN listings l ON l.product_id = p.id AND l.channel = ?
        LEFT JOIN listing_targets t ON t.product_id = p.id AND t.account_id = ?
-       WHERE p.parent_id IS NULL
+       WHERE p.parent_id IS NULL AND p.sku_ok = 1
          AND EXISTS (SELECT 1 FROM listings x WHERE x.product_id = p.id AND x.status = 'approved')
          AND (t.status IS NULL OR t.status != 'listed')
        ORDER BY p.id DESC LIMIT ?`,
