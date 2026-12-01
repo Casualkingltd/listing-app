@@ -219,3 +219,9 @@ button.linkish:hover { background: #f2f4f7; }
 .profit-table tr.total td { font-weight: 700; background: #f9fafb; }
 .pbar { height: 10px; border-radius: 99px; background: #12b76a; min-width: 2px; }
 .pbar.neg { background: #f04438; }
+.pc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.pc-summary { padding: 12px 16px; border-radius: 10px; margin-bottom: 12px; background: #ecfdf3; border: 1px solid #abefc6; }
+.pc-summary.bad { background: #fef3f2; border-color: #fecdca; }
+.pc-summary.warn, .pc-summary.mid { background: #fffaeb; border-color: #fedf89; }
+.pc-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; color: #fff; }
+.pc-tag.good { background: #12b76a; } .pc-tag.mid { background: #f79009; } .pc-tag.warn { background: #dc6803; } .pc-tag.bad { background: #f04438; }

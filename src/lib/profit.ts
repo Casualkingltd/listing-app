@@ -2,16 +2,17 @@ import { db, type Account } from "./db";
 import { applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
 import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
+import { calcProfit, parcelFor } from "./profitCalc";
+export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS } from "./profitCalc";
+import { FEE_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type PostageKey } from "./profitCalc";
+export type { Fees, FeeKey, PostageKey } from "./profitCalc";
+export type { ProfitLine } from "./profitCalc";
 
 // Profit = what the buyer pays (less VAT, if the account charges VAT)
 //          - marketplace and payment fees - advertising
 //          - product cost - postage label - packaging.
 // Fees are set on each selling account (with typical starting values per marketplace);
 // postage costs by parcel size are set once on the Profit page.
-
-export const FEE_KEYS = ["fee_pct", "fee_fixed", "payment_pct", "ads_pct", "postage_charge"] as const;
-export type FeeKey = (typeof FEE_KEYS)[number];
-export type Fees = Record<FeeKey, number>;
 
 /** Typical UK seller fees (late 2026). A starting point only: change them on each account to match your invoices. */
 export const FEE_DEFAULTS: Record<string, Fees & { note: string }> = {
@@ -22,15 +23,6 @@ export const FEE_DEFAULTS: Record<string, Fees & { note: string }> = {
   other: { fee_pct: 0, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "Set this marketplace's fees." },
 };
 
-export const POSTAGE_KEYS = [
-  ["postage_letter", "Letter (up to 100g)"],
-  ["postage_large_letter", "Large letter (up to 750g)"],
-  ["postage_small_parcel", "Small parcel (up to 2kg)"],
-  ["postage_medium_parcel", "Medium parcel (up to 20kg)"],
-  ["postage_large_parcel", "Large parcel"],
-  ["packaging_cost", "Packaging per order (bag, label, tape)"],
-] as const;
-export type PostageKey = (typeof POSTAGE_KEYS)[number][0];
 const POSTAGE_DEFAULTS: Record<PostageKey, number> = {
   postage_letter: 0.85,
   postage_large_letter: 1.55,
@@ -51,11 +43,6 @@ export function savePostageCosts(v: Partial<Record<PostageKey, string>>) {
   for (const [k] of POSTAGE_KEYS) if (v[k] != null) st.run(k, String(v[k]).replace(/[^0-9.]/g, ""));
 }
 
-export function parcelFor(weightG: number): { key: PostageKey; label: string } {
-  const k: PostageKey = weightG <= 100 ? "postage_letter" : weightG <= 750 ? "postage_large_letter" : weightG <= 2000 ? "postage_small_parcel" : weightG <= 20000 ? "postage_medium_parcel" : "postage_large_parcel";
-  return { key: k, label: POSTAGE_KEYS.find(([x]) => x === k)![1].replace(/ \(.*/, "") };
-}
-
 export function feesFor(account: { id: number; channel: string }): Fees & { vat: number; custom: boolean } {
   const s = getAccountSettings(account.id) as Record<string, string | undefined>;
   const base = FEE_DEFAULTS[account.channel] ?? FEE_DEFAULTS[shapeOf(account.channel)] ?? FEE_DEFAULTS.other;
@@ -68,38 +55,6 @@ export function feesFor(account: { id: number; channel: string }): Fees & { vat:
     postage_charge: num("postage_charge"),
     vat: Number(s.vat_rate) || 0,
     custom: FEE_KEYS.some((k) => s[k] != null && s[k] !== ""),
-  };
-}
-
-export type ProfitLine = {
-  revenue: number; // what the buyer pays incl. postage
-  vat: number;
-  fees: number;
-  cost: number | null;
-  postage: number;
-  packaging: number;
-  profit: number | null;
-  margin: number | null; // profit / revenue, %
-};
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
-
-export function calcProfit(o: { price: number; postageCharged: number; cost: number | null; weightG: number; fees: Fees & { vat: number }; postage: Record<PostageKey, number> }): ProfitLine {
-  const revenue = o.price + o.postageCharged;
-  const vat = o.fees.vat > 0 ? revenue - revenue / (1 + o.fees.vat / 100) : 0;
-  const fees = (revenue * (o.fees.fee_pct + o.fees.payment_pct + o.fees.ads_pct)) / 100 + o.fees.fee_fixed;
-  const postage = o.postage[parcelFor(o.weightG).key];
-  const packaging = o.postage.packaging_cost;
-  const profit = o.cost == null ? null : revenue - vat - fees - o.cost - postage - packaging;
-  return {
-    revenue: r2(revenue),
-    vat: r2(vat),
-    fees: r2(fees),
-    cost: o.cost == null ? null : r2(o.cost),
-    postage: r2(postage),
-    packaging: r2(packaging),
-    profit: profit == null ? null : r2(profit),
-    margin: profit == null || revenue <= 0 ? null : Math.round((profit / revenue) * 1000) / 10,
   };
 }
 

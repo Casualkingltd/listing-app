@@ -4,10 +4,12 @@ import { activeAccounts, feesFor, POSTAGE_KEYS, postageCosts, productProfit, pro
 import { marketplaceLabel } from "@/lib/channels";
 import { saveCostsAction, savePostageAction } from "@/app/profit-actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import { ProfitCheck } from "./ProfitCheck";
 
 export const dynamic = "force-dynamic";
 
 const TABS = [
+  ["check", "Profit check"],
   ["report", "Daily profit"],
   ["products", "Product margins"],
   ["costs", "Missing costs"],
@@ -63,6 +65,12 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
           <Link key={k} href={`/profit?tab=${k}`} className={`button ${tab === k ? "" : "secondary"}`} style={{ marginRight: 4 }}>{l}</Link>
         ))}
       </div>
+      {tab === "check" && (
+        <ProfitCheck
+          accounts={accounts.map((a) => ({ id: a.id, label: `${marketplaceLabel(a.channel)}: ${a.name}`, channel: a.channel, active: !!a.active, fees: feesFor(a) }))}
+          postage={postageCosts()}
+        />
+      )}
       {tab === "report" && <Report sp={sp} accounts={accounts} />}
       {tab === "products" && <Margins q={sp.q} accounts={accounts} />}
       {tab === "costs" && <Costs />}
