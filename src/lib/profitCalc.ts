@@ -4,18 +4,25 @@ export const FEE_KEYS = ["fee_pct", "fee_fixed", "payment_pct", "ads_pct", "post
 export type FeeKey = (typeof FEE_KEYS)[number];
 export type Fees = Record<FeeKey, number>;
 
+// Postage bands: Evri UK Standard delivery (drop-off), prices you pay. Editable on the Profit page.
 export const POSTAGE_KEYS = [
-  ["postage_letter", "Letter (up to 100g)"],
-  ["postage_large_letter", "Large letter (up to 750g)"],
-  ["postage_small_parcel", "Small parcel (up to 2kg)"],
-  ["postage_medium_parcel", "Medium parcel (up to 20kg)"],
-  ["postage_large_parcel", "Large parcel"],
+  ["evri_postable", "Postable (fits a letterbox)"],
+  ["evri_1kg_small", "0–1kg Small"],
+  ["evri_1kg_standard", "0–1kg Standard"],
+  ["evri_2kg_small", "1–2kg Small"],
+  ["evri_5kg", "1–5kg"],
+  ["evri_15kg", "5–15kg"],
   ["packaging_cost", "Packaging per order (bag, label, tape)"],
 ] as const;
 export type PostageKey = (typeof POSTAGE_KEYS)[number][0];
-export function parcelFor(weightG: number): { key: PostageKey; label: string } {
-  const k: PostageKey = weightG <= 100 ? "postage_letter" : weightG <= 750 ? "postage_large_letter" : weightG <= 2000 ? "postage_small_parcel" : weightG <= 20000 ? "postage_medium_parcel" : "postage_large_parcel";
-  return { key: k, label: POSTAGE_KEYS.find(([x]) => x === k)![1].replace(/ \(.*/, "") };
+export type ParcelKey = Exclude<PostageKey, "packaging_cost">;
+export const PARCEL_KEYS = POSTAGE_KEYS.filter(([k]) => k !== "packaging_cost") as unknown as [ParcelKey, string][];
+/** Postage prices, plus which band to use for parcels up to 1kg (they share a weight, so size decides). */
+export type PostageTable = Record<PostageKey, number> & { band1kg: ParcelKey };
+
+export function parcelFor(weightG: number, band1kg: ParcelKey = "evri_1kg_standard"): { key: ParcelKey; label: string } {
+  const k: ParcelKey = weightG <= 1000 ? band1kg : weightG <= 2000 ? "evri_2kg_small" : weightG <= 5000 ? "evri_5kg" : "evri_15kg";
+  return { key: k, label: POSTAGE_KEYS.find(([x]) => x === k)![1] };
 }
 
 export type ProfitLine = {
@@ -31,11 +38,22 @@ export type ProfitLine = {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function calcProfit(o: { price: number; postageCharged: number; cost: number | null; weightG: number; fees: Fees & { vat: number }; postage: Record<PostageKey, number> }): ProfitLine {
+export function calcProfit(o: {
+  price: number;
+  postageCharged: number;
+  cost: number | null;
+  weightG: number;
+  fees: Fees & { vat: number };
+  postage: PostageTable;
+  /** A chosen band instead of working it out from the weight. */
+  parcel?: ParcelKey;
+  /** A postage price typed by hand: wins over the bands. */
+  postageCost?: number | null;
+}): ProfitLine {
   const revenue = o.price + o.postageCharged;
   const vat = o.fees.vat > 0 ? revenue - revenue / (1 + o.fees.vat / 100) : 0;
   const fees = (revenue * (o.fees.fee_pct + o.fees.payment_pct + o.fees.ads_pct)) / 100 + o.fees.fee_fixed;
-  const postage = o.postage[parcelFor(o.weightG).key];
+  const postage = o.postageCost != null ? o.postageCost : o.postage[o.parcel ?? parcelFor(o.weightG, o.postage.band1kg).key];
   const packaging = o.postage.packaging_cost;
   const profit = o.cost == null ? null : revenue - vat - fees - o.cost - postage - packaging;
   return {

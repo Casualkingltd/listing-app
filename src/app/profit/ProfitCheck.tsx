@@ -1,12 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CATEGORIES, calcProfit, parcelFor, POSTAGE_KEYS, type Fees, type PostageKey } from "@/lib/profitCalc";
+import { CATEGORIES, calcProfit, PARCEL_KEYS, type Fees, type ParcelKey, type PostageTable } from "@/lib/profitCalc";
 
 type Acc = { id: number; label: string; channel: string; active: boolean; fees: Fees & { vat: number } };
 
 const gbp = (n: number) => `${n < 0 ? "-" : ""}£${Math.abs(n).toFixed(2)}`;
-const PARCEL_WEIGHT: Record<string, number> = { postage_letter: 90, postage_large_letter: 500, postage_small_parcel: 1500, postage_medium_parcel: 10000, postage_large_parcel: 25000 };
 
 function feesFor(a: Acc, cat: string, price: number, useCat: boolean): Fees & { vat: number } {
   if (!useCat || a.channel !== "amazon") return a.fees;
@@ -15,13 +14,13 @@ function feesFor(a: Acc, cat: string, price: number, useCat: boolean): Fees & { 
 }
 
 /** Lowest price that gives the target margin (fees that change with price are re-checked). */
-function priceFor(target: number, a: Acc, cat: string, useCat: boolean, cost: number, weight: number, postage: Record<PostageKey, number>, pc: number) {
+function priceFor(target: number, a: Acc, cat: string, useCat: boolean, cost: number, ship: number, packaging: number, pc: number) {
   let price = cost * 2 + 1;
   for (let i = 0; i < 8; i++) {
     const f = feesFor(a, cat, price, useCat);
     const vf = f.vat > 0 ? 1 - 1 / (1 + f.vat / 100) : 0;
     const pct = (f.fee_pct + f.payment_pct + f.ads_pct) / 100;
-    const fixed = f.fee_fixed + cost + postage[parcelFor(weight).key] + postage.packaging_cost;
+    const fixed = f.fee_fixed + cost + ship + packaging;
     const denom = 1 - vf - pct - target / 100;
     if (denom <= 0) return null;
     price = Math.max(0, fixed / denom - pc);
@@ -29,7 +28,7 @@ function priceFor(target: number, a: Acc, cat: string, useCat: boolean, cost: nu
   return Math.ceil(price * 100) / 100;
 }
 
-export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: Record<PostageKey, number> }) {
+export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: PostageTable }) {
   const [name, setName] = useState("");
   const [cat, setCat] = useState("clothing");
   const [cost, setCost] = useState("");
@@ -37,8 +36,8 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
   const [pack, setPack] = useState("");
   const [reclaim, setReclaim] = useState(false);
   const [price, setPrice] = useState("");
-  const [parcel, setParcel] = useState<string>("postage_large_letter");
-  const [weight, setWeight] = useState("");
+  const [parcel, setParcel] = useState<ParcelKey>(postage.band1kg);
+  const [shipManual, setShipManual] = useState("");
   const [postCharged, setPostCharged] = useState("");
   const [extraAds, setExtraAds] = useState("");
   const [target, setTarget] = useState("20");
@@ -50,7 +49,7 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
   const c = (reclaim ? purchase / 1.2 : purchase) + (Number(inbound) || 0);
   const post = useMemo(() => (pack === "" ? postage : { ...postage, packaging_cost: Number(pack) || 0 }), [postage, pack]);
   const p = Number(price) || 0;
-  const w = Number(weight) || PARCEL_WEIGHT[parcel] || 500;
+  const ship = shipManual.trim() !== "" ? Number(shipManual) || 0 : post[parcel];
   const ready = purchase > 0 && p > 0;
   const list = accounts.filter((a) => showAll || a.active);
 
@@ -60,11 +59,11 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
         const base = feesFor(a, cat, p, useCat);
         const f = { ...base, ads_pct: base.ads_pct + (Number(extraAds) || 0) };
         const pc = postCharged === "" ? f.postage_charge : Number(postCharged) || 0;
-        const line = calcProfit({ price: p, postageCharged: pc, cost: c, weightG: w, fees: f, postage: post });
-        const need = priceFor(Number(target) || 0, { ...a, fees: f }, cat, useCat, c, w, post, pc);
+        const line = calcProfit({ price: p, postageCharged: pc, cost: c, weightG: 0, fees: f, postage: post, postageCost: ship });
+        const need = priceFor(Number(target) || 0, { ...a, fees: f }, cat, useCat, c, ship, post.packaging_cost, pc);
         return { a, f, line, need };
       }),
-    [list, cat, p, c, w, post, useCat, extraAds, postCharged, target],
+    [list, cat, p, c, ship, post, useCat, extraAds, postCharged, target],
   );
   const best = ready ? rows.reduce((m, r) => ((r.line.profit ?? -1e9) > (m?.line.profit ?? -1e9) ? r : m), rows[0]) : null;
   const verdict = (m: number | null) => (m == null ? null : m < 0 ? ["Loss", "bad"] : m < 10 ? ["Thin", "warn"] : m < 20 ? ["OK", "mid"] : ["Good", "good"]);
@@ -88,12 +87,12 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
           <label>Packaging per order (£)<input value={pack} onChange={(e) => setPack(e.target.value)} inputMode="decimal" placeholder={postage.packaging_cost.toFixed(2)} /></label>
           <label>Selling price (£)<input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder="what buyers pay" /></label>
           <label>
-            Parcel size
-            <select value={parcel} onChange={(e) => { setParcel(e.target.value); setWeight(""); }}>
-              {POSTAGE_KEYS.filter(([k]) => k !== "packaging_cost").map(([k, l]) => <option key={k} value={k}>{l} · {gbp(postage[k])}</option>)}
+            Parcel size (Evri)
+            <select value={parcel} onChange={(e) => setParcel(e.target.value as ParcelKey)} disabled={shipManual.trim() !== ""}>
+              {PARCEL_KEYS.map(([k, l]) => <option key={k} value={k}>{l} · {gbp(postage[k])}</option>)}
             </select>
           </label>
-          <label>Or weight with packaging (g)<input value={weight} onChange={(e) => setWeight(e.target.value)} inputMode="numeric" placeholder={`about ${PARCEL_WEIGHT[parcel]}`} /></label>
+          <label>Or shipping cost by hand (£)<input value={shipManual} onChange={(e) => setShipManual(e.target.value)} inputMode="decimal" placeholder="e.g. Royal Mail price" /></label>
           <label>Postage you charge (£)<input value={postCharged} onChange={(e) => setPostCharged(e.target.value)} inputMode="decimal" placeholder="account setting" /></label>
           <label>Extra advertising (%)<input value={extraAds} onChange={(e) => setExtraAds(e.target.value)} inputMode="decimal" placeholder="0" /></label>
           <label>Target margin (%)<input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" /></label>
@@ -141,7 +140,7 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
             </tbody>
           </table>
           <p className="hint">
-            Item cost {gbp(c)} = purchase {gbp(reclaim ? purchase / 1.2 : purchase)}{reclaim ? " (ex VAT)" : " (inc. VAT)"}{Number(inbound) ? ` + shipping to you ${gbp(Number(inbound))}` : ""}. Margin is profit divided by what the buyer pays. Good is 20% or more, OK 10–20%, Thin under 10%. Parcel: {parcelFor(w).label}, {w}g.
+            Item cost {gbp(c)} = purchase {gbp(reclaim ? purchase / 1.2 : purchase)}{reclaim ? " (ex VAT)" : " (inc. VAT)"}{Number(inbound) ? ` + shipping to you ${gbp(Number(inbound))}` : ""}. Margin is profit divided by what the buyer pays. Good is 20% or more, OK 10–20%, Thin under 10%. Shipping: {shipManual.trim() !== "" ? `${gbp(ship)} typed by hand` : `Evri ${PARCEL_KEYS.find(([k]) => k === parcel)?.[1]} ${gbp(ship)}`}.
             Amazon category fees are a guide: check Seller Central for your exact category.
           </p>
         </>

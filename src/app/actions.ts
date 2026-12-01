@@ -163,6 +163,7 @@ export async function updateProduct(f: FormData) {
        stock_location = ?, weight_g = ?, updated_at = datetime('now') WHERE id = ?`,
     )
     .run(sku, str(f, "title"), num(f, "supplier_id"), str(f, "supplier_sku"), num(f, "cost_price"), num(f, "sell_price"), str(f, "stock_location"), num(f, "weight_g"), id);
+  if (f.has("ship_cost")) db().prepare(`UPDATE products SET ship_cost = ? WHERE id = ?`).run(num(f, "ship_cost"), id);
   // Past sales sold before a cost was known take this cost, so profit reports fill in.
   if (num(f, "cost_price") != null)
     db().prepare(`UPDATE order_items SET unit_cost = ? WHERE unit_cost IS NULL AND (product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ? AND cost_price IS NULL))`).run(num(f, "cost_price"), id, id);

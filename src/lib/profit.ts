@@ -4,8 +4,9 @@ import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
 import { calcProfit, parcelFor } from "./profitCalc";
 export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS } from "./profitCalc";
-import { FEE_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type PostageKey } from "./profitCalc";
-export type { Fees, FeeKey, PostageKey } from "./profitCalc";
+import { FEE_KEYS, PARCEL_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type ParcelKey, type PostageKey, type PostageTable } from "./profitCalc";
+export type { Fees, FeeKey, PostageKey, ParcelKey, PostageTable } from "./profitCalc";
+export { PARCEL_KEYS } from "./profitCalc";
 export type { ProfitLine } from "./profitCalc";
 
 // Profit = what the buyer pays (less VAT, if the account charges VAT)
@@ -23,24 +24,30 @@ export const FEE_DEFAULTS: Record<string, Fees & { note: string }> = {
   other: { fee_pct: 0, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "Set this marketplace's fees." },
 };
 
+// Evri UK Standard delivery, Level 2 (inc. VAT), from Arif's Evri price list.
 const POSTAGE_DEFAULTS: Record<PostageKey, number> = {
-  postage_letter: 0.85,
-  postage_large_letter: 1.55,
-  postage_small_parcel: 2.99,
-  postage_medium_parcel: 4.99,
-  postage_large_parcel: 9.99,
+  evri_postable: 2.63,
+  evri_1kg_small: 2.64,
+  evri_1kg_standard: 2.69,
+  evri_2kg_small: 3.47,
+  evri_5kg: 4.34,
+  evri_15kg: 5.94,
   packaging_cost: 0.15,
 };
 
-export function postageCosts(): Record<PostageKey, number> {
-  const rows = db().prepare(`SELECT key, value FROM settings WHERE key LIKE 'postage_%' OR key = 'packaging_cost'`).all() as { key: string; value: string }[];
+export function postageCosts(): PostageTable {
+  const keys = [...POSTAGE_KEYS.map(([k]) => k), "postage_band_1kg"];
+  const rows = db().prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).all(...keys) as { key: string; value: string }[];
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  return Object.fromEntries(POSTAGE_KEYS.map(([k]) => [k, m[k] != null && m[k] !== "" ? Number(m[k]) : POSTAGE_DEFAULTS[k]])) as Record<PostageKey, number>;
+  const prices = Object.fromEntries(POSTAGE_KEYS.map(([k]) => [k, m[k] != null && m[k] !== "" ? Number(m[k]) : POSTAGE_DEFAULTS[k]])) as Record<PostageKey, number>;
+  const band = PARCEL_KEYS.some(([k]) => k === m.postage_band_1kg) ? (m.postage_band_1kg as ParcelKey) : "evri_1kg_standard";
+  return { ...prices, band1kg: band };
 }
 
-export function savePostageCosts(v: Partial<Record<PostageKey, string>>) {
+export function savePostageCosts(v: Partial<Record<PostageKey | "postage_band_1kg", string>>) {
   const st = db().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
   for (const [k] of POSTAGE_KEYS) if (v[k] != null) st.run(k, String(v[k]).replace(/[^0-9.]/g, ""));
+  if (v.postage_band_1kg && ["evri_postable", "evri_1kg_small", "evri_1kg_standard"].includes(v.postage_band_1kg)) st.run("postage_band_1kg", v.postage_band_1kg);
 }
 
 export function feesFor(account: { id: number; channel: string }): Fees & { vat: number; custom: boolean } {
@@ -58,7 +65,7 @@ export function feesFor(account: { id: number; channel: string }): Fees & { vat:
   };
 }
 
-type ProductLite = { id: number; sell_price: number | null; cost_price: number | null; weight_g: number | null };
+type ProductLite = { id: number; sell_price: number | null; cost_price: number | null; weight_g: number | null; ship_cost?: number | null };
 
 export function activeAccounts() {
   return db().prepare(`SELECT * FROM accounts ORDER BY active DESC, channel, name COLLATE NOCASE`).all() as Account[];
@@ -76,7 +83,7 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
       account: a,
       label: `${marketplaceLabel(a.channel)}: ${a.name}`,
       price,
-      line: price == null ? null : calcProfit({ price, postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage }),
+      line: price == null ? null : calcProfit({ price, postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null }),
     };
   });
 }
@@ -123,11 +130,11 @@ export function profitReport(opts: { period: Period; from: string; to: string; a
     ? (d
         .prepare(
           `SELECT oi.order_id, oi.qty, oi.price, oi.sku, oi.title, oi.product_id,
-             COALESCE(oi.unit_cost, p.cost_price, pp.cost_price) AS cost, COALESCE(p.weight_g, pp.weight_g) AS weight_g
+             COALESCE(oi.unit_cost, p.cost_price, pp.cost_price) AS cost, COALESCE(p.weight_g, pp.weight_g) AS weight_g, COALESCE(p.ship_cost, pp.ship_cost) AS ship_cost
            FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN products pp ON pp.id = p.parent_id
            WHERE oi.order_id IN (${orders.map(() => "?").join(",")})`,
         )
-        .all(...orders.map((o) => o.id)) as { order_id: number; qty: number; price: number | null; sku: string | null; title: string | null; product_id: number | null; cost: number | null; weight_g: number | null }[])
+        .all(...orders.map((o) => o.id)) as { order_id: number; qty: number; price: number | null; sku: string | null; title: string | null; product_id: number | null; cost: number | null; weight_g: number | null; ship_cost: number | null }[])
     : [];
   const byOrder = new Map<number, typeof items>();
   for (const i of items) (byOrder.get(i.order_id) ?? byOrder.set(i.order_id, []).get(i.order_id)!).push(i);
@@ -160,7 +167,9 @@ export function profitReport(opts: { period: Period; from: string; to: string; a
         missing.set(k, m);
       } else cost += i.cost * i.qty;
     }
-    const post = postage[parcelFor(weight).key] + postage.packaging_cost;
+    // A product's own shipping cost (typed by hand) wins for one-product orders; otherwise the band by weight.
+    const own = its.length === 1 && its[0].qty === 1 ? its[0].ship_cost : null;
+    const post = (own ?? postage[parcelFor(weight, postage.band1kg).key]) + postage.packaging_cost;
     const v = { orders: 1, units: its.reduce((t, i) => t + i.qty, 0), sales, vat, fees: fee, cost, postage: post, profit: sales - vat - fee - cost - post, missingCost: miss };
     const pk = periodKey(day, opts.period);
     add(rows, pk, periodLabel(pk, opts.period), v);

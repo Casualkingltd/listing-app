@@ -64,8 +64,8 @@ export async function saveFeesAction(f: FormData) {
 
 export async function savePostageAction(f: FormData) {
   await requireUser();
-  const v: Partial<Record<PostageKey, string>> = {};
-  for (const [k] of POSTAGE_KEYS) {
+  const v: Partial<Record<PostageKey | "postage_band_1kg", string>> = {};
+  for (const k of [...POSTAGE_KEYS.map(([x]) => x), "postage_band_1kg" as const]) {
     const x = f.get(k);
     if (typeof x === "string") v[k] = x;
   }

@@ -129,6 +129,7 @@ export default async function ProductPage({
           <label>Stock in hand<input name="stock_qty" defaultValue={p.stock_qty} /></label>
           <label>Stockroom row<input name="stock_location" defaultValue={p.stock_location ?? ""} placeholder="e.g. Row 4" /></label>
           <label>Weight with packaging (g)<input name="weight_g" defaultValue={p.weight_g ?? ""} /></label>
+          <label>Shipping cost (£) <span className="hint">optional: leave empty to use the Evri band for its weight</span><input name="ship_cost" defaultValue={p.ship_cost ?? ""} /></label>
         </div>
         <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
       </form>
@@ -157,7 +158,7 @@ export default async function ProductPage({
             ))}
           </tbody>
         </table>
-        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage uses the parcel size for {p.weight_g ?? "the default"}g.</p>
+        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band for ${p.weight_g ?? "the default"}g`}.</p>
       </div>
 
       {!p.parent_id && (

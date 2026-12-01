@@ -217,11 +217,20 @@ function FeesTab({ accounts }: { accounts: ReturnType<typeof activeAccounts> }) 
     <>
       <form action={savePostageAction} className="card stack" style={{ marginTop: 12 }}>
         <h2 style={{ marginTop: 0 }}>What postage costs you</h2>
-        <p className="hint">The label price you pay for each parcel size, and packaging per order. The parcel size comes from the product weight (with packaging).</p>
+        <p className="hint">Evri UK Standard delivery, Level 2 prices (inc. VAT) are filled in. Change any price to match your account, e.g. when your level changes.</p>
         <div className="grid2">
           {POSTAGE_KEYS.map(([k, l]) => (
             <label key={k}>{l} (£)<input name={k} inputMode="decimal" defaultValue={pc[k].toFixed(2)} /></label>
           ))}
+          <label>
+            Parcels up to 1kg usually go as
+            <select name="postage_band_1kg" defaultValue={pc.band1kg}>
+              <option value="evri_postable">Postable</option>
+              <option value="evri_1kg_small">0–1kg Small</option>
+              <option value="evri_1kg_standard">0–1kg Standard</option>
+            </select>
+            <span className="hint">Products use their weight (with packaging) to pick the band; up to 1kg uses this one.</span>
+          </label>
         </div>
         <div><SubmitButton pending="Saving...">Save postage costs</SubmitButton></div>
       </form>

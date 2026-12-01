@@ -305,6 +305,7 @@ const MIGRATIONS: string[] = [
    BEGIN
      UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = NEW.product_id) WHERE id = NEW.id;
    END;`,
+  `ALTER TABLE products ADD COLUMN ship_cost REAL;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -352,6 +353,7 @@ export type ProductRow = {
   supplier_sku: string | null;
   cost_price: number | null;
   sell_price: number | null;
+  ship_cost?: number | null;
   stock_qty: number;
   stock_location: string | null;
   weight_g: number | null;
