@@ -8,9 +8,10 @@ import { appKeysReady, isConnectable, syncLog } from "@/lib/connectors";
 import { AMAZON_MARKETS, amazonConfigured, amazonOAuthReady } from "@/lib/connectors/amazon";
 import { AccountSettingsFields } from "@/components/AccountSettingsFields";
 import { SubmitButton } from "@/components/SubmitButton";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { FEE_DEFAULTS, feesFor } from "@/lib/profit";
 import { backlogFor } from "@/lib/backlog";
-import { publishBacklogAction, saveFeesAction, setAutoBacklogAction } from "@/app/profit-actions";
+import { markUploadedAction, prepareBacklogAction, publishBacklogAction, saveFeesAction, setAutoBacklogAction } from "@/app/profit-actions";
 import { shapeOf } from "@/lib/channels";
 
 export const dynamic = "force-dynamic";
@@ -145,11 +146,13 @@ export default async function AccountSettingsPage({
         return (
           <div className="card stack">
             <p className="hint" style={{ margin: 0 }}>
-              Every listing you make is kept. This is every product with an approved {marketplaceLabel(a.channel)} listing that is not live on this account yet,
-              for example because the account is new or was suspended. {a.active ? "" : "This account is marked as not in use (suspended), so nothing is sent to it until you tick In use again on Selling accounts."}
+              Every listing you make is kept. This is every product you have approved for any marketplace that is not live on this account yet,
+              for example because the account is new or was suspended. Products without a {marketplaceLabel(a.channel)} listing get one written by AI first; unapproved drafts are approved on the way. {a.active ? "" : "This account is marked as not in use (suspended), so nothing is sent to it until you tick In use again on Selling accounts."}
             </p>
             <p style={{ margin: 0 }}>
-              <b>{items.length}</b> product(s) waiting{failed.length ? <span className="error">, {failed.length} of them failed last time</span> : null}.
+              <b>{items.length}</b> product(s) waiting
+              {items.some((i) => i.listing !== "approved") ? ` (${items.filter((i) => i.listing === "missing").length} need a ${marketplaceLabel(a.channel)} listing written, ${items.filter((i) => i.listing === "draft").length} drafts to approve)` : ""}
+              {failed.length ? <span className="error">, {failed.length} of them failed last time</span> : null}.
             </p>
             {items.length > 0 && (
               <div className="mini-list">
@@ -181,9 +184,24 @@ export default async function AccountSettingsPage({
                 </form>
               </div>
             ) : (
-              <p className="hint" style={{ margin: 0 }}>
-                {marketplaceLabel(a.channel)} has no direct connection, so download these from <a href="/export">Export</a> and upload the file to {marketplaceLabel(a.channel)}.
-              </p>
+              <>
+                <p className="hint" style={{ margin: 0 }}>
+                  {marketplaceLabel(a.channel)} has no direct connection. Get the listings ready here, then download the file from <a href="/export">Export</a> (choose this account) and upload it to {marketplaceLabel(a.channel)}.
+                </p>
+                {items.some((i) => i.listing !== "approved") && (
+                  <form action={prepareBacklogAction}>
+                    <input type="hidden" name="id" value={a.id} />
+                    <SubmitButton pending="Writing listings...">Get the next 25 ready for export</SubmitButton>
+                  </form>
+                )}
+                <div className="row">
+                  <a className="button secondary" href={`/export/${a.channel}?account=${a.id}`}>Download export file for this account</a>
+                  <form action={markUploadedAction}>
+                    <input type="hidden" name="id" value={a.id} />
+                    <ConfirmButton className="secondary" message="Mark every ready listing as live on this account? Do this after uploading the file.">I&apos;ve uploaded it: mark as live</ConfirmButton>
+                  </form>
+                </div>
+              </>
             )}
             {direct && <p className="hint" style={{ margin: 0 }}>{auto ? "Automatic publishing is on: while this account is connected and in use, about 5 listings go up each minute until none are left." : "Turn on automatic publishing and the moment this account is connected and in use, the whole backlog goes up by itself."}</p>}
           </div>

@@ -296,7 +296,8 @@ export async function saveAccount(f: FormData) {
   if (id) {
     db().prepare(`UPDATE accounts SET channel = ?, name = ?, owner_user_id = ?, active = ? WHERE id = ?`).run(channel, name, owner, f.get("active") === "on" ? 1 : 0, id);
   } else {
-    db().prepare(`INSERT INTO accounts (channel, name, owner_user_id) VALUES (?, ?, ?)`).run(channel, name, owner);
+    // New accounts get every saved listing automatically once they are connected.
+    db().prepare(`INSERT INTO accounts (channel, name, owner_user_id, defaults) VALUES (?, ?, ?, ?)`).run(channel, name, owner, JSON.stringify({ auto_backlog: "1" }));
   }
   redirect("/accounts");
 }

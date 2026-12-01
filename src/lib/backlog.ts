@@ -7,20 +7,80 @@ import { getAccountSettings } from "./accountSettings";
 // a new account, or one back from suspension. It can be published in one go, or by itself
 // a few at a time while "Publish the backlog automatically" is on.
 
-export type BacklogItem = { id: number; sku: string; title: string | null; images: string; status: string | null; error: string | null };
+export type BacklogItem = {
+  id: number;
+  sku: string;
+  title: string | null;
+  images: string;
+  status: string | null; // this account's last publish result
+  error: string | null;
+  listing: "approved" | "draft" | "missing"; // this marketplace's listing
+};
 
+/**
+ * Every product you have approved for any marketplace counts as "listed by you". A new or
+ * returning account of any marketplace gets all of them: an approved listing for its marketplace
+ * goes as it is, an unapproved draft is approved on the way, and a missing one is written by AI first.
+ */
 export function backlogFor(accountId: number, limit = 5000): BacklogItem[] {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
   if (!a) return [];
   return db()
     .prepare(
-      `SELECT p.id, p.sku, p.title, p.images, t.status, t.error FROM products p
-       JOIN listings l ON l.product_id = p.id AND l.channel = ? AND l.status = 'approved'
+      `SELECT p.id, p.sku, p.title, p.images, t.status, t.error,
+         CASE WHEN l.status = 'approved' THEN 'approved' WHEN l.id IS NOT NULL THEN 'draft' ELSE 'missing' END AS listing
+       FROM products p
+       LEFT JOIN listings l ON l.product_id = p.id AND l.channel = ?
        LEFT JOIN listing_targets t ON t.product_id = p.id AND t.account_id = ?
-       WHERE p.parent_id IS NULL AND (t.status IS NULL OR t.status != 'listed')
+       WHERE p.parent_id IS NULL
+         AND EXISTS (SELECT 1 FROM listings x WHERE x.product_id = p.id AND x.status = 'approved')
+         AND (t.status IS NULL OR t.status != 'listed')
        ORDER BY p.id DESC LIMIT ?`,
     )
     .all(listingKeyFor(a.channel), accountId, limit) as BacklogItem[];
+}
+
+/** Writes the one missing marketplace listing with AI, leaving every other listing as it is. */
+export async function writeMissingListing(productId: number, channelKey: string) {
+  const { getProduct } = await import("./products");
+  const { generateListings } = await import("./ai");
+  const { describeForAi, listCustomChannels } = await import("./prompts");
+  const { listVariants, variantSummary } = await import("./variants");
+  const p = getProduct(productId);
+  if (!p) throw new Error("Product not found");
+  const choice = p.prompt_choice ? JSON.parse(p.prompt_choice) : null;
+  const { categoryText, perChannel } = describeForAi(choice);
+  const custom = listCustomChannels().filter((c) => c.key === channelKey);
+  const gen = await generateListings({
+    sku: p.sku,
+    images: p.images,
+    sourceText: p.source_text,
+    sourceUrl: p.source_url,
+    notes: p.notes,
+    sellPrice: p.sell_price,
+    categoryText,
+    channelText: perChannel,
+    customChannels: custom.map((c) => ({ key: c.key, label: c.label, titleLimit: c.title_limit })),
+    variantText: variantSummary(listVariants(p.id)),
+  });
+  let data: unknown;
+  if (channelKey.startsWith("c_")) {
+    const c = (gen.custom_channels ?? []).find((x) => x.channel_key === channelKey);
+    if (c) {
+      const { channel_key: _k, ...rest } = c;
+      data = rest;
+    }
+  } else data = (gen as unknown as Record<string, unknown>)[channelKey];
+  if (!data) throw new Error("The AI did not write this marketplace's listing.");
+  db()
+    .prepare(`INSERT INTO listings (product_id, channel, data, status) VALUES (?, ?, ?, 'approved') ON CONFLICT(product_id, channel) DO NOTHING`)
+    .run(productId, channelKey, JSON.stringify(data));
+}
+
+/** Makes sure the product has an approved listing for this marketplace. */
+export async function readyListing(productId: number, channelKey: string, state: BacklogItem["listing"]) {
+  if (state === "missing") await writeMissingListing(productId, channelKey);
+  else if (state === "draft") db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND channel = ?`).run(productId, channelKey);
 }
 
 export function backlogCounts(): Map<number, number> {
@@ -43,10 +103,13 @@ export async function publishBacklog(accountId: number, max = 25, retry = false)
   for (const i of items) {
     ins.run(i.id, accountId);
     try {
+      await readyListing(i.id, listingKeyFor(a.channel), i.listing);
       await publishTarget(i.id, accountId);
       ok++;
     } catch (e) {
-      failed.push(`${i.sku}: ${e instanceof Error ? e.message : String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      failed.push(`${i.sku}: ${msg}`);
+      db().prepare(`UPDATE listing_targets SET status = 'error', error = ? WHERE product_id = ? AND account_id = ?`).run(msg, i.id, accountId);
     }
   }
   return { ok, failed, left: backlogFor(accountId).filter((i) => i.status !== "error").length };
@@ -66,4 +129,39 @@ export async function backlogTick() {
   } finally {
     busy = false;
   }
+}
+
+/** For marketplaces without a direct connection: gets listings ready (written / approved) so Export includes them. */
+export async function prepareBacklog(accountId: number, max = 25) {
+  const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
+  if (!a) throw new Error("Account not found");
+  const key = listingKeyFor(a.channel);
+  const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
+  for (const i of backlogFor(accountId).filter((x) => x.listing === "approved")) ins.run(i.id, accountId);
+  const items = backlogFor(accountId).filter((i) => i.listing !== "approved").slice(0, max);
+  let ok = 0;
+  const failed: string[] = [];
+  for (const i of items) {
+    try {
+      ins.run(i.id, accountId);
+      await readyListing(i.id, key, i.listing);
+      ok++;
+    } catch (e) {
+      failed.push(`${i.sku}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { ok, failed, left: backlogFor(accountId).filter((i) => i.listing !== "approved").length };
+}
+
+/** After uploading the export file by hand: the ready ones count as live on this account. */
+export function markBacklogUploaded(accountId: number) {
+  const a = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(accountId) as { channel: string } | undefined;
+  if (!a) return 0;
+  const ready = backlogFor(accountId).filter((i) => i.listing === "approved");
+  const st = db().prepare(
+    `INSERT INTO listing_targets (product_id, account_id, status, published_at) VALUES (?, ?, 'listed', datetime('now'))
+     ON CONFLICT(product_id, account_id) DO UPDATE SET status = 'listed', error = NULL, published_at = datetime('now')`,
+  );
+  for (const i of ready) st.run(i.id, accountId);
+  return ready.length;
 }

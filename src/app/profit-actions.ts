@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { FEE_KEYS, POSTAGE_KEYS, savePostageCosts, type PostageKey } from "@/lib/profit";
-import { publishBacklog } from "@/lib/backlog";
+import { markBacklogUploaded, prepareBacklog, publishBacklog } from "@/lib/backlog";
 
 const money = (v: FormDataEntryValue | null) => {
   const t = String(v ?? "").replace(/[^0-9.]/g, "");
@@ -98,4 +98,27 @@ export async function setAutoBacklogAction(f: FormData) {
   else delete prev.auto_backlog;
   db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(prev), id);
   redirect(`/accounts/${id}?msg=${encodeURIComponent(prev.auto_backlog ? "Automatic publishing is on: about 5 listings a minute until the backlog is done." : "Automatic publishing is off.")}#backlog`);
+}
+
+export async function prepareBacklogAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  let msg = "";
+  let bad = false;
+  try {
+    const r = await prepareBacklog(id);
+    msg = `${r.ok} listing(s) ready for the export file.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed.slice(0, 2).join(" | ")}` : ""}${r.left ? ` ${r.left} still to write: press again.` : ""}`;
+    bad = !r.ok && !!r.failed.length;
+  } catch (e) {
+    msg = e instanceof Error ? e.message : String(e);
+    bad = true;
+  }
+  redirect(`/accounts/${id}?${bad ? "error" : "msg"}=${encodeURIComponent(msg)}#backlog`);
+}
+
+export async function markUploadedAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const n = markBacklogUploaded(id);
+  redirect(`/accounts/${id}?msg=${encodeURIComponent(`${n} listing(s) marked as live on this account.`)}#backlog`);
 }
