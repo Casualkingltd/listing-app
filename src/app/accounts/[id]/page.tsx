@@ -8,6 +8,10 @@ import { appKeysReady, isConnectable, syncLog } from "@/lib/connectors";
 import { AMAZON_MARKETS, amazonConfigured, amazonOAuthReady } from "@/lib/connectors/amazon";
 import { AccountSettingsFields } from "@/components/AccountSettingsFields";
 import { SubmitButton } from "@/components/SubmitButton";
+import { FEE_DEFAULTS, feesFor } from "@/lib/profit";
+import { backlogFor } from "@/lib/backlog";
+import { publishBacklogAction, saveFeesAction, setAutoBacklogAction } from "@/app/profit-actions";
+import { shapeOf } from "@/lib/channels";
 
 export const dynamic = "force-dynamic";
 
@@ -132,6 +136,87 @@ export default async function AccountSettingsPage({
           </table>
         </>
       )}
+
+      <h2 id="backlog">Listings waiting for this account</h2>
+      {(() => {
+        const items = backlogFor(a.id);
+        const failed = items.filter((i) => i.status === "error");
+        const auto = (getAccountSettings(a.id) as Record<string, string>).auto_backlog === "1";
+        return (
+          <div className="card stack">
+            <p className="hint" style={{ margin: 0 }}>
+              Every listing you make is kept. This is every product with an approved {marketplaceLabel(a.channel)} listing that is not live on this account yet,
+              for example because the account is new or was suspended. {a.active ? "" : "This account is marked as not in use (suspended), so nothing is sent to it until you tick In use again on Selling accounts."}
+            </p>
+            <p style={{ margin: 0 }}>
+              <b>{items.length}</b> product(s) waiting{failed.length ? <span className="error">, {failed.length} of them failed last time</span> : null}.
+            </p>
+            {items.length > 0 && (
+              <div className="mini-list">
+                {items.slice(0, 12).map((i) => (
+                  <a key={i.id} href={`/products/${i.id}`} className="badge" title={i.error ?? ""} style={{ marginRight: 4 }}>
+                    {i.sku}{i.status === "error" ? " ⚠" : ""}
+                  </a>
+                ))}
+                {items.length > 12 && <span className="muted"> and {items.length - 12} more</span>}
+              </div>
+            )}
+            {direct ? (
+              <div className="row">
+                <form action={publishBacklogAction}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <SubmitButton pending="Publishing...">Publish the next 25 now</SubmitButton>
+                </form>
+                {failed.length > 0 && (
+                  <form action={publishBacklogAction}>
+                    <input type="hidden" name="id" value={a.id} />
+                    <input type="hidden" name="retry" value="1" />
+                    <SubmitButton pending="Trying..." className="secondary">Try the failed ones again</SubmitButton>
+                  </form>
+                )}
+                <form action={setAutoBacklogAction} className="row">
+                  <input type="hidden" name="id" value={a.id} />
+                  <input type="hidden" name="auto_backlog" value={auto ? "0" : "1"} />
+                  <button className="secondary">{auto ? "Turn off automatic publishing" : "Publish automatically when connected"}</button>
+                </form>
+              </div>
+            ) : (
+              <p className="hint" style={{ margin: 0 }}>
+                {marketplaceLabel(a.channel)} has no direct connection, so download these from <a href="/export">Export</a> and upload the file to {marketplaceLabel(a.channel)}.
+              </p>
+            )}
+            {direct && <p className="hint" style={{ margin: 0 }}>{auto ? "Automatic publishing is on: while this account is connected and in use, about 5 listings go up each minute until none are left." : "Turn on automatic publishing and the moment this account is connected and in use, the whole backlog goes up by itself."}</p>}
+          </div>
+        );
+      })()}
+
+      <h2 id="fees">Fees for profit</h2>
+      {(() => {
+        const f = feesFor(a);
+        const def = FEE_DEFAULTS[a.channel] ?? FEE_DEFAULTS[shapeOf(a.channel)] ?? FEE_DEFAULTS.other;
+        const saved = getAccountSettings(a.id) as Record<string, string>;
+        const field = (k: "fee_pct" | "fee_fixed" | "payment_pct" | "ads_pct" | "postage_charge", label: string, hint: string) => (
+          <label>
+            {label}
+            <input name={k} inputMode="decimal" defaultValue={saved[k] ?? ""} placeholder={String(def[k])} />
+            <span className="hint">{hint}</span>
+          </label>
+        );
+        return (
+          <form action={saveFeesAction} className="card stack">
+            <input type="hidden" name="id" value={a.id} />
+            <p className="hint" style={{ margin: 0 }}>{def.note} Grey numbers are typical values used until you type your own. Profit uses: {f.fee_pct}% + {f.payment_pct}% + {f.ads_pct}% of the sale, plus £{f.fee_fixed.toFixed(2)} per order{f.vat ? `, and VAT at ${f.vat}% (from the VAT rate below)` : ""}.</p>
+            <div className="grid2">
+              {field("fee_pct", "Selling fee (%)", "Commission / final value / referral fee, on the price incl. postage")}
+              {field("fee_fixed", "Fixed fee per order (£)", "e.g. eBay 30p per order, Etsy listing and payment fees")}
+              {field("payment_pct", "Payment processing (%)", "If charged separately, e.g. Etsy 4%")}
+              {field("ads_pct", "Advertising (%)", "Promoted listings, sponsored ads or affiliate commission")}
+              {field("postage_charge", "Postage you charge the buyer (£)", "0 if you offer free postage")}
+            </div>
+            <div><SubmitButton pending="Saving...">Save fees</SubmitButton></div>
+          </form>
+        );
+      })()}
 
       <h2>Default settings</h2>
       <p className="muted">These defaults apply to every product listed on this account. Leave a box empty to not use it. You can change any of them for a single product from that product&apos;s page.</p>

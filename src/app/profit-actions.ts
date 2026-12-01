@@ -1,0 +1,101 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/users";
+import { db } from "@/lib/db";
+import { FEE_KEYS, POSTAGE_KEYS, savePostageCosts, type PostageKey } from "@/lib/profit";
+import { publishBacklog } from "@/lib/backlog";
+
+const money = (v: FormDataEntryValue | null) => {
+  const t = String(v ?? "").replace(/[^0-9.]/g, "");
+  return t === "" ? null : Math.round(Number(t) * 100) / 100;
+};
+
+/** Sets a product's cost price. Past sales with no cost recorded take it too, so daily profit fills in. */
+function setCost(productId: number, cost: number | null) {
+  const d = db();
+  d.prepare(`UPDATE products SET cost_price = ?, updated_at = datetime('now') WHERE id = ?`).run(cost, productId);
+  if (cost == null) return;
+  d.prepare(
+    `UPDATE order_items SET unit_cost = ? WHERE unit_cost IS NULL AND (product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ? AND cost_price IS NULL))`,
+  ).run(cost, productId, productId);
+}
+
+export async function saveCostAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  setCost(id, money(f.get("cost_price")));
+  revalidatePath("/", "layout");
+  const back = String(f.get("back") || "");
+  redirect(back.startsWith("/") ? back : `/products/${id}#profit`);
+}
+
+/** Many cost prices at once (the "missing cost" list). */
+export async function saveCostsAction(f: FormData) {
+  await requireUser();
+  let n = 0;
+  for (const [k, v] of f.entries()) {
+    const m = k.match(/^cost_(\d+)$/);
+    if (!m) continue;
+    const c = money(v);
+    if (c == null) continue;
+    setCost(Number(m[1]), c);
+    n++;
+  }
+  revalidatePath("/", "layout");
+  redirect(`/profit?tab=costs&msg=${encodeURIComponent(`Saved ${n} cost price(s).`)}`);
+}
+
+export async function saveFeesAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const prev = JSON.parse((db().prepare(`SELECT defaults FROM accounts WHERE id = ?`).get(id) as { defaults: string | null } | undefined)?.defaults || "{}") as Record<string, string>;
+  for (const k of FEE_KEYS) {
+    const v = String(f.get(k) ?? "").trim().replace(/[^0-9.]/g, "");
+    if (v === "") delete prev[k];
+    else prev[k] = v;
+  }
+  db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(prev), id);
+  revalidatePath("/", "layout");
+  const back = String(f.get("back") || "");
+  redirect(back.startsWith("/") ? back : `/accounts/${id}?saved=1#fees`);
+}
+
+export async function savePostageAction(f: FormData) {
+  await requireUser();
+  const v: Partial<Record<PostageKey, string>> = {};
+  for (const [k] of POSTAGE_KEYS) {
+    const x = f.get(k);
+    if (typeof x === "string") v[k] = x;
+  }
+  savePostageCosts(v);
+  revalidatePath("/", "layout");
+  redirect(`/profit?tab=fees&msg=Saved.`);
+}
+
+export async function publishBacklogAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  let msg = "";
+  let bad = false;
+  try {
+    const r = await publishBacklog(id, 25, f.get("retry") === "1");
+    msg = `Listed ${r.ok} product(s).${r.failed.length ? ` ${r.failed.length} need attention: ${r.failed.slice(0, 3).join(" | ")}${r.failed.length > 3 ? " …" : ""}` : ""}${r.left ? ` ${r.left} still to go: press again, or turn on automatic publishing.` : ""}`;
+    bad = !!r.failed.length && !r.ok;
+  } catch (e) {
+    msg = e instanceof Error ? e.message : String(e);
+    bad = true;
+  }
+  redirect(`/accounts/${id}?${bad ? "error" : "msg"}=${encodeURIComponent(msg)}#backlog`);
+}
+
+export async function setAutoBacklogAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const prev = JSON.parse((db().prepare(`SELECT defaults FROM accounts WHERE id = ?`).get(id) as { defaults: string | null } | undefined)?.defaults || "{}") as Record<string, string>;
+  if (f.get("auto_backlog") === "1") prev.auto_backlog = "1";
+  else delete prev.auto_backlog;
+  db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(prev), id);
+  redirect(`/accounts/${id}?msg=${encodeURIComponent(prev.auto_backlog ? "Automatic publishing is on: about 5 listings a minute until the backlog is done." : "Automatic publishing is off.")}#backlog`);
+}

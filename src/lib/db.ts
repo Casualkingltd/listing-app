@@ -295,6 +295,16 @@ const MIGRATIONS: string[] = [
      UNIQUE(site_id, url)
    );
    CREATE INDEX watch_items_seen ON watch_items(first_seen);`,
+  `ALTER TABLE order_items ADD COLUMN unit_cost REAL;
+   -- Keep the cost price at the time of sale, so later price changes don't rewrite old profit.
+   CREATE TRIGGER order_items_cost_ins AFTER INSERT ON order_items WHEN NEW.unit_cost IS NULL AND NEW.product_id IS NOT NULL
+   BEGIN
+     UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = NEW.product_id) WHERE id = NEW.id;
+   END;
+   CREATE TRIGGER order_items_cost_link AFTER UPDATE OF product_id ON order_items WHEN NEW.unit_cost IS NULL AND NEW.product_id IS NOT NULL
+   BEGIN
+     UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = NEW.product_id) WHERE id = NEW.id;
+   END;`,
 ];
 
 function migrate(db: Database.Database) {

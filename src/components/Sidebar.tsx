@@ -4,7 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 
 const SECTIONS: { title: string; links: [string, string, string][] }[] = [
   { title: "Selling", links: [["/", "Products", "▦"], ["/products/new", "Add product", "＋"], ["/prompts", "AI prompts", "✎"], ["/accounts", "Selling accounts", "◎"], ["/export", "Export", "⇩"], ["/watch", "Watch List", "◉"]] },
-  { title: "Orders", links: [["/orders", "Orders", "☰"], ["/shipping", "Shipping", "➤"], ["/couriers", "Couriers", "⛟"]] },
+  { title: "Orders", links: [["/orders", "Orders", "☰"], ["/profit", "Profit", "£"], ["/shipping", "Shipping", "➤"], ["/couriers", "Couriers", "⛟"]] },
   { title: "Stock & buying", links: [["/stock", "Stock", "▤"], ["/purchasing", "Purchase orders", "✉"], ["/suppliers", "Suppliers", "⌂"]] },
   { title: "Admin", links: [["/settings", "Settings", "⚙"], ["/people", "People", "☺"]] },
 ];

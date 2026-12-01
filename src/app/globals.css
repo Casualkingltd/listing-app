@@ -213,3 +213,9 @@ button.linkish:hover { background: #f2f4f7; }
 .wi-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
 .wi-title { font-size: 13px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 34px; }
 .wi-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; }
+
+/* Profit */
+.profit-table td, .profit-table th { white-space: nowrap; }
+.profit-table tr.total td { font-weight: 700; background: #f9fafb; }
+.pbar { height: 10px; border-radius: 99px; background: #12b76a; min-width: 2px; }
+.pbar.neg { background: #f04438; }

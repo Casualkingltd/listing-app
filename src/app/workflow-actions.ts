@@ -267,7 +267,10 @@ export async function saveAccountSettingsAction(f: FormData) {
   await requireUser();
   const { readSettingsForm } = await import("@/lib/accountSettings");
   const id = Number(f.get("id"));
-  db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(readSettingsForm(f)), id);
+  // Fees and the listing-backlog switch are saved from their own cards: keep them.
+  const prev = JSON.parse((db().prepare(`SELECT defaults FROM accounts WHERE id = ?`).get(id) as { defaults: string | null } | undefined)?.defaults || "{}") as Record<string, string>;
+  const keep = Object.fromEntries(Object.entries(prev).filter(([k]) => ["fee_pct", "fee_fixed", "payment_pct", "ads_pct", "postage_charge", "auto_backlog"].includes(k)));
+  db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify({ ...readSettingsForm(f), ...keep }), id);
   redirect(`/accounts/${id}?saved=1`);
 }
 
