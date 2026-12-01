@@ -311,6 +311,13 @@ const MIGRATIONS: string[] = [
   // EAN per product or variation, and the photo shown for a variation.
   `ALTER TABLE products ADD COLUMN ean TEXT;
    ALTER TABLE products ADD COLUMN image TEXT;`,
+  // Each category holds one prompt per channel, saved together.
+  `CREATE TABLE category_prompts (
+     category_id INTEGER NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+     channel TEXT NOT NULL,
+     body TEXT NOT NULL DEFAULT '',
+     PRIMARY KEY (category_id, channel)
+   );`,
 ];
 
 function migrate(db: Database.Database) {

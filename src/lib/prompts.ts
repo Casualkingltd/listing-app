@@ -45,7 +45,45 @@ export function savePrompt(p: { id?: number | null; kind: "channel" | "category"
 }
 
 export function deletePrompt(id: number) {
+  db().prepare(`DELETE FROM category_prompts WHERE category_id = ?`).run(id);
   db().prepare(`DELETE FROM prompts WHERE id = ?`).run(id);
+}
+
+// ---------- Categories: one set of prompts, one box per channel ----------
+
+/** Makes sure "General" exists. The first time, it takes each channel's saved prompt so nothing is lost. */
+export function ensureGeneral(): number {
+  const g = db().prepare(`SELECT id FROM prompts WHERE kind = 'category' AND name = 'General' COLLATE NOCASE`).get() as { id: number } | undefined;
+  if (g) return g.id;
+  const id = savePrompt({ kind: "category", name: "General", body: "", defaults: {}, required: [] });
+  const texts: Record<string, string> = {};
+  for (const c of listingChannels()) {
+    const ps = listPrompts("channel", c.key);
+    const p = ps.find((x) => x.id === lastPromptId(c.key)) ?? ps[0];
+    if (p?.body) texts[c.key] = p.body;
+  }
+  saveCategoryTexts(id, texts);
+  return id;
+}
+
+/** Categories with General first, then A to Z. */
+export function listCategories(): Prompt[] {
+  const gid = ensureGeneral();
+  const all = listPrompts("category");
+  return [...all.filter((p) => p.id === gid), ...all.filter((p) => p.id !== gid)];
+}
+
+export function categoryTexts(categoryId: number | null | undefined): Record<string, string> {
+  if (!categoryId) return {};
+  const rows = db().prepare(`SELECT channel, body FROM category_prompts WHERE category_id = ?`).all(categoryId) as { channel: string; body: string }[];
+  return Object.fromEntries(rows.map((r) => [r.channel, r.body]));
+}
+
+export function saveCategoryTexts(categoryId: number, texts: Record<string, string>) {
+  const up = db().prepare(`INSERT INTO category_prompts (category_id, channel, body) VALUES (?, ?, ?) ON CONFLICT(category_id, channel) DO UPDATE SET body = excluded.body`);
+  db().transaction(() => {
+    for (const [k, v] of Object.entries(texts)) up.run(categoryId, k, v);
+  })();
 }
 
 // ---------- Channels you add yourself ----------
@@ -119,23 +157,18 @@ const summarise = (p: Prompt) =>
     .filter(Boolean)
     .join(" · ");
 
-/** Everything the PromptPicker needs, starting from a product's saved choice or the last prompts used. */
+/** Everything the PromptPicker needs, starting from a product's saved choice or the last category used. */
 export function pickerProps(choice: PromptChoice | null) {
-  const toPick = (p: Prompt) => ({ id: p.id, name: p.name, body: p.body, summary: summarise(p) });
-  const categories = listPrompts("category");
-  const catId = choice ? choice.category?.id ?? null : lastPromptId("category");
-  const catPrompt = categories.find((c) => c.id === catId) ?? null;
+  const categories = listCategories();
+  const chans = listingChannels();
+  const wanted = choice ? choice.category?.id ?? null : lastPromptId("category");
+  const cat = categories.find((c) => c.id === wanted) ?? (choice ? null : categories[0]) ?? null;
+  const texts = categoryTexts(cat?.id);
   return {
-    categories: categories.map(toPick),
-    category: catPrompt?.id ?? null,
-    categoryText: choice?.category?.text ?? catPrompt?.body ?? "",
-    channels: listingChannels().map((c) => {
-      const prompts = listPrompts("channel", c.key);
-      const saved = choice?.channels[c.key];
-      const id = saved ? saved.id : lastPromptId(c.key) ?? prompts[0]?.id ?? null;
-      const p = prompts.find((x) => x.id === id) ?? null;
-      return { key: c.key, label: c.label, prompts: prompts.map(toPick), selected: p?.id ?? null, text: saved?.text ?? p?.body ?? "" };
-    }),
+    categories: categories.map((p) => ({ id: p.id, name: p.name, body: p.body, summary: summarise(p), channels: categoryTexts(p.id) })),
+    category: cat?.id ?? null,
+    categoryText: choice?.category?.text ?? cat?.body ?? "",
+    channels: chans.map((c) => ({ key: c.key, label: c.label, text: choice?.channels[c.key]?.text ?? texts[c.key] ?? "" })),
   };
 }
 

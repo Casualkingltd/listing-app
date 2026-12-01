@@ -1,72 +1,71 @@
 "use client";
 import { useState } from "react";
 
-export type PickerPrompt = { id: number; name: string; body: string; summary: string };
-export type PickerChannel = { key: string; label: string; prompts: PickerPrompt[]; selected: number | null; text: string };
+export type PickerCategory = { id: number; name: string; body: string; summary: string; channels: Record<string, string> };
+export type PickerChannel = { key: string; label: string; text: string };
 
-/** The master category prompt plus one prompt per channel, each picked from saved prompts and editable for this product. */
-export function PromptPicker({ categories, category, categoryText, channels }: { categories: PickerPrompt[]; category: number | null; categoryText: string; channels: PickerChannel[] }) {
+/** One category dropdown: picking a category sets the prompt for every channel at once. */
+export function PromptPicker({ categories, category, categoryText, channels }: { categories: PickerCategory[]; category: number | null; categoryText: string; channels: PickerChannel[] }) {
   const [cat, setCat] = useState<string>(category ? String(category) : "");
   const [catText, setCatText] = useState(categoryText);
-  const [tab, setTab] = useState(channels[0]?.key ?? "");
-  const [sel, setSel] = useState<Record<string, string>>(() => Object.fromEntries(channels.map((c) => [c.key, c.selected ? String(c.selected) : ""])));
   const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(channels.map((c) => [c.key, c.text])));
-  const catPrompt = categories.find((p) => String(p.id) === cat);
+  const [tab, setTab] = useState(channels[0]?.key ?? "");
+  const [open, setOpen] = useState(false);
+  const chosen = categories.find((p) => String(p.id) === cat);
+  const filled = channels.filter((c) => text[c.key]?.trim()).length;
+
+  function pick(id: string) {
+    setCat(id);
+    const c = categories.find((p) => String(p.id) === id);
+    setCatText(c?.body ?? "");
+    setText(Object.fromEntries(channels.map((ch) => [ch.key, c?.channels[ch.key] ?? ""])));
+  }
+
   return (
     <div className="stack">
-      <div className="grid2">
-        <label>
-          Category prompt (applies to every channel)
-          <select
-            name="prompt_category_id"
-            value={cat}
-            onChange={(e) => {
-              setCat(e.target.value);
-              setCatText(categories.find((p) => String(p.id) === e.target.value)?.body ?? "");
-            }}
-          >
-            <option value="">None</option>
-            {categories.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          <span className="hint">{catPrompt?.summary || " "} <a href="/prompts?tab=category">Add or edit categories</a></span>
-        </label>
-        <label>
-          Category instructions for this product
-          <textarea name="prompt_category_text" rows={3} value={catText} onChange={(e) => setCatText(e.target.value)} />
-        </label>
-      </div>
-      <div className="tabs">
-        {channels.map((c) => (
-          <button key={c.key} type="button" className={tab === c.key ? "active" : ""} onClick={() => setTab(c.key)}>{c.label}</button>
-        ))}
-      </div>
-      {channels.map((c) => {
-        const chosen = c.prompts.find((p) => String(p.id) === sel[c.key]);
-        return (
-          <div key={c.key} className="stack" style={{ display: tab === c.key ? "flex" : "none" }}>
-            <label>
-              Saved {c.label} prompt
-              <select
-                name={`prompt_${c.key}_id`}
-                value={sel[c.key]}
-                onChange={(e) => {
-                  setSel({ ...sel, [c.key]: e.target.value });
-                  setText({ ...text, [c.key]: c.prompts.find((p) => String(p.id) === e.target.value)?.body ?? "" });
-                }}
-              >
-                <option value="">None</option>
-                {c.prompts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-              <span className="hint">{chosen?.summary || " "} <a href={`/prompts?tab=${c.key}`}>Manage {c.label} prompts</a></span>
-            </label>
-            <label>
-              {c.label} instructions for this product
-              <textarea name={`prompt_${c.key}_text`} rows={4} value={text[c.key]} onChange={(e) => setText({ ...text, [c.key]: e.target.value })} />
-              <span className="hint">Changes here are for this product only. The saved prompt stays as it is.</span>
-            </label>
+      <label>
+        Category
+        <select name="prompt_category_id" value={cat} onChange={(e) => pick(e.target.value)}>
+          <option value="">None</option>
+          {categories.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <span className="hint">
+          {chosen ? `Prompts for ${filled} of ${channels.length} channels are filled in from ${chosen.name}. ` : "No prompts will be used. "}
+          {chosen?.summary ? `${chosen.summary}. ` : ""}
+          <a href={`/prompts${chosen ? `?cat=${chosen.id}` : ""}`}>Add or edit categories</a>
+        </span>
+      </label>
+      {/* The text sent with this product. Hidden until you want to change it for this product only. */}
+      <input type="hidden" name="prompt_category_text" value={catText} />
+      {channels.map((c) => (
+        <span key={c.key} style={{ display: "none" }}>
+          <input type="hidden" name={`prompt_${c.key}_id`} value="" />
+          <input type="hidden" name={`prompt_${c.key}_text`} value={text[c.key] ?? ""} />
+        </span>
+      ))}
+      <button type="button" className="linklike" style={{ alignSelf: "flex-start", padding: 0 }} onClick={() => setOpen(!open)}>
+        {open ? "Hide the prompts" : "See or change the prompts for this product only"}
+      </button>
+      {open && (
+        <div className="stack prompt-peek">
+          <label>
+            All channels
+            <textarea rows={3} value={catText} onChange={(e) => setCatText(e.target.value)} />
+          </label>
+          <div className="tabs">
+            {channels.map((c) => (
+              <button key={c.key} type="button" className={tab === c.key ? "active" : ""} onClick={() => setTab(c.key)}>{c.label}{text[c.key]?.trim() ? " ✓" : ""}</button>
+            ))}
           </div>
-        );
-      })}
+          {channels.map((c) => (
+            <label key={c.key} style={{ display: tab === c.key ? "flex" : "none" }}>
+              {c.label}
+              <textarea rows={4} value={text[c.key] ?? ""} onChange={(e) => setText({ ...text, [c.key]: e.target.value })} />
+            </label>
+          ))}
+          <span className="hint">Changes here are for this product only. The saved category stays as it is.</span>
+        </div>
+      )}
     </div>
   );
 }

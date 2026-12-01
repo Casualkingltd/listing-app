@@ -80,7 +80,7 @@ export function NewProductForm({ suppliers, accounts, prompts }: { suppliers: { 
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>3. AI instructions</h2>
-        <p className="hint">Pick a saved prompt for the category and for each channel. They stay selected for your next product until you pick another.</p>
+        <p className="hint">Pick the category. Its prompts go to every channel. It stays selected for your next product until you pick another.</p>
         <PromptPicker {...prompts} />
       </div>
 

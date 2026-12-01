@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/users";
 import { createVariants, deleteVariant, listVariants } from "@/lib/variants";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
-import { addCustomChannel, deleteCustomChannel, deletePrompt, PROMPT_DEFAULTS, savePrompt, type PromptDefaults } from "@/lib/prompts";
+import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
 
 const enc = encodeURIComponent;
 const s = (f: FormData, k: string) => {
@@ -105,7 +105,7 @@ export async function addChannelAction(f: FormData) {
   const label = s(f, "label");
   if (!label) redirect(`/prompts?error=${enc("Give the channel a name.")}`);
   const key = addCustomChannel(label, n(f, "title_limit"));
-  redirect(`/prompts?tab=${key}&saved=channel`);
+  redirect(`/prompts?saved=channel#ch-${key}`);
 }
 
 export async function deleteChannelAction(f: FormData) {
@@ -161,4 +161,31 @@ export async function saveSkuTableAction(f: FormData) {
   }
   revalidatePath(`/products/${id}`);
   redirect(`/products/${id}?skumsg=${enc(msg)}${bad}#${approve && !bad ? "preview" : "skus"}`);
+}
+
+export async function saveCategoryAction(f: FormData) {
+  await requireUser();
+  const name = s(f, "name");
+  const id0 = Number(f.get("id")) || null;
+  if (!name) redirect(`/prompts?cat=${id0 ?? "new"}&error=${enc("Give the category a name.")}`);
+  const clash = db().prepare(`SELECT id FROM prompts WHERE kind = 'category' AND name = ? COLLATE NOCASE AND id != ?`).get(name, id0 ?? -1);
+  if (clash) redirect(`/prompts?cat=${id0 ?? "new"}&error=${enc(`There is already a category called ${name}.`)}`);
+  const defaults: PromptDefaults = {};
+  for (const d of PROMPT_DEFAULTS) {
+    const v = s(f, `d_${d.key}`);
+    if (v) defaults[d.key] = v;
+  }
+  const required = (s(f, "required") ?? "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  const id = savePrompt({ id: id0, kind: "category", name, body: s(f, "body") ?? "", defaults, required });
+  const texts: Record<string, string> = {};
+  for (const c of listingChannels()) if (f.has(`ch_${c.key}`)) texts[c.key] = String(f.get(`ch_${c.key}`) ?? "").trim();
+  saveCategoryTexts(id, texts);
+  redirect(`/prompts?cat=${id}&saved=1`);
+}
+
+export async function deleteCategoryAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  if (id && id !== ensureGeneral()) deletePrompt(id);
+  redirect(`/prompts`);
 }

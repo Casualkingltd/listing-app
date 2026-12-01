@@ -258,3 +258,5 @@ button.linkish:hover { background: #f2f4f7; }
 .sku-photo img, .sku-photo .preview-noimg { width: 56px; height: 56px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 .sku-photo .preview-noimg { font-size: 10px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .sku-photo select { font-size: 11px; padding: 2px 4px; width: 80px; }
+.prompt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.prompt-peek { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fafbfc; }
