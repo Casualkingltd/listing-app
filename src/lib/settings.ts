@@ -12,6 +12,8 @@ export const SETTING_KEYS = [
   "default_service", // Click & Drop service, e.g. "Royal Mail Tracked 48"
   "default_weight_g",
   "default_package", // e.g. "Large letter", "Small parcel"
+  "amazon_brand", // brand on every Amazon listing (the brand the GTIN exemption is for)
+  "ean_default", // EAN on other channels when a product has none, e.g. "Does not apply"
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 

@@ -1,4 +1,5 @@
 import { api, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 
 // Amazon Selling Partner API, UK marketplace, as a private (own-use) app.
@@ -137,8 +138,9 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
     condition_type: [{ value: /used/i.test(String(p.extra.Condition)) ? "used_good" : "new_new", marketplace_id: mp }],
     purchasable_offer: [{ currency: mk.currency, marketplace_id: mp, our_price: [{ schedule: [{ value_with_tax: p.price }] }] }],
     fulfillment_availability: [{ fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, p.quantity) }],
-    ...(master.gtin
-      ? { externally_assigned_product_identifier: [{ type: "ean", value: String(master.gtin), marketplace_id: mp }] }
+    // A real barcode typed on the product is sent; otherwise the brand's GTIN exemption is used.
+    ...(realEan(p.ean ?? (master.gtin as string | null))
+      ? { externally_assigned_product_identifier: [{ type: "ean", value: String(p.ean ?? master.gtin).replace(/\s/g, ""), marketplace_id: mp }] }
       : { supplier_declared_has_product_identifier_exemption: [{ value: true, marketplace_id: mp }] }),
     ...(p.imageUrls[0] ? { main_product_image_locator: [{ media_location: p.imageUrls[0], marketplace_id: mp }] } : {}),
   };

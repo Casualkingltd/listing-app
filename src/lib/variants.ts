@@ -1,4 +1,5 @@
 import { db, type ProductRow } from "./db";
+import { skuPart, variantSku } from "./skuParts";
 
 // Variations (size, colour...) are child products: each has its own SKU, stock,
 // supplier code and price, so orders, stock and purchase orders work per variation.
@@ -19,7 +20,6 @@ export function variantSummary(vs: Variant[]): string {
 }
 
 export const variantLabel = (o: Record<string, string>) => Object.values(o).filter(Boolean).join(" / ");
-const skuPart = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 10);
 
 /** Makes every combination of the option values, skipping ones that already exist. */
 export function createVariants(parentId: number, options: { name: string; values: string[] }[]) {
@@ -40,9 +40,10 @@ export function createVariants(parentId: number, options: { name: string; values
   db().transaction(() => {
     for (const c of combos) {
       if (existing.has(JSON.stringify(c))) continue;
-      const suffix = Object.values(c).map(skuPart).join("-");
-      let sku = `${parent.sku}-${suffix}`;
-      for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${parent.sku}-${suffix}-${i}`;
+      const suffix = Object.values(c).map((v) => skuPart(v).toUpperCase()).join("-");
+      const want = variantSku(parent.sku, c);
+      let sku = want;
+      for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${want}-${i}`;
       ins.run(sku, `${parent.title ?? parent.sku} (${variantLabel(c)})`, parentId, JSON.stringify(c), parent.supplier_id, parent.supplier_sku ? `${parent.supplier_sku}-${suffix}` : null,
         parent.cost_price, parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode);
       made++;

@@ -98,7 +98,11 @@ export function listingForAccount(opts: {
   }
 
   // Brand
-  const brand = s.brand_force === "1" ? s.brand : opts.masterBrand || s.brand;
+  // Amazon: every account uses the brand the GTIN exemption is for (Settings → Listing defaults),
+  // unless this product on this account has its own brand typed in.
+  const amazonBrand = opts.accountChannel === "amazon" ? ((db().prepare(`SELECT value FROM settings WHERE key = 'amazon_brand'`).get() as { value: string } | undefined)?.value?.trim() || "") : "";
+  const own = getTargetOverrides(opts.productId, opts.accountId) as { brand?: string };
+  const brand = amazonBrand && !own.brand ? amazonBrand : s.brand_force === "1" ? s.brand : opts.masterBrand || s.brand;
   for (const listKey of ["item_specifics", "attributes"]) {
     const arr = out[listKey];
     if (brand && Array.isArray(arr)) {

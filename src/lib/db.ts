@@ -308,6 +308,9 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE products ADD COLUMN ship_cost REAL;`,
   // New products wait for the seller to approve their SKUs before anything is listed. Existing ones count as approved.
   `ALTER TABLE products ADD COLUMN sku_ok INTEGER NOT NULL DEFAULT 1;`,
+  // EAN per product or variation, and the photo shown for a variation.
+  `ALTER TABLE products ADD COLUMN ean TEXT;
+   ALTER TABLE products ADD COLUMN image TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -357,6 +360,8 @@ export type ProductRow = {
   sell_price: number | null;
   ship_cost?: number | null;
   sku_ok?: number;
+  ean?: string | null;
+  image?: string | null;
   stock_qty: number;
   stock_location: string | null;
   weight_g: number | null;

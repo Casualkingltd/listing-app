@@ -2,6 +2,7 @@ import { db, type ListingRow, type ProductRow } from "@/lib/db";
 import { isChannel } from "@/lib/channels";
 import { toCsv } from "@/lib/csv";
 import { imagesForChannel } from "@/lib/products";
+import { eanFor, realEan } from "@/lib/skus";
 import { listVariants, variantLabel } from "@/lib/variants";
 import { applyPrice, getAccountSettings, listingForAccount } from "@/lib/accountSettings";
 
@@ -19,24 +20,26 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
 
   const rows = db()
     .prepare(
-      `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.images, p.channel_main, p.master, s.name AS supplier
+      `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.images, p.channel_main, p.master, p.ean, s.name AS supplier
        FROM listings l JOIN products p ON p.id = l.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id
        WHERE l.channel = ? ${all ? "" : "AND l.status = 'approved' AND p.sku_ok = 1"}
        ${account ? "AND EXISTS (SELECT 1 FROM listing_targets t WHERE t.product_id = p.id AND t.account_id = ?)" : ""}
        ORDER BY p.sku`,
     )
-    .all(...(account ? [channel, account] : [channel])) as (Pick<ListingRow, "data" | "status"> & Pick<ProductRow, "sku" | "sell_price" | "stock_qty" | "images" | "master"> & { supplier: string | null; product_id: number })[];
+    .all(...(account ? [channel, account] : [channel])) as (Pick<ListingRow, "data" | "status"> & Pick<ProductRow, "sku" | "sell_price" | "stock_qty" | "images" | "master"> & { supplier: string | null; product_id: number; ean: string | null })[];
   const acc = account ? (db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(account) as { channel: string } | undefined) : undefined;
 
   const out = rows.flatMap((r) => {
     let data = JSON.parse(r.data) as Record<string, unknown>;
     const master = r.master ? JSON.parse(r.master) : {};
+    // Amazon uses the GTIN exemption unless a real barcode is typed; other channels get "Does not apply" by default.
+    const ean = channel === "amazon" ? (realEan(r.ean ?? master.gtin) ? (r.ean ?? master.gtin) : "") : eanFor(r.ean, master.gtin);
     let row: Record<string, unknown> = {
       SKU: r.sku,
       Price: r.sell_price ?? "",
       Quantity: Math.max(0, r.stock_qty),
       Brand: master.brand ?? "",
-      EAN: master.gtin ?? "",
+      EAN: ean,
       MPN: master.mpn ?? "",
       Status: r.status,
     };
@@ -44,7 +47,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
       // Apply this account's default settings and the product's changes for it
       const a = listingForAccount({ accountId: account, accountChannel: acc.channel, productId: r.product_id, sellPrice: r.sell_price, masterBrand: master.brand ?? null, listing: data });
       data = a.listing;
-      row = { SKU: r.sku, Quantity: Math.max(0, r.stock_qty), EAN: master.gtin ?? "", MPN: master.mpn ?? "", Status: r.status, ...a.extra };
+      row = { SKU: r.sku, Quantity: Math.max(0, r.stock_qty), EAN: ean, MPN: master.mpn ?? "", Status: r.status, ...a.extra };
     }
     for (const [k, v] of Object.entries(data)) {
       if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && "name" in x)) {

@@ -246,3 +246,15 @@ button.linkish:hover { background: #f2f4f7; }
 .preview-price .muted { font-size: 12px; font-weight: 400; }
 .preview-bullets { margin: 0; padding-left: 18px; font-size: 13px; }
 .preview-desc { margin: 0; font-size: 13px; white-space: pre-line; color: #344054; }
+
+/* SKU, stock and price table */
+.sku-bulk button { padding: 6px 14px; }
+.sku-dialog { border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.table-scroll { overflow-x: auto; }
+.sku-table td { vertical-align: middle; }
+.sku-table tr.selected td { background: #f5f9ff; }
+.sku-table input:not([type=checkbox]) { padding: 6px 8px; }
+.sku-photo { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.sku-photo img, .sku-photo .preview-noimg { width: 56px; height: 56px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.sku-photo .preview-noimg { font-size: 10px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.sku-photo select { font-size: 11px; padding: 2px 4px; width: 80px; }

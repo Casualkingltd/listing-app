@@ -14,7 +14,9 @@ import { listVariants, variantLabel } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
-import { approveSkusAction, createVariantsAction, deleteVariantAction, saveVariantsAction, setChannelMainAction, suggestSkuAction } from "@/app/product-actions";
+import { createVariantsAction, deleteVariantAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
+import { SkuTable } from "./SkuTable";
+import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
 import { listingKeyFor } from "@/lib/channels";
 import { shopCode, uniqueSku, withCode } from "@/lib/skus";
@@ -46,6 +48,7 @@ export default async function ProductPage({
   const accounts = accountOptions().map((a) => ({ ...a, status: targets[a.id]?.status }));
   const accountInfo = Object.fromEntries(listAccounts(true).map((a) => [a.id, a]));
   const isParent = !p.parent_id;
+  const settings = getSettings();
   const skuOk = p.sku_ok !== 0;
   const code = shopCode(p.supplier_id);
   const supplierName = suppliers.find((s) => s.id === p.supplier_id)?.name;
@@ -81,36 +84,29 @@ export default async function ProductPage({
         </ol>
       )}
 
-      {isParent && !skuOk && (
-        <form action={approveSkusAction} className="card stack sku-card" id="skus">
-          <input type="hidden" name="id" value={p.id} />
-          <h2 style={{ marginTop: 0 }}>Step 1: Approve the SKUs</h2>
-          {skumsg && <p className={bad ? "warn" : "ok"}>{skumsg}</p>}
+      {isParent && (
+        <div className={`card stack ${skuOk ? "" : "sku-card"}`} id="skus">
+          <h2 style={{ marginTop: 0 }}>{skuOk ? "SKUs, stock and prices" : "Step 1: Approve the SKUs"}</h2>
+          {skumsg && bad && <p className="warn">{skumsg}</p>}
+          {skumsg && !bad && skuOk && <p className="ok">{skumsg}</p>}
           <p className="hint" style={{ margin: 0 }}>
             {code ? <>SKUs start with <strong>{code}-</strong>, the shop code of {supplierName ?? "this supplier"}. </> : <>No supplier picked, so there is no shop code. </>}
-            Change any SKU below, then approve. Nothing is listed until you do.
-            {p.supplier_id ? <> <a href={`/suppliers/${p.supplier_id}`}>Change the shop code</a></> : null}
+            {!skuOk && <>Check the SKUs, EANs, quantities and prices, then approve. Nothing is listed until you do. </>}
+            {p.supplier_id ? <a href={`/suppliers/${p.supplier_id}`}>Change the shop code</a> : null}
           </p>
-          <div className="grid2">
-            <label>
-              Main SKU
-              <input name="sku" defaultValue={p.sku} />
-              {aiSku && aiSku !== p.sku && <span className="hint">AI suggests <strong>{aiSku}</strong> <button formAction={suggestSkuAction} className="linklike">Use it</button></span>}
-            </label>
-          </div>
-          {variants.length > 0 && (
-            <table>
-              <thead><tr><th>Variation</th><th>SKU</th></tr></thead>
-              <tbody>
-                {variants.map((v) => (
-                  <tr key={v.id}><td>{variantLabel(v.options)}</td><td><input name={`vsku_${v.id}`} defaultValue={v.sku} /></td></tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {variants.length > 0 && <p className="hint" style={{ margin: 0 }}>If you change the main SKU, the variation SKUs you did not touch change with it (for example {variants[0]?.sku} becomes {"<new SKU>"}{variants[0] ? variants[0].sku.slice(p.sku.length) : ""}).</p>}
-          <div className="row"><SubmitButton pending="Saving...">Approve SKUs</SubmitButton></div>
-        </form>
+          <SkuTable
+            key={`${p.updated_at}-${variants.length}`}
+            productId={p.id}
+            approved={skuOk}
+            hasVariants={variants.length > 0}
+            main={{ id: p.id, sku: p.sku, ean: p.ean ?? "" }}
+            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(v.stock_qty), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options }))}
+            optionNames={[...new Set(variants.flatMap((v) => Object.keys(v.options)))]}
+            images={p.images}
+            aiSku={aiSku}
+            eanDefault={settings.ean_default || "Does not apply"}
+          />
+        </div>
       )}
 
       {isParent && (
@@ -238,29 +234,23 @@ export default async function ProductPage({
           {variants.length > 0 && (
             <form action={saveVariantsAction} className="stack">
               <input type="hidden" name="id" value={p.id} />
+              <p className="hint" style={{ margin: 0 }}>SKU, EAN, photo, quantity and price are set in <a href="#skus">SKUs, stock and prices</a> above.</p>
               <table>
-                <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Price (£)</th><th>Cost (£)</th><th>Row</th><th>Stock</th><th></th></tr></thead>
+                <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Cost (£)</th><th>Row</th><th></th></tr></thead>
                 <tbody>
                   {variants.map((v) => (
                     <tr key={v.id}>
                       <td><strong>{variantLabel(v.options)}</strong></td>
-                      <td><input name={`sku_${v.id}`} defaultValue={v.sku} /></td>
+                      <td className="muted">{v.sku}</td>
                       <td><input name={`supplier_sku_${v.id}`} defaultValue={v.supplier_sku ?? ""} /></td>
-                      <td><input name={`price_${v.id}`} defaultValue={v.sell_price ?? ""} style={{ width: 80 }} /></td>
                       <td><input name={`cost_${v.id}`} defaultValue={v.cost_price ?? ""} style={{ width: 80 }} /></td>
                       <td><input name={`row_${v.id}`} defaultValue={v.stock_location ?? ""} style={{ width: 90 }} /></td>
-                      <td className={v.stock_qty < 0 ? "error" : ""}><a href={`/stock?q=${encodeURIComponent(v.sku)}`}>{v.stock_qty}</a></td>
-                      <td>
-                        <button formAction={deleteVariantAction} name="variant_id" value={v.id} className="danger-outline" title="Delete this variation">×</button>
-                      </td>
+                      <td><button formAction={deleteVariantAction} name="variant_id" value={v.id} className="danger-outline" title="Delete this variation">×</button></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <div className="row">
-                <SubmitButton className="secondary" pending="Saving...">Save variations</SubmitButton>
-                <span className="hint">Each variation has its own stock, orders and purchase orders. Change stock on the Stock page.</span>
-              </div>
+              <div><SubmitButton className="secondary" pending="Saving...">Save supplier codes and costs</SubmitButton></div>
             </form>
           )}
           <form action={createVariantsAction} className="stack">

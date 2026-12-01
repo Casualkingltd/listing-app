@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { linkUnmatchedItems } from "./orders";
+import { variantSku } from "./skuParts";
 
 // SKUs start with the supplier's shop code (SOCKS WORLDS → SW), then words the AI
 // picks from the product (Hoodie-BLK), then the variation (S): SW-Hoodie-BLK-S.
@@ -43,12 +44,14 @@ export function renameSku(productId: number, newSku: string) {
   const p = d.prepare(`SELECT sku FROM products WHERE id = ?`).get(productId) as { sku: string } | undefined;
   if (!p || p.sku === newSku) return;
   if (d.prepare(`SELECT 1 FROM products WHERE sku = ? AND id != ?`).get(newSku, productId)) throw new Error(`SKU ${newSku} is already used.`);
-  const kids = d.prepare(`SELECT id, sku FROM products WHERE parent_id = ?`).all(productId) as { id: number; sku: string }[];
+  const kids = d.prepare(`SELECT id, sku, variant FROM products WHERE parent_id = ?`).all(productId) as { id: number; sku: string; variant: string | null }[];
   d.transaction(() => {
     d.prepare(`UPDATE products SET sku = ?, updated_at = datetime('now') WHERE id = ?`).run(newSku, productId);
     for (const k of kids) {
-      if (!k.sku.startsWith(p.sku + "-")) continue;
-      const next = uniqueSku(newSku + k.sku.slice(p.sku.length), k.id);
+      const opts = k.variant ? (JSON.parse(k.variant) as Record<string, string>) : {};
+      const want = k.sku === variantSku(p.sku, opts) ? variantSku(newSku, opts) : k.sku.startsWith(p.sku + "-") ? newSku + k.sku.slice(p.sku.length) : null;
+      if (!want) continue;
+      const next = uniqueSku(want, k.id);
       d.prepare(`UPDATE products SET sku = ? WHERE id = ?`).run(next, k.id);
       linkUnmatchedItems(k.id, next);
     }
@@ -82,4 +85,60 @@ export function approveSkus(productId: number, main: string, variants: Record<nu
   }
   d.prepare(`UPDATE products SET sku_ok = 1, updated_at = datetime('now') WHERE id = ?`).run(productId);
   return { code, sku };
+}
+
+// ---------- SKU, EAN, photo, stock and price table ----------
+
+export type SkuRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string };
+
+/** True when an EAN is a real barcode rather than "Does not apply" or empty. */
+export const realEan = (e: string | null | undefined) => !!e && /^\d{8,14}$/.test(e.replace(/\s/g, ""));
+
+/** The EAN to send to a non-Amazon channel: the product's own, else the default ("Does not apply"). */
+export function eanFor(own: string | null | undefined, gtin?: string | null): string {
+  if (own?.trim()) return own.trim();
+  if (gtin?.trim()) return gtin.trim();
+  const r = db().prepare(`SELECT value FROM settings WHERE key = 'ean_default'`).get() as { value: string } | undefined;
+  return r?.value?.trim() || "Does not apply";
+}
+
+/**
+ * Saves the table on the product page: SKU, EAN, photo, quantity and price for the product
+ * (or each variation), deletes ticked variations, and approves the SKUs when asked.
+ */
+export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: number[], approve: boolean, userId: number | null, moveStock: (id: number, change: number, reason: string, ref: string | null, user: number | null) => void) {
+  const d = db();
+  const own = new Set((d.prepare(`SELECT id FROM products WHERE id = ? OR parent_id = ?`).all(productId, productId) as { id: number }[]).map((r) => r.id));
+  const dels = deleteIds.filter((id) => own.has(id) && id !== productId);
+  const keep = rows.filter((r) => own.has(r.id) && !dels.includes(r.id));
+  const seen = new Set<string>();
+  for (const r of keep) {
+    const sku = cleanSku(r.sku);
+    if (!sku) throw new Error("A SKU cannot be empty.");
+    if (seen.has(sku)) throw new Error(`SKU ${sku} is used twice.`);
+    seen.add(sku);
+    if (d.prepare(`SELECT 1 FROM products WHERE sku = ? AND id != ? AND id NOT IN (${keep.map(() => "?").join(",")})`).get(sku, r.id, ...keep.map((k) => k.id)))
+      throw new Error(`SKU ${sku} is already used by another product.`);
+    if (r.price.trim() && !Number.isFinite(Number(r.price.replace(/[£,]/g, "")))) throw new Error(`Price "${r.price}" for ${sku} is not a number.`);
+    if (r.qty.trim() && !/^-?\d+$/.test(r.qty.trim())) throw new Error(`Quantity "${r.qty}" for ${sku} is not a whole number.`);
+  }
+  d.transaction(() => {
+    for (const id of dels) d.prepare(`DELETE FROM products WHERE id = ? AND parent_id = ?`).run(id, productId);
+    // Two passes so swapping SKUs between rows does not clash on the unique index.
+    for (const r of keep) d.prepare(`UPDATE products SET sku = ? WHERE id = ?`).run(`__tmp_${r.id}_${Date.now()}`, r.id);
+    for (const r of keep) {
+      const cur = d.prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(r.id) as { stock_qty: number };
+      d.prepare(`UPDATE products SET sku = ?, ean = ?, image = ?, sell_price = COALESCE(?, sell_price), updated_at = datetime('now') WHERE id = ?`).run(
+        cleanSku(r.sku),
+        r.ean.trim() || null,
+        r.image || null,
+        r.price.trim() ? Math.round(Number(r.price.replace(/[£,]/g, "")) * 100) / 100 : null,
+        r.id,
+      );
+      if (r.qty.trim() && Number(r.qty) !== cur.stock_qty) moveStock(r.id, Number(r.qty) - cur.stock_qty, "stock count", null, userId);
+    }
+    if (approve) d.prepare(`UPDATE products SET sku_ok = 1 WHERE id = ?`).run(productId);
+  })();
+  for (const r of keep) linkUnmatchedItems(r.id, cleanSku(r.sku));
+  return { deleted: dels.length, saved: keep.length };
 }

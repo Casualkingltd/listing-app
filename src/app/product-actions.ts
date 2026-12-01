@@ -4,8 +4,9 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
-import { createVariants, deleteVariant, listVariants, updateVariant } from "@/lib/variants";
-import { approveSkus, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
+import { createVariants, deleteVariant, listVariants } from "@/lib/variants";
+import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
+import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, PROMPT_DEFAULTS, savePrompt, type PromptDefaults } from "@/lib/prompts";
 
 const enc = encodeURIComponent;
@@ -60,18 +61,9 @@ export async function saveVariantsAction(f: FormData) {
   const id = Number(f.get("id"));
   let msg = "Variations saved.";
   for (const v of listVariants(id)) {
-    if (!f.has(`sku_${v.id}`)) continue;
-    try {
-      updateVariant(v.id, {
-        sku: s(f, `sku_${v.id}`) ?? v.sku,
-        supplier_sku: s(f, `supplier_sku_${v.id}`),
-        sell_price: n(f, `price_${v.id}`),
-        cost_price: n(f, `cost_${v.id}`),
-        stock_location: s(f, `row_${v.id}`),
-      });
-    } catch (e) {
-      msg = e instanceof Error ? e.message : String(e);
-    }
+    if (!f.has(`supplier_sku_${v.id}`)) continue;
+    db().prepare(`UPDATE products SET supplier_sku = ?, cost_price = ?, stock_location = ?, updated_at = datetime('now') WHERE id = ? AND parent_id = ?`)
+      .run(s(f, `supplier_sku_${v.id}`), n(f, `cost_${v.id}`), s(f, `row_${v.id}`), v.id, id);
   }
   redirect(`/products/${id}?msg=${enc(msg)}#variations`);
 }
@@ -150,4 +142,23 @@ export async function suggestSkuAction(f: FormData) {
   const words = p?.master ? (JSON.parse(p.master).sku_words as string | undefined) : undefined;
   if (p && words) renameSku(id, uniqueSku(withCode(shopCode(p.supplier_id), words), id));
   redirect(`/products/${id}#skus`);
+}
+
+export async function saveSkuTableAction(f: FormData) {
+  const user = await requireUser();
+  const id = Number(f.get("id"));
+  const approve = f.get("approve") === "1";
+  let msg = "";
+  let bad = "";
+  try {
+    const rows = JSON.parse(String(f.get("rows") || "[]")) as SkuRow[];
+    const dels = JSON.parse(String(f.get("delete") || "[]")) as number[];
+    const r = saveSkuTable(id, rows, dels, approve, user.id, moveStock);
+    msg = `${approve ? "SKUs approved. Now check each channel's listing below." : "Saved."}${r.deleted ? ` Deleted ${r.deleted} variation(s).` : ""}`;
+  } catch (e) {
+    msg = e instanceof Error ? e.message : String(e);
+    bad = "&bad=1";
+  }
+  revalidatePath(`/products/${id}`);
+  redirect(`/products/${id}?skumsg=${enc(msg)}${bad}#${approve && !bad ? "preview" : "skus"}`);
 }

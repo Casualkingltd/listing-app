@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { api, ApiError, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
+import { eanFor } from "../skus";
 
 // eBay Sell APIs (Inventory, Fulfillment, Account, Taxonomy), eBay UK.
 // App keys come from hosting settings: EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RUNAME.
@@ -156,7 +157,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
         imageUrls: p.imageUrls.slice(0, 24),
         ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
         ...(master.mpn ? { mpn: String(master.mpn) } : {}),
-        ...(master.gtin ? { ean: [String(master.gtin)] } : {}),
+        ean: [eanFor(p.ean, master.gtin as string | null)],
       },
     },
   });
@@ -214,7 +215,13 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       json: {
         availability: { shipToLocationAvailability: { quantity: Math.max(0, v.quantity) } },
         condition,
-        product: { title, description, imageUrls: p.imageUrls.slice(0, 24), aspects: { ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) } },
+        product: {
+          title,
+          description,
+          imageUrls: v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)].slice(0, 24) : p.imageUrls.slice(0, 24),
+          aspects: { ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) },
+          ean: [eanFor(v.ean ?? p.ean, null)],
+        },
       },
     });
   }

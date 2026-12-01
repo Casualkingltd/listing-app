@@ -42,6 +42,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </div>
         </div>
 
+        <div className="card stack" id="listing-defaults">
+          <h2 style={{ marginTop: 0 }}>Listing defaults</h2>
+          <div className="grid2">
+            <label>
+              Brand for Amazon (GTIN exemption)
+              <input name="amazon_brand" defaultValue={s.amazon_brand} placeholder="The brand name Amazon approved" />
+              <span className="hint">Used as the brand on every listing on all your Amazon accounts, with no EAN needed.</span>
+            </label>
+            <label>
+              EAN on other channels when a product has none
+              <input name="ean_default" defaultValue={s.ean_default || "Does not apply"} />
+              <span className="hint">eBay, Etsy, TikTok and the rest. You can type a real EAN for any product or size on its page.</span>
+            </label>
+          </div>
+          {!s.amazon_brand && <p className="warn" style={{ margin: 0 }}>Add your Amazon brand so Amazon listings use your GTIN exemption.</p>}
+        </div>
+
         <div className="card stack">
           <h2 style={{ marginTop: 0 }}>Shipping file defaults</h2>
           <div className="grid2">

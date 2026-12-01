@@ -53,7 +53,11 @@ export async function publishTarget(productId: number, accountId: number): Promi
     offerId: t?.offer_id,
     externalId: t?.external_id,
     weightG: p.weight_g,
-    variants: kids.map((k) => ({ sku: k.sku, quantity: Math.max(0, k.stock_qty), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options })),
+    ean: p.ean ?? null,
+    variants: kids.map((k) => ({
+      sku: k.sku, quantity: Math.max(0, k.stock_qty), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
+      imageUrl: k.image ? `${base}/files/${listingKeyFor(a.channel)}/${k.image}` : null,
+    })),
   };
   try {
     const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : a.channel === "tiktok" ? await tiktokPublish(input) : await amazonPublish(input);
