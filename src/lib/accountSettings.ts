@@ -24,6 +24,9 @@ export const ACCOUNT_FIELDS = [
   { key: "description_footer", label: "Description footer", type: "textarea", hint: "Added below every description, e.g. shop info, returns note" },
 ] as const;
 
+/** Set per product on Add product (Product basics), so not part of a channel's default settings. */
+export const PRODUCT_LEVEL_KEYS = ["condition", "handling_days"] as const;
+
 export type AccountSettings = Partial<Record<(typeof ACCOUNT_FIELDS)[number]["key"], string>>;
 
 export function getAccountSettings(accountId: number): AccountSettings {

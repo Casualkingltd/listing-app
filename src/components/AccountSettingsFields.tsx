@@ -1,7 +1,9 @@
-import { ACCOUNT_FIELDS, type AccountSettings } from "@/lib/accountSettings";
+import { ACCOUNT_FIELDS as ALL_FIELDS, PRODUCT_LEVEL_KEYS, type AccountSettings } from "@/lib/accountSettings";
 
 /** The settings inputs. `placeholder` shows the account default when editing one product. */
-export function AccountSettingsFields({ values, placeholder }: { values: AccountSettings; placeholder?: AccountSettings }) {
+export function AccountSettingsFields({ values, placeholder, channelOnly }: { values: AccountSettings; placeholder?: AccountSettings; channelOnly?: boolean }) {
+  // On an account's own page, details typed once on Add product (same for every channel) are not shown.
+  const ACCOUNT_FIELDS = channelOnly ? ALL_FIELDS.filter((f) => !(PRODUCT_LEVEL_KEYS as readonly string[]).includes(f.key)) : ALL_FIELDS;
   const long = ACCOUNT_FIELDS.filter((f) => "type" in f && f.type === "textarea");
   const short = ACCOUNT_FIELDS.filter((f) => !("type" in f && f.type === "textarea"));
   return (

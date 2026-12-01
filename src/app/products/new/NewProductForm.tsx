@@ -120,8 +120,7 @@ export function NewProductForm({ suppliers, accounts, prompts, policies }: { sup
           </label>
           <label>
             Handling time
-            <select name="b_handling_days" defaultValue="">
-              <option value="">Each account&apos;s own setting</option>
+            <select name="b_handling_days" defaultValue="1">
               {["0", "1", "2", "3", "5", "10"].map((d) => <option key={d} value={d}>{d === "0" ? "Same day" : `${d} working day${d === "1" ? "" : "s"}`}</option>)}
             </select>
           </label>
@@ -159,14 +158,13 @@ export function NewProductForm({ suppliers, accounts, prompts, policies }: { sup
           <p className="hint" style={{ margin: 0 }}>Each account uses its own policies. Usually that is free postage and 30-day returns.</p>
           {policies.length ? (
             <table>
-              <thead><tr><th>Account</th><th>Postage</th><th>Returns</th><th>Dispatch</th><th></th></tr></thead>
+              <thead><tr><th>Account</th><th>Postage</th><th>Returns</th><th></th></tr></thead>
               <tbody>
                 {policies.map((p) => (
                   <tr key={p.id}>
                     <td>{p.label}</td>
                     <td className={p.postage ? "" : "muted"}>{p.postage || "Not set"}</td>
                     <td className={p.returns ? "" : "muted"}>{p.returns || "Not set"}</td>
-                    <td className={p.days ? "" : "muted"}>{p.days ? `${p.days} day(s)` : "Not set"}</td>
                     <td><a href={`/accounts/${p.id}#settings`}>Change</a></td>
                   </tr>
                 ))}
