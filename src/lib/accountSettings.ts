@@ -101,7 +101,7 @@ export function listingForAccount(opts: {
   // Amazon: every account uses the brand the GTIN exemption is for (Settings → Listing defaults),
   // unless this product on this account has its own brand typed in.
   const amazonBrand = opts.accountChannel === "amazon" ? ((db().prepare(`SELECT value FROM settings WHERE key = 'amazon_brand'`).get() as { value: string } | undefined)?.value?.trim() || "") : "";
-  const own = getTargetOverrides(opts.productId, opts.accountId) as { brand?: string };
+  const own = getTargetOverrides(opts.productId, opts.accountId) as { brand?: string; condition?: string; handling_days?: string };
   const brand = amazonBrand && !own.brand ? amazonBrand : s.brand_force === "1" ? s.brand : opts.masterBrand || s.brand;
   for (const listKey of ["item_specifics", "attributes"]) {
     const arr = out[listKey];
@@ -111,6 +111,11 @@ export function listingForAccount(opts: {
     }
   }
 
+  // Product basics (typed on Add product) beat the account defaults; a change for this product on this account beats both.
+  const prod = db().prepare(`SELECT basics FROM products WHERE id = ?`).get(opts.productId) as { basics: string | null } | undefined;
+  const basics = prod?.basics ? (JSON.parse(prod.basics) as { condition?: string; handling_days?: string }) : {};
+  if (basics.condition && !own.condition) s.condition = basics.condition;
+  if (basics.handling_days && !own.handling_days) s.handling_days = basics.handling_days;
   if (s.condition && "condition" in out) out.condition = s.condition;
   if (s.category && "category_suggestion" in out && !out.category_suggestion) out.category_suggestion = s.category;
 

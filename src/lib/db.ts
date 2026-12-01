@@ -318,6 +318,11 @@ const MIGRATIONS: string[] = [
      body TEXT NOT NULL DEFAULT '',
      PRIMARY KEY (category_id, channel)
    );`,
+  // Product basics common to every channel, package size, and AI photo drafts.
+  `ALTER TABLE products ADD COLUMN basics TEXT;
+   ALTER TABLE products ADD COLUMN package TEXT;
+   ALTER TABLE products ADD COLUMN photo_drafts TEXT;
+   ALTER TABLE products ADD COLUMN draft_images TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -369,6 +374,10 @@ export type ProductRow = {
   sku_ok?: number;
   ean?: string | null;
   image?: string | null;
+  basics?: string | null;
+  package?: string | null;
+  photo_drafts?: string | null;
+  draft_images?: string | null;
   stock_qty: number;
   stock_location: string | null;
   weight_g: number | null;

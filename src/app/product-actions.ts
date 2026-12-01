@@ -4,7 +4,10 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
-import { createVariants, deleteVariant, listVariants } from "@/lib/variants";
+import { createVariants, deleteVariant, listVariants, variantLabel } from "@/lib/variants";
+import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
+import { makePhotoDrafts } from "@/lib/photoDrafts";
+import { getProduct } from "@/lib/products";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
@@ -188,4 +191,56 @@ export async function deleteCategoryAction(f: FormData) {
   const id = Number(f.get("id"));
   if (id && id !== ensureGeneral()) deletePrompt(id);
   redirect(`/prompts`);
+}
+
+// ---------- AI photo drafts ----------
+
+const drafts = (id: number) => {
+  const r = db().prepare(`SELECT images, draft_images FROM products WHERE id = ?`).get(id) as { images: string; draft_images: string | null } | undefined;
+  return { images: JSON.parse(r?.images || "[]") as string[], drafts: JSON.parse(r?.draft_images || "[]") as string[] };
+};
+
+export async function keepDraftAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const name = String(f.get("name"));
+  const d = drafts(id);
+  const keep = name === "*" ? d.drafts : d.drafts.filter((x) => x === name);
+  db().prepare(`UPDATE products SET images = ?, draft_images = ? WHERE id = ?`).run(JSON.stringify([...d.images, ...keep]), JSON.stringify(d.drafts.filter((x) => !keep.includes(x))), id);
+  revalidatePath(`/products/${id}`);
+}
+
+export async function dropDraftAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const name = String(f.get("name"));
+  const d = drafts(id);
+  db().prepare(`UPDATE products SET draft_images = ? WHERE id = ?`).run(JSON.stringify(name === "*" ? [] : d.drafts.filter((x) => x !== name)), id);
+  revalidatePath(`/products/${id}`);
+}
+
+export async function makeDraftsAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const opts = readPhotoDrafts(f);
+  let msg = "";
+  const p = getProduct(id);
+  if (!opts) msg = "Pick how many and at least one kind of photo.";
+  else if (p) {
+    db().prepare(`UPDATE products SET photo_drafts = ? WHERE id = ?`).run(JSON.stringify(opts), id);
+    const basics = parseJson<Basics>(p.basics);
+    const r = await makePhotoDrafts(opts, {
+      main: p.images[0],
+      images: p.images,
+      title: p.master?.product_name || p.title || p.sku,
+      features: p.master?.key_features?.length ? p.master.key_features : (basics?.features ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
+      contents: p.master?.package_contents ?? [],
+      basics,
+      variants: listVariants(id).map((k) => ({ label: variantLabel(k.options), image: k.image ?? null })),
+    });
+    const d = drafts(id);
+    db().prepare(`UPDATE products SET draft_images = ? WHERE id = ?`).run(JSON.stringify([...d.drafts, ...r.files]), id);
+    msg = `Made ${r.files.length} photo draft(s).${r.notes.length ? " " + r.notes.join(" ") : ""}`;
+  }
+  redirect(`/products/${id}?msg=${enc(msg)}#drafts`);
 }

@@ -14,7 +14,9 @@ import { checkPassword, hashPassword, requireAdmin, requireUser } from "@/lib/us
 import { MARKETPLACES } from "@/lib/channels";
 import { passwordProblem, resetTotp, secUser, setPassword } from "@/lib/security";
 import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice } from "@/lib/prompts";
-import { listVariants, variantSummary } from "@/lib/variants";
+import { createVariants, listVariants, variantLabel, variantSummary } from "@/lib/variants";
+import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
+import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { cleanSku, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
 
@@ -45,7 +47,7 @@ async function runAi(productId: number) {
       images: p.images,
       sourceText: p.source_text,
       sourceUrl: p.source_url,
-      notes: p.notes,
+      notes: [p.notes, basicsForAi(parseJson<Basics>(p.basics), parseJson<Package>(p.package))].filter(Boolean).join("\n\n") || null,
       sellPrice: p.sell_price,
       categoryText,
       channelText: perChannel,
@@ -74,9 +76,15 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const notes = str(f, "notes");
   const photos = files(f, "photos");
   const pages = files(f, "page_file");
-  if (!url && !notes && !photos.length && !pages.length) {
-    return { error: "Add at least one photo, a link, a saved webpage or some notes." };
+  const basics = readBasics(f);
+  const pkg = readPackage(f);
+  const drafts = readPhotoDrafts(f);
+  const variation = readVariation(f);
+  if (f.get("var_type") && !variation.length) return { error: "Type the values for the variation, e.g. sizes S, M, L." };
+  if (!url && !notes && !photos.length && !pages.length && !basics.features) {
+    return { error: "Add at least one photo, a link, a saved webpage, key features or some notes." };
   }
+  const weightG = (pkg?.weight ? toGrams(pkg.weight, pkg.weight_unit) : null) ?? (basics.item_weight ? toGrams(basics.item_weight.value, basics.item_weight.unit) : null);
 
   const images: string[] = [];
   for (const file of photos) {
@@ -131,6 +139,15 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       f.get("photo_mode") === "original" ? "original" : "auto",
     );
   const id = Number(res.lastInsertRowid);
+  db().prepare(`UPDATE products SET basics = ?, package = ?, photo_drafts = ?, weight_g = COALESCE(?, weight_g) WHERE id = ?`).run(
+    Object.keys(basics).length ? JSON.stringify(basics) : null, pkg ? JSON.stringify(pkg) : null, drafts ? JSON.stringify(drafts) : null, weightG, id);
+  if (variation.length) {
+    try {
+      createVariants(id, variation);
+    } catch (e) {
+      warnings.push(`Variations: ${e instanceof Error ? e.message : e}`);
+    }
+  }
   const choice = readPromptChoice(f);
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);
@@ -146,6 +163,23 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       } catch {
         /* keep the first SKU; the seller can change it when approving */
       }
+    }
+  }
+  if (drafts) {
+    const p = getProduct(id);
+    if (p) {
+      const kids = listVariants(id);
+      const r = await makePhotoDrafts(drafts, {
+        main: p.images[0],
+        images: p.images,
+        title: p.master?.product_name || p.title || p.sku,
+        features: p.master?.key_features?.length ? p.master.key_features : (basics.features ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
+        contents: p.master?.package_contents ?? [],
+        basics,
+        variants: kids.map((k) => ({ label: variantLabel(k.options), image: k.image ?? null })),
+      });
+      if (r.files.length) db().prepare(`UPDATE products SET draft_images = ? WHERE id = ?`).run(JSON.stringify(r.files), id);
+      warnings.push(...r.notes);
     }
   }
   if (warnings.length) {
