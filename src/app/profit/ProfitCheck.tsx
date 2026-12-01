@@ -33,6 +33,9 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
   const [name, setName] = useState("");
   const [cat, setCat] = useState("clothing");
   const [cost, setCost] = useState("");
+  const [inbound, setInbound] = useState("");
+  const [pack, setPack] = useState("");
+  const [reclaim, setReclaim] = useState(false);
   const [price, setPrice] = useState("");
   const [parcel, setParcel] = useState<string>("postage_large_letter");
   const [weight, setWeight] = useState("");
@@ -42,10 +45,13 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
   const [useCat, setUseCat] = useState(true);
   const [showAll, setShowAll] = useState(false);
 
-  const c = Number(cost) || 0;
+  // Item cost = purchase price (inc. VAT, less VAT if you reclaim it) + shipping to you per item.
+  const purchase = Number(cost) || 0;
+  const c = (reclaim ? purchase / 1.2 : purchase) + (Number(inbound) || 0);
+  const post = useMemo(() => (pack === "" ? postage : { ...postage, packaging_cost: Number(pack) || 0 }), [postage, pack]);
   const p = Number(price) || 0;
   const w = Number(weight) || PARCEL_WEIGHT[parcel] || 500;
-  const ready = c > 0 && p > 0;
+  const ready = purchase > 0 && p > 0;
   const list = accounts.filter((a) => showAll || a.active);
 
   const rows = useMemo(
@@ -54,11 +60,11 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
         const base = feesFor(a, cat, p, useCat);
         const f = { ...base, ads_pct: base.ads_pct + (Number(extraAds) || 0) };
         const pc = postCharged === "" ? f.postage_charge : Number(postCharged) || 0;
-        const line = calcProfit({ price: p, postageCharged: pc, cost: c, weightG: w, fees: f, postage });
-        const need = priceFor(Number(target) || 0, { ...a, fees: f }, cat, useCat, c, w, postage, pc);
+        const line = calcProfit({ price: p, postageCharged: pc, cost: c, weightG: w, fees: f, postage: post });
+        const need = priceFor(Number(target) || 0, { ...a, fees: f }, cat, useCat, c, w, post, pc);
         return { a, f, line, need };
       }),
-    [list, cat, p, c, w, postage, useCat, extraAds, postCharged, target],
+    [list, cat, p, c, w, post, useCat, extraAds, postCharged, target],
   );
   const best = ready ? rows.reduce((m, r) => ((r.line.profit ?? -1e9) > (m?.line.profit ?? -1e9) ? r : m), rows[0]) : null;
   const verdict = (m: number | null) => (m == null ? null : m < 0 ? ["Loss", "bad"] : m < 10 ? ["Thin", "warn"] : m < 20 ? ["OK", "mid"] : ["Good", "good"]);
@@ -77,7 +83,9 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
               {CATEGORIES.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
             </select>
           </label>
-          <label>Cost price (£)<input value={cost} onChange={(e) => setCost(e.target.value)} inputMode="decimal" placeholder="what you pay" autoFocus /></label>
+          <label>Purchase cost inc. VAT (£)<input value={cost} onChange={(e) => setCost(e.target.value)} inputMode="decimal" placeholder="price per item you pay" autoFocus /></label>
+          <label>Shipping to you per item (£)<input value={inbound} onChange={(e) => setInbound(e.target.value)} inputMode="decimal" placeholder="0" /></label>
+          <label>Packaging per order (£)<input value={pack} onChange={(e) => setPack(e.target.value)} inputMode="decimal" placeholder={postage.packaging_cost.toFixed(2)} /></label>
           <label>Selling price (£)<input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder="what buyers pay" /></label>
           <label>
             Parcel size
@@ -92,6 +100,7 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
         </div>
         <div className="row" style={{ gap: 18 }}>
           <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" checked={useCat} onChange={(e) => setUseCat(e.target.checked)} style={{ width: "auto" }} /> Use Amazon&apos;s fee for this category{catInfo?.note ? ` (${catInfo.note})` : ""}</label>
+          <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" checked={reclaim} onChange={(e) => setReclaim(e.target.checked)} style={{ width: "auto" }} /> I reclaim VAT on purchases (take 20% VAT off the purchase cost)</label>
           <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} style={{ width: "auto" }} /> Include accounts not in use</label>
         </div>
       </div>
@@ -109,7 +118,7 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
           )}
           <table className="profit-table">
             <thead>
-              <tr><th>Account</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th></th><th>Price for {Number(target) || 0}% margin</th></tr>
+              <tr><th>Account</th><th>Fees</th><th>VAT</th><th>Item cost</th><th>Postage</th><th>Packaging</th><th>Profit</th><th>Margin</th><th></th><th>Price for {Number(target) || 0}% margin</th></tr>
             </thead>
             <tbody>
               {rows.map(({ a, f, line, need }) => {
@@ -120,7 +129,8 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
                     <td>{gbp(line.fees)} <span className="muted">({+(f.fee_pct + f.payment_pct + f.ads_pct).toFixed(1)}%{f.fee_fixed ? ` + ${gbp(f.fee_fixed)}` : ""})</span></td>
                     <td>{line.vat ? gbp(line.vat) : "-"}</td>
                     <td>{gbp(c)}</td>
-                    <td>{gbp(line.postage + line.packaging)}</td>
+                    <td>{gbp(line.postage)}</td>
+                    <td>{gbp(line.packaging)}</td>
                     <td className={(line.profit ?? 0) < 0 ? "error" : ""}><b>{gbp(line.profit ?? 0)}</b></td>
                     <td className={(line.margin ?? 0) < 0 ? "error" : ""}>{line.margin}%</td>
                     <td>{v && <span className={`pc-tag ${v[1]}`}>{v[0]}</span>}</td>
@@ -131,7 +141,7 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: R
             </tbody>
           </table>
           <p className="hint">
-            Margin is profit divided by what the buyer pays. Good is 20% or more, OK 10–20%, Thin under 10%. Parcel: {parcelFor(w).label}, {w}g.
+            Item cost {gbp(c)} = purchase {gbp(reclaim ? purchase / 1.2 : purchase)}{reclaim ? " (ex VAT)" : " (inc. VAT)"}{Number(inbound) ? ` + shipping to you ${gbp(Number(inbound))}` : ""}. Margin is profit divided by what the buyer pays. Good is 20% or more, OK 10–20%, Thin under 10%. Parcel: {parcelFor(w).label}, {w}g.
             Amazon category fees are a guide: check Seller Central for your exact category.
           </p>
         </>
