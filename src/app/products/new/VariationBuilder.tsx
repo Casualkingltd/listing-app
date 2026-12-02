@@ -1,18 +1,18 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { VARIATION_TYPES } from "@/lib/basics";
 import { variantSku } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 
-type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string; touched: boolean };
+type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean };
 
 const NAMES: Record<string, string[]> = { size: ["Size"], colour: ["Colour"], size_colour: ["Colour", "Size"], pack: ["Pack size"], style: ["Style"], material: ["Material"] };
 const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 /** Variations are finished here, before anything else: typed in, or read by the AI from the link or a screenshot. */
-export function VariationBuilder({ code, supplierId }: { code: string; supplierId: string }) {
+export function VariationBuilder({ code, supplierId, sellPrice }: { code: string; supplierId: string; sellPrice: string }) {
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
   const [otherName, setOtherName] = useState("");
@@ -24,6 +24,10 @@ export function VariationBuilder({ code, supplierId }: { code: string; supplierI
   const [pending, start] = useTransition();
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
+  // Prices follow the selling price above until changed on a row.
+  useEffect(() => {
+    setRows((rs) => rs.map((r) => (r.priceSet ? r : { ...r, price: sellPrice })));
+  }, [sellPrice]);
 
   const main = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
   // With the supplier's SKU: main SKU + the supplier's code, sharing any overlap
@@ -52,7 +56,7 @@ export function VariationBuilder({ code, supplierId }: { code: string; supplierI
     ns.forEach((n, i) => (combos = combos.flatMap((c) => lists[i].map((v) => ({ ...c, [n]: v })))));
     if (combos.length > 100) return setMsg({ ok: false, text: "That makes more than 100 variations. Use fewer values." });
     setNames(ns);
-    setRows(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: skuFor({ options: o, supplier_sku: "" }, ns, main), price: "", qty: "", touched: false })));
+    setRows(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: skuFor({ options: o, supplier_sku: "" }, ns, main), cost: "", price: sellPrice, qty: "", touched: false })));
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
   }
 
@@ -81,7 +85,7 @@ export function VariationBuilder({ code, supplierId }: { code: string; supplierI
         ? r.read.variants.map((v, k) => {
             const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
             const row = { options: o, supplier_sku: v.supplier_sku ?? "" };
-            return { key: `a${k}`, ...row, sku: skuFor(row, ns, m), price: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", qty: "", touched: false };
+            return { key: `a${k}`, ...row, sku: skuFor(row, ns, m), cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", price: sellPrice, qty: "", touched: false };
           })
         : [];
       setRows(list);
@@ -89,8 +93,8 @@ export function VariationBuilder({ code, supplierId }: { code: string; supplierI
     });
   }
 
-  const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}) } : r)));
-  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, price, qty }) => ({ options, supplier_sku, sku, price, qty }))), [rows]);
+  const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}), ...(k === "price" ? { priceSet: true } : {}) } : r)));
+  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, cost, price, qty }) => ({ options, supplier_sku, sku, cost, price, qty }))), [rows]);
   const dupes = new Set(rows.map((r) => r.sku).filter((s, i, a) => s && a.indexOf(s) !== i));
 
   return (
@@ -102,7 +106,7 @@ export function VariationBuilder({ code, supplierId }: { code: string; supplierI
 
       <div className="var-ai stack">
         <strong>Let the AI read them</strong>
-        <span className="hint">It reads the options, the supplier&apos;s SKU for each one and the prices from the link above, or from screenshots of the page.</span>
+        <span className="hint">It reads the options, the supplier&apos;s SKU and price (your cost) for each one from the link above, or from screenshots of the page.</span>
         <div className="row">
           <label className="button secondary" style={{ cursor: "pointer" }}>
             Upload screenshots
@@ -145,20 +149,21 @@ export function VariationBuilder({ code, supplierId }: { code: string; supplierI
             </label>
             <div className="row" style={{ alignItems: "flex-end" }}>
               <label style={{ flex: 1 }}>All prices<input value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="19.99 or +10%" /></label>
-              <button type="button" className="secondary" onClick={() => setRows((rs) => rs.map((r) => ({ ...r, price: applyPriceFormula(r.price, bulkPrice) ?? r.price })))}>Apply</button>
+              <button type="button" className="secondary" onClick={() => setRows((rs) => rs.map((r) => ({ ...r, price: applyPriceFormula(r.price, bulkPrice) ?? r.price, priceSet: true })))}>Apply</button>
               <label style={{ flex: 1 }}>All quantities<input value={bulkQty} onChange={(e) => setBulkQty(e.target.value)} placeholder="e.g. 5" /></label>
               <button type="button" className="secondary" onClick={() => /^\d+$/.test(bulkQty) && setRows((rs) => rs.map((r) => ({ ...r, qty: bulkQty })))}>Apply</button>
             </div>
           </div>
           <div className="table-scroll">
             <table className="sku-table">
-              <thead><tr>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Price (£)</th><th>Quantity</th><th></th></tr></thead>
+              <thead><tr>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Cost (£)</th><th>Price (£)</th><th>Quantity</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.key}>
                     {names.map((n) => <td key={n}><input value={r.options[n] ?? ""} onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, options: { ...x.options, [n]: e.target.value } } : x)))} style={{ width: 100 }} /></td>)}
                     <td><input value={r.supplier_sku} onChange={(e) => set(r.key, "supplier_sku", e.target.value)} style={{ width: 130 }} /></td>
                     <td><input value={r.sku} onChange={(e) => set(r.key, "sku", e.target.value)} className={dupes.has(r.sku) ? "bad" : ""} style={{ minWidth: 260 }} /></td>
+                    <td><input value={r.cost} onChange={(e) => set(r.key, "cost", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="as above" /></td>
                     <td><input value={r.price} onChange={(e) => set(r.key, "price", e.target.value)} inputMode="decimal" style={{ width: 80 }} /></td>
                     <td><input value={r.qty} onChange={(e) => set(r.key, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
                     <td><button type="button" className="linklike" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>Delete</button></td>

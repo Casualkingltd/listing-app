@@ -71,7 +71,7 @@ export function stockSignature(parentId: number) {
 /** Variations exactly as checked on Add product: options, SKU, supplier SKU, price and quantity per row. */
 export function createVariantRows(
   parentId: number,
-  rows: { options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string }[],
+  rows: { options: Record<string, string>; supplier_sku: string; sku: string; cost?: string; price: string; qty: string }[],
   moveStock: (id: number, change: number, reason: string, ref: string | null, user: number | null) => void,
   userId: number | null,
 ) {
@@ -90,9 +90,10 @@ export function createVariantRows(
     let sku = want;
     for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${want}-${i}`;
     const price = Number(String(r.price).replace(/[£,]/g, ""));
+    const cost = Number(String(r.cost ?? "").replace(/[£,]/g, ""));
     const id = Number(
       ins.run(sku, `${parent.title ?? parent.sku} (${variantLabel(opts)})`, parentId, JSON.stringify(opts), parent.supplier_id, r.supplier_sku.trim() || null,
-        parent.cost_price, r.price.trim() && Number.isFinite(price) ? Math.round(price * 100) / 100 : parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode).lastInsertRowid,
+        String(r.cost ?? "").trim() && Number.isFinite(cost) ? Math.round(cost * 100) / 100 : parent.cost_price, r.price.trim() && Number.isFinite(price) ? Math.round(price * 100) / 100 : parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode).lastInsertRowid,
     );
     const q = Number(r.qty);
     if (r.qty.trim() && Number.isInteger(q) && q !== 0) moveStock(id, q, "stock count", null, userId);

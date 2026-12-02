@@ -258,7 +258,7 @@ export default async function ProductPage({
             ))}
           </tbody>
         </table>
-        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band for ${p.weight_g ?? "the default"}g`}.</p>
+        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>
 
       {!p.parent_id && (

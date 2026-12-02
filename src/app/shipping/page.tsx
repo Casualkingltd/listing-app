@@ -6,13 +6,14 @@ import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
 import { createBatchAction, importTrackingAction, markTrackingSentAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import { PostageForm } from "@/components/PostageForm";
 import { clickDropConfigured } from "@/lib/connectors/clickdrop";
 import { clickDropTrackingAction, sendToClickDropAction } from "@/app/connector-actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function ShippingPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
-  const { msg } = await searchParams;
+export default async function ShippingPage({ searchParams }: { searchParams: Promise<{ msg?: string; saved?: string }> }) {
+  const { msg, saved } = await searchParams;
   const s = getSettings();
   const waiting = (db().prepare(`SELECT COUNT(*) n FROM orders WHERE status = 'new'`).get() as { n: number }).n;
   const batches = listBatches();
@@ -115,6 +116,8 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
           </table>
         )}
       </div>
+      {saved === "postage" && <p className="ok">Postage costs saved.</p>}
+      <PostageForm back="shipping" />
     </>
   );
 }

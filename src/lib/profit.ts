@@ -2,7 +2,7 @@ import { db, type Account } from "./db";
 import { applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
 import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
-import { calcProfit, parcelFor } from "./profitCalc";
+import { bandFor, calcProfit, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
 export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS } from "./profitCalc";
 import { FEE_KEYS, PARCEL_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type ParcelKey, type PostageKey, type PostageTable } from "./profitCalc";
 export type { Fees, FeeKey, PostageKey, ParcelKey, PostageTable } from "./profitCalc";
@@ -36,17 +36,18 @@ const POSTAGE_DEFAULTS: Record<PostageKey, number> = {
 };
 
 export function postageCosts(): PostageTable {
-  const keys = [...POSTAGE_KEYS.map(([k]) => k), "postage_band_1kg"];
+  const keys = [...POSTAGE_KEYS.map(([k]) => k), "postage_band_1kg", "evri_postable_max", "evri_small_max"];
   const rows = db().prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).all(...keys) as { key: string; value: string }[];
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   const prices = Object.fromEntries(POSTAGE_KEYS.map(([k]) => [k, m[k] != null && m[k] !== "" ? Number(m[k]) : POSTAGE_DEFAULTS[k]])) as Record<PostageKey, number>;
   const band = PARCEL_KEYS.some(([k]) => k === m.postage_band_1kg) ? (m.postage_band_1kg as ParcelKey) : "evri_1kg_standard";
-  return { ...prices, band1kg: band };
+  return { ...prices, band1kg: band, postableMax: parseMax(m.evri_postable_max, POSTABLE_MAX), smallMax: parseMax(m.evri_small_max, SMALL_MAX) };
 }
 
-export function savePostageCosts(v: Partial<Record<PostageKey | "postage_band_1kg", string>>) {
+export function savePostageCosts(v: Partial<Record<PostageKey | "postage_band_1kg" | "evri_postable_max" | "evri_small_max", string>>) {
   const st = db().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
   for (const [k] of POSTAGE_KEYS) if (v[k] != null) st.run(k, String(v[k]).replace(/[^0-9.]/g, ""));
+  for (const k of ["evri_postable_max", "evri_small_max"] as const) if (v[k]) st.run(k, parseMax(v[k], k === "evri_small_max" ? SMALL_MAX : POSTABLE_MAX).join("x"));
   if (v.postage_band_1kg && ["evri_postable", "evri_1kg_small", "evri_1kg_standard"].includes(v.postage_band_1kg)) st.run("postage_band_1kg", v.postage_band_1kg);
 }
 
@@ -65,7 +66,19 @@ export function feesFor(account: { id: number; channel: string }): Fees & { vat:
   };
 }
 
-type ProductLite = { id: number; sell_price: number | null; cost_price: number | null; weight_g: number | null; ship_cost?: number | null };
+type ProductLite = { id: number; sell_price: number | null; cost_price: number | null; weight_g: number | null; ship_cost?: number | null; package?: string | null };
+
+/** Package size in cm from the product's Shipping & compliance details, if all three are set. */
+function packageCm(pkg: string | null | undefined): number[] | null {
+  if (!pkg) return null;
+  try {
+    const p = JSON.parse(pkg) as { l: string; w: string; h: string; unit: string };
+    const d = [p.l, p.w, p.h].map(Number);
+    return d.every((x) => x > 0) ? d.map((x) => toCm(x, p.unit)) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function activeAccounts() {
   return db().prepare(`SELECT * FROM accounts ORDER BY active DESC, channel, name COLLATE NOCASE`).all() as Account[];
@@ -83,7 +96,7 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
       account: a,
       label: `${marketplaceLabel(a.channel)}: ${a.name}`,
       price,
-      line: price == null ? null : calcProfit({ price, postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null }),
+      line: price == null ? null : calcProfit({ price, postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null, parcel: bandFor(p.weight_g ?? defW, packageCm(p.package), postage).key }),
     };
   });
 }

@@ -8,6 +8,8 @@ import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
 import { CONDITIONS } from "@/lib/basics";
 import { VariationBuilder } from "./VariationBuilder";
+import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
+import type { PostageTable } from "@/lib/profitCalc";
 
 type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
 
@@ -36,13 +38,14 @@ function Weight({ name, defUnit }: { name: string; defUnit: string }) {
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, room }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; room: RoomGroup[] }) {
+export function NewProductForm({ suppliers, accounts, prompts, room, summary }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable } }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
+  const [sellPrice, setSellPrice] = useState("");
   const sup = suppliers.find((x) => String(x.id) === supplierId);
   const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
   return (
-    <form action={action} className="stack">
+    <form action={action} className="stack add-product">
       {state?.error && <p className="warn">{state.error}</p>}
 
       <div className="card stack">
@@ -85,7 +88,18 @@ export function NewProductForm({ suppliers, accounts, prompts, room }: { supplie
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>2. Product basics</h2>
         <p className="hint" style={{ margin: 0 }}>The same on every channel. The AI uses these as facts.</p>
-        <VariationBuilder code={short} supplierId={supplierId} />
+        <div className="grid2">
+          <label>
+            Cost price inc. VAT (£)
+            <input name="b_cost" inputMode="decimal" placeholder="What you pay the supplier per item" />
+          </label>
+          <label>
+            Selling price (£)
+            <input name="b_price" inputMode="decimal" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} placeholder="e.g. 19.99" />
+            <span className="hint">Each account&apos;s own markup is added on top. Variations take this price unless you change theirs.</span>
+          </label>
+        </div>
+        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} />
         <div className="grid2">
           <label>
             Condition
@@ -134,6 +148,11 @@ export function NewProductForm({ suppliers, accounts, prompts, room }: { supplie
           </label>
           <Weight name="pkg_weight" defUnit="g" />
           <span className="hint">Weight with packaging. Used for postage (Evri band) and sent to channels that ask for it.</span>
+        </fieldset>
+
+        <fieldset className="box">
+          <legend>Profit on each channel</legend>
+          <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
 
         <label>

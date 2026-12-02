@@ -64,14 +64,14 @@ export async function saveFeesAction(f: FormData) {
 
 export async function savePostageAction(f: FormData) {
   await requireUser();
-  const v: Partial<Record<PostageKey | "postage_band_1kg", string>> = {};
-  for (const k of [...POSTAGE_KEYS.map(([x]) => x), "postage_band_1kg" as const]) {
+  const v: Partial<Record<PostageKey | "postage_band_1kg" | "evri_postable_max" | "evri_small_max", string>> = {};
+  for (const k of [...POSTAGE_KEYS.map(([x]) => x), "postage_band_1kg" as const, "evri_postable_max" as const, "evri_small_max" as const]) {
     const x = f.get(k);
     if (typeof x === "string") v[k] = x;
   }
   savePostageCosts(v);
   revalidatePath("/", "layout");
-  redirect(`/profit?tab=fees&msg=Saved.`);
+  redirect(f.get("back") === "shipping" ? `/shipping?saved=postage#postage` : `/profit?tab=fees&msg=Saved.`);
 }
 
 export async function publishBacklogAction(f: FormData) {

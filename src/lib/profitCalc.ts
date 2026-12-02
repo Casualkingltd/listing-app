@@ -18,7 +18,37 @@ export type PostageKey = (typeof POSTAGE_KEYS)[number][0];
 export type ParcelKey = Exclude<PostageKey, "packaging_cost">;
 export const PARCEL_KEYS = POSTAGE_KEYS.filter(([k]) => k !== "packaging_cost") as unknown as [ParcelKey, string][];
 /** Postage prices, plus which band to use for parcels up to 1kg (they share a weight, so size decides). */
-export type PostageTable = Record<PostageKey, number> & { band1kg: ParcelKey };
+export type PostageTable = Record<PostageKey, number> & { band1kg: ParcelKey; postableMax?: number[]; smallMax?: number[] };
+
+/** "35x23x3" → [35, 23, 3] (cm, largest first). */
+export const parseMax = (s: string | null | undefined, def: number[]) => {
+  const n = String(s ?? "").split(/[x×*,\s]+/i).map(Number).filter((x) => x > 0);
+  return n.length === 3 ? n.sort((a, b) => b - a) : def;
+};
+export const POSTABLE_MAX = [35, 23, 3];
+export const SMALL_MAX = [45, 35, 16];
+
+/** Size in cm from a value and unit (cm, mm or in). */
+export const toCm = (v: number, unit: string) => (unit === "mm" ? v / 10 : unit === "in" ? v * 2.54 : v);
+
+/**
+ * The Evri band from weight and parcel size: fits a letterbox → Postable; fits the small
+ * parcel size → Small; otherwise Standard by weight. Without a size, the weight alone decides.
+ */
+export function bandFor(weightG: number, dimsCm: number[] | null, t: PostageTable): { key: ParcelKey; label: string; why: string } {
+  const lab = (k: ParcelKey) => PARCEL_KEYS.find(([x]) => x === k)?.[1] ?? k;
+  if (!dimsCm || dimsCm.filter((x) => x > 0).length < 3) {
+    const p = parcelFor(weightG, t.band1kg);
+    return { ...p, why: "by weight (add the package size for a closer match)" };
+  }
+  const d = [...dimsCm].sort((a, b) => b - a);
+  const fits = (max: number[]) => d.every((x, i) => x <= max[i]);
+  let k: ParcelKey;
+  if (weightG <= 1000 && fits(t.postableMax ?? POSTABLE_MAX)) k = "evri_postable";
+  else if (fits(t.smallMax ?? SMALL_MAX) && weightG <= 2000) k = weightG <= 1000 ? "evri_1kg_small" : "evri_2kg_small";
+  else k = weightG <= 1000 ? "evri_1kg_standard" : weightG <= 5000 ? "evri_5kg" : "evri_15kg";
+  return { key: k, label: lab(k), why: `${Math.round(weightG)}g, ${d.map((x) => Math.round(x * 10) / 10).join(" × ")} cm` };
+}
 
 export function parcelFor(weightG: number, band1kg: ParcelKey = "evri_1kg_standard"): { key: ParcelKey; label: string } {
   const k: ParcelKey = weightG <= 1000 ? band1kg : weightG <= 2000 ? "evri_2kg_small" : weightG <= 5000 ? "evri_5kg" : "evri_15kg";
@@ -92,3 +122,14 @@ export const CATEGORIES: Category[] = [
   { key: "garden", label: "Garden and DIY", amazon: flat(15) },
   { key: "other", label: "Other", amazon: flat(15) },
 ];
+
+/** An account's price from your selling price: markup %, then a fixed amount, then the price ending. */
+export function markupPrice(base: number, m: { pct?: number; add?: number; ending?: string }): number {
+  let p = base * (1 + (m.pct || 0) / 100) + (m.add || 0);
+  if (m.ending) {
+    const cents = Number(m.ending);
+    const whole = Math.floor(p);
+    p = whole + cents >= p - 1e-9 ? whole + cents : whole + 1 + cents;
+  }
+  return Math.round(p * 100) / 100;
+}
