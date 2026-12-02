@@ -323,6 +323,20 @@ const MIGRATIONS: string[] = [
    ALTER TABLE products ADD COLUMN package TEXT;
    ALTER TABLE products ADD COLUMN photo_drafts TEXT;
    ALTER TABLE products ADD COLUMN draft_images TEXT;`,
+  // Photo room: photos kept in named groups, ready to use on listings.
+  `CREATE TABLE photo_groups (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE room_photos (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     group_id INTEGER REFERENCES photo_groups(id) ON DELETE SET NULL,
+     file TEXT NOT NULL,
+     original_name TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX room_photos_group ON room_photos(group_id);`,
 ];
 
 function migrate(db: Database.Database) {

@@ -14,8 +14,8 @@ import { listVariants, variantLabel } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
-import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, makeDraftsAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
-import { parseJson, PHOTO_DRAFT_KINDS, type Basics, type PhotoDrafts } from "@/lib/basics";
+import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
+import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
@@ -50,7 +50,6 @@ export default async function ProductPage({
   const accountInfo = Object.fromEntries(listAccounts(true).map((a) => [a.id, a]));
   const isParent = !p.parent_id;
   const draftImgs = parseJson<string[]>(p.draft_images) ?? [];
-  const draftOpts = parseJson<PhotoDrafts>(p.photo_drafts);
   const basics = parseJson<Basics>(p.basics);
   const settings = getSettings();
   const skuOk = p.sku_ok !== 0;
@@ -140,6 +139,7 @@ export default async function ProductPage({
           <input type="file" name="photos" accept="image/*" multiple style={{ width: "auto" }} />
           <SubmitButton className="secondary" pending="Uploading...">Add photos</SubmitButton>
         </form>
+        {draftImgs.length > 0 && (
         <div id="drafts" className="stack" style={{ marginTop: 14 }}>
           <h3 style={{ margin: 0 }}>AI photo drafts</h3>
           {msg && !bad && /draft/.test(msg) && <p className="ok" style={{ margin: 0 }}>{msg}</p>}
@@ -163,24 +163,8 @@ export default async function ProductPage({
               </div>
             </>
           ) : <p className="hint" style={{ margin: 0 }}>No drafts waiting.</p>}
-          {p.images.length > 0 && (
-            <details>
-              <summary className="hint" style={{ cursor: "pointer" }}>Make photo drafts from the main photo</summary>
-              <form action={makeDraftsAction} className="stack" style={{ marginTop: 8 }}>
-                <input type="hidden" name="id" value={p.id} />
-                <label style={{ maxWidth: 260 }}>How many (main image included)
-                  <select name="drafts_count" defaultValue={String(draftOpts?.count ?? 5)}>{[2, 3, 4, 5, 6, 7, 8, 9].map((n) => <option key={n} value={n}>{n}</option>)}</select>
-                </label>
-                <div className="checks">
-                  {PHOTO_DRAFT_KINDS.map(([k, l]) => (
-                    <label key={k}><input type="checkbox" name="drafts_include" value={k} defaultChecked={(draftOpts?.include ?? ["infographic", "features", "inbox", "dimensions"]).includes(k)} /> {l}</label>
-                  ))}
-                </div>
-                <div><SubmitButton className="secondary" pending="Making drafts...">Make drafts</SubmitButton></div>
-              </form>
-            </details>
-          )}
         </div>
+        )}
         {p.images.length > 0 && (
           <>
             <div className="spread">

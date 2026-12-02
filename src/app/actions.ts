@@ -17,6 +17,7 @@ import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice 
 import { createVariants, listVariants, variantLabel, variantSummary } from "@/lib/variants";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
+import { photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { cleanSku, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
 
@@ -81,16 +82,26 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const drafts = readPhotoDrafts(f);
   const variation = readVariation(f);
   if (f.get("var_type") && !variation.length) return { error: "Type the values for the variation, e.g. sizes S, M, L." };
-  if (!url && !notes && !photos.length && !pages.length && !basics.features) {
+  const roomIds = String(f.get("room_photos") ?? "").split(",").map(Number).filter(Boolean);
+  if (!url && !notes && !photos.length && !roomIds.length && !pages.length && !basics.features) {
     return { error: "Add at least one photo, a link, a saved webpage, key features or some notes." };
   }
   const weightG = (pkg?.weight ? toGrams(pkg.weight, pkg.weight_unit) : null) ?? (basics.item_weight ? toGrams(basics.item_weight.value, basics.item_weight.unit) : null);
 
+  // Uploaded files and Photo room photos, in the order they were arranged on the page.
+  const uploaded: string[] = [];
+  for (const file of photos) uploaded.push((await saveImage(Buffer.from(await file.arrayBuffer()))) ?? "");
+  const fromRoom = await photosForProduct(roomIds);
+  const roomMap = Object.fromEntries(roomIds.map((id, k) => [id, fromRoom[k]]));
+  const order = String(f.get("photo_order") ?? "").split(",").filter(Boolean);
   const images: string[] = [];
-  for (const file of photos) {
-    const name = await saveImage(Buffer.from(await file.arrayBuffer()));
-    if (name) images.push(name);
-  }
+  if (order.length) {
+    for (const o of order) {
+      const v = o[0] === "f" ? uploaded[Number(o.slice(1))] : roomMap[Number(o.slice(1))];
+      if (v) images.push(v);
+    }
+  } else images.push(...uploaded.filter(Boolean), ...fromRoom);
+
 
   const textParts: string[] = [];
   let pageImages: string[] = [];

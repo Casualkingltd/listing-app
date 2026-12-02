@@ -5,11 +5,10 @@ import { createProduct, type FormState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AccountPicker } from "@/components/AccountPicker";
 import { PromptPicker } from "@/components/PromptPicker";
-import { PhotoDrop } from "@/components/PhotoDrop";
-import { CONDITIONS, PHOTO_DRAFT_KINDS, VARIATION_TYPES } from "@/lib/basics";
+import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
+import { CONDITIONS, VARIATION_TYPES } from "@/lib/basics";
 
 type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
-export type Policy = { id: number; label: string; postage: string; returns: string; days: string };
 
 const COUNTRIES = ["United Kingdom", "China", "Turkey", "Bangladesh", "India", "Pakistan", "Vietnam", "Portugal", "Italy", "Poland", "Romania", "Sri Lanka", "Cambodia"];
 const TARGETS = ["Boys", "Girls", "Kids (unisex)", "Baby", "Men", "Women", "Adults (unisex)", "Teens"];
@@ -36,7 +35,7 @@ function Weight({ name, defUnit }: { name: string; defUnit: string }) {
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, policies }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; policies: Policy[] }) {
+export function NewProductForm({ suppliers, accounts, prompts, room }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; room: RoomGroup[] }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [varType, setVarType] = useState("");
@@ -48,7 +47,7 @@ export function NewProductForm({ suppliers, accounts, prompts, policies }: { sup
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
-        <PhotoDrop />
+        <PhotoDrop room={room} />
         <label>
           Photos for each channel
           <select name="photo_mode" defaultValue="auto">
@@ -153,46 +152,6 @@ export function NewProductForm({ suppliers, accounts, prompts, policies }: { sup
           <span className="hint">Weight with packaging. Used for postage (Evri band) and sent to channels that ask for it.</span>
         </fieldset>
 
-        <fieldset className="box">
-          <legend>Postage and returns</legend>
-          <p className="hint" style={{ margin: 0 }}>Each account uses its own policies. Usually that is free postage and 30-day returns.</p>
-          {policies.length ? (
-            <table>
-              <thead><tr><th>Account</th><th>Postage</th><th>Returns</th><th></th></tr></thead>
-              <tbody>
-                {policies.map((p) => (
-                  <tr key={p.id}>
-                    <td>{p.label}</td>
-                    <td className={p.postage ? "" : "muted"}>{p.postage || "Not set"}</td>
-                    <td className={p.returns ? "" : "muted"}>{p.returns || "Not set"}</td>
-                    <td><a href={`/accounts/${p.id}#settings`}>Change</a></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <p className="hint">No selling accounts yet.</p>}
-        </fieldset>
-
-        <fieldset className="box">
-          <legend>AI photo drafts</legend>
-          <label style={{ maxWidth: 260 }}>
-            How many (main image included)
-            <select name="drafts_count" defaultValue="5">
-              <option value="0">None</option>
-              {[2, 3, 4, 5, 6, 7, 8, 9].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-          <div>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>Include</div>
-            <div className="checks">
-              {PHOTO_DRAFT_KINDS.map(([k, l]) => (
-                <label key={k}><input type="checkbox" name="drafts_include" value={k} defaultChecked={["infographic", "features", "inbox", "dimensions"].includes(k)} /> {l}</label>
-              ))}
-            </div>
-          </div>
-          <span className="hint">Made from your main photo and the product details. They appear as drafts on the product page and you keep the ones you like. Lifestyle scenes need an AI that makes pictures, which the app does not have yet.</span>
-        </fieldset>
-
         <label>
           Anything else for the AI
           <textarea name="notes" rows={3} placeholder="e.g. Pack of 3. Mention it is a great gift. Price £12.99." />
@@ -200,7 +159,7 @@ export function NewProductForm({ suppliers, accounts, prompts, policies }: { sup
       </div>
 
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>3. AI instructions</h2>
+        <h2 style={{ marginTop: 0 }}>3. AI prompts</h2>
         <p className="hint">Pick the category. Its prompts go to every channel. It stays selected for your next product until you pick another.</p>
         <PromptPicker {...prompts} />
       </div>
@@ -212,7 +171,7 @@ export function NewProductForm({ suppliers, accounts, prompts, policies }: { sup
 
       <div className="row">
         <SubmitButton pending="Writing listings... this takes about a minute">Create listings with AI</SubmitButton>
-        <span className="hint">Next: approve the SKUs, prices and stock, check each channel, then list.</span>
+        <span className="hint">Next: approve the SKUs, prices and stock, check each channel, then list. Postage and returns come from each account&apos;s Default settings.</span>
       </div>
     </form>
   );

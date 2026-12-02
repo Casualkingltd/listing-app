@@ -1,31 +1,38 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-/** Drag photos in or pick them; shows thumbnails and keeps the file input in step for the form. */
-export function PhotoDrop({ name = "photos", max = 12 }: { name?: string; max?: number }) {
+export type RoomGroup = { id: number; name: string; photos: { id: number; file: string }[] };
+type Item = { key: string; kind: "file"; file: File; url: string } | { key: string; kind: "room"; id: number; url: string };
+
+/**
+ * Photos for a new product: drag files in, pick them, or take them from the Photo room.
+ * Sends the files as "photos", the room photo ids as "room_photos", and the order as "photo_order".
+ */
+export function PhotoDrop({ name = "photos", max = 12, room = [] }: { name?: string; max?: number; room?: RoomGroup[] }) {
   const input = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<File[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
   const [over, setOver] = useState(false);
-  const [urls, setUrls] = useState<string[]>([]);
+  const [showRoom, setShowRoom] = useState(false);
+  const [group, setGroup] = useState(room[0]?.id ?? 0);
 
+  // Keep the hidden file input in step with the files in the list.
   useEffect(() => {
-    const u = files.map((f) => URL.createObjectURL(f));
-    setUrls(u);
-    if (input.current) {
-      const dt = new DataTransfer();
-      files.forEach((f) => dt.items.add(f));
-      input.current.files = dt.files;
-    }
-    return () => u.forEach((x) => URL.revokeObjectURL(x));
-  }, [files]);
+    if (!input.current) return;
+    const dt = new DataTransfer();
+    items.forEach((i) => i.kind === "file" && dt.items.add(i.file));
+    input.current.files = dt.files;
+  }, [items]);
+  useEffect(() => () => items.forEach((i) => i.kind === "file" && URL.revokeObjectURL(i.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const add = (list: FileList | null) => {
+  const addFiles = (list: FileList | null) => {
     if (!list) return;
     const imgs = [...list].filter((f) => f.type.startsWith("image/"));
-    setFiles((cur) => [...cur, ...imgs].slice(0, max));
+    setItems((cur) => [...cur, ...imgs.map((f, k) => ({ key: `f${Date.now()}-${k}`, kind: "file" as const, file: f, url: URL.createObjectURL(f) }))].slice(0, max));
   };
+  const addRoom = (ps: { id: number; file: string }[]) =>
+    setItems((cur) => [...cur, ...ps.filter((p) => !cur.some((i) => i.kind === "room" && i.id === p.id)).map((p) => ({ key: `r${p.id}`, kind: "room" as const, id: p.id, url: `/files/${p.file}` }))].slice(0, max));
   const move = (i: number, d: number) =>
-    setFiles((cur) => {
+    setItems((cur) => {
       const n = [...cur];
       const j = i + d;
       if (j < 0 || j >= n.length) return cur;
@@ -33,36 +40,74 @@ export function PhotoDrop({ name = "photos", max = 12 }: { name?: string; max?: 
       return n;
     });
 
+  let f = 0;
+  const order = items.map((i) => (i.kind === "file" ? `f${f++}` : `r${i.id}`)).join(",");
+  const used = new Set(items.filter((i) => i.kind === "room").map((i) => (i as { id: number }).id));
+  const g = room.find((x) => x.id === group) ?? room[0];
+
   return (
     <div className="stack">
       <div
         className={`drop-zone ${over ? "over" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          const r = e.dataTransfer.getData("text/room-photo");
+          if (r) addRoom([JSON.parse(r)]);
+          else addFiles(e.dataTransfer.files);
+        }}
         onClick={() => document.getElementById("photo-pick")?.click()}
       >
         <strong>Drag photos here</strong>
         <span className="hint">or click to choose them. The first photo is the main one. Up to {max}.</span>
       </div>
-      {/* Picker kept apart so choosing again adds to the list instead of replacing it. */}
-      <input id="photo-pick" type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+      <input id="photo-pick" type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
       <input ref={input} type="file" name={name} multiple style={{ display: "none" }} readOnly />
-      {files.length > 0 && (
+      <input type="hidden" name="room_photos" value={items.filter((i) => i.kind === "room").map((i) => (i as { id: number }).id).join(",")} />
+      <input type="hidden" name="photo_order" value={order} />
+
+      {items.length > 0 && (
         <div className="drop-thumbs">
-          {files.map((f, i) => (
-            <div key={i} className="drop-thumb">
-              {urls[i] && <img src={urls[i]} alt="" />}
+          {items.map((it, i) => (
+            <div key={it.key} className="drop-thumb">
+              <img src={it.url} alt="" />
               {i === 0 && <span className="drop-main">Main</span>}
               <div className="row" style={{ gap: 2, justifyContent: "center" }}>
                 <button type="button" className="linklike" onClick={() => move(i, -1)} title="Move left">‹</button>
-                <button type="button" className="linklike" onClick={() => setFiles((c) => c.filter((_, k) => k !== i))} title="Remove">×</button>
+                <button type="button" className="linklike" onClick={() => setItems((c) => c.filter((x) => x.key !== it.key))} title="Remove">×</button>
                 <button type="button" className="linklike" onClick={() => move(i, 1)} title="Move right">›</button>
               </div>
             </div>
           ))}
         </div>
       )}
+
+      {room.length > 0 ? (
+        <div>
+          <button type="button" className="secondary" onClick={() => setShowRoom(!showRoom)}>{showRoom ? "Close the Photo room" : "Take photos from the Photo room"}</button>
+          {showRoom && g && (
+            <div className="room-picker stack">
+              <div className="row">
+                <select value={g.id} onChange={(e) => setGroup(Number(e.target.value))} style={{ width: 260 }}>
+                  {room.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.photos.length})</option>)}
+                </select>
+                <button type="button" className="secondary" onClick={() => addRoom(g.photos)}>Add all from this group</button>
+                <span className="hint">Click a photo to add it, or drag it onto the box above.</span>
+              </div>
+              <div className="room-grid small">
+                {g.photos.map((p) => (
+                  <button type="button" key={p.id} className={`room-photo ${used.has(p.id) ? "sel" : ""}`} draggable
+                    onDragStart={(e) => e.dataTransfer.setData("text/room-photo", JSON.stringify(p))} onClick={() => addRoom([p])} title={used.has(p.id) ? "Already added" : "Add"}>
+                    <img src={`/files/${p.file}`} alt="" loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : <span className="hint">Keep photos ready in the <a href="/photos">Photo room</a> to pick them here.</span>}
     </div>
   );
 }
