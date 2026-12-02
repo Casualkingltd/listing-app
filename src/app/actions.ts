@@ -14,7 +14,7 @@ import { checkPassword, hashPassword, requireAdmin, requireUser } from "@/lib/us
 import { MARKETPLACES } from "@/lib/channels";
 import { passwordProblem, resetTotp, secUser, setPassword } from "@/lib/security";
 import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice } from "@/lib/prompts";
-import { createVariants, listVariants, variantLabel, variantSummary } from "@/lib/variants";
+import { createVariantRows, createVariants, listVariants, variantLabel, variantSummary } from "@/lib/variants";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { photosForProduct } from "@/lib/photoRoom";
@@ -67,9 +67,17 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const user = await requireUser();
   // A typed SKU is used as typed (with the shop code in front). Otherwise the AI picks the words
   // after the shop code (SW-Hoodie-BLK) once it has read the product; the seller approves them later.
-  const typedSku = str(f, "sku");
+  // Variations checked on the page (typed, or read by the AI) come with their own main SKU.
+  const varRows = (() => {
+    try {
+      return JSON.parse(str(f, "var_rows") || "[]") as { options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string }[];
+    } catch {
+      return [];
+    }
+  })();
+  const typedSku = str(f, "sku") || (varRows.length ? str(f, "var_base") : null);
   const code = shopCode(num(f, "supplier_id"));
-  const sku = typedSku ? withCode(code, typedSku) : uniqueSku(withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
+  const sku = typedSku ? (varRows.length ? uniqueSku(withCode(code, typedSku)) : withCode(code, typedSku)) : uniqueSku(withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
   if (db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku)) {
     return { error: `SKU ${sku} already exists. Use a different SKU.` };
   }
@@ -80,8 +88,10 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const basics = readBasics(f);
   const pkg = readPackage(f);
   const drafts = readPhotoDrafts(f);
-  const variation = readVariation(f);
-  if (f.get("var_type") && !variation.length) return { error: "Type the values for the variation, e.g. sizes S, M, L." };
+  const variation = varRows.length ? [] : readVariation(f);
+  if (f.get("var_type") && !variation.length && !varRows.length) return { error: "Finish the variations first: press Make the table, or Read variations with AI." };
+  const dupe = varRows.map((r) => r.sku.trim()).find((s2, i, a) => s2 && a.indexOf(s2) !== i);
+  if (dupe) return { error: `SKU ${dupe} is used twice in the variations.` };
   const roomIds = String(f.get("room_photos") ?? "").split(",").map(Number).filter(Boolean);
   if (!url && !notes && !photos.length && !roomIds.length && !pages.length && !basics.features) {
     return { error: "Add at least one photo, a link, a saved webpage, key features or some notes." };
@@ -152,6 +162,15 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const id = Number(res.lastInsertRowid);
   db().prepare(`UPDATE products SET basics = ?, package = ?, photo_drafts = ?, weight_g = COALESCE(?, weight_g) WHERE id = ?`).run(
     Object.keys(basics).length ? JSON.stringify(basics) : null, pkg ? JSON.stringify(pkg) : null, drafts ? JSON.stringify(drafts) : null, weightG, id);
+  if (varRows.length) {
+    try {
+      createVariantRows(id, varRows, moveStock, user.id);
+      const prices = varRows.map((r) => Number(r.price)).filter((x) => x > 0);
+      if (prices.length) db().prepare(`UPDATE products SET sell_price = COALESCE(sell_price, ?) WHERE id = ?`).run(Math.min(...prices), id);
+    } catch (e) {
+      warnings.push(`Variations: ${e instanceof Error ? e.message : e}`);
+    }
+  }
   if (variation.length) {
     try {
       createVariants(id, variation);

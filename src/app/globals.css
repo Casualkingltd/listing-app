@@ -293,3 +293,5 @@ fieldset.box legend { font-weight: 700; padding: 0 6px; }
 .room-photo .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-picker { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 8px; background: #fafbfc; }
 @media (max-width: 800px) { .room { grid-template-columns: 1fr; } .room-groups { position: static; } }
+.var-ai { border: 1px solid #c7d2fe; background: #f5f8ff; border-radius: 10px; padding: 12px; }
+input.bad { border-color: var(--bad); }

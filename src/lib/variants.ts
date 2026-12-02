@@ -67,3 +67,36 @@ export function deleteVariant(id: number) {
 export function stockSignature(parentId: number) {
   return listVariants(parentId).map((v) => `${v.sku}:${Math.max(0, v.stock_qty)}`).join("|");
 }
+
+/** Variations exactly as checked on Add product: options, SKU, supplier SKU, price and quantity per row. */
+export function createVariantRows(
+  parentId: number,
+  rows: { options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string }[],
+  moveStock: (id: number, change: number, reason: string, ref: string | null, user: number | null) => void,
+  userId: number | null,
+) {
+  const parent = db().prepare(`SELECT * FROM products WHERE id = ?`).get(parentId) as ProductRow | undefined;
+  if (!parent) throw new Error("Product not found");
+  const ins = db().prepare(
+    `INSERT INTO products (sku, title, parent_id, variant, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, stock_location, weight_g, images, status, created_by, photo_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '[]', 'variant', ?, ?)`,
+  );
+  const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  let made = 0;
+  for (const r of rows.slice(0, 100)) {
+    const opts = Object.fromEntries(Object.entries(r.options).map(([k, v]) => [k.trim(), String(v).trim()]).filter(([k, v]) => k && v));
+    if (!Object.keys(opts).length) continue;
+    const want = clean(r.sku) || variantSku(parent.sku, opts);
+    let sku = want;
+    for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${want}-${i}`;
+    const price = Number(String(r.price).replace(/[£,]/g, ""));
+    const id = Number(
+      ins.run(sku, `${parent.title ?? parent.sku} (${variantLabel(opts)})`, parentId, JSON.stringify(opts), parent.supplier_id, r.supplier_sku.trim() || null,
+        parent.cost_price, r.price.trim() && Number.isFinite(price) ? Math.round(price * 100) / 100 : parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode).lastInsertRowid,
+    );
+    const q = Number(r.qty);
+    if (r.qty.trim() && Number.isInteger(q) && q !== 0) moveStock(id, q, "stock count", null, userId);
+    made++;
+  }
+  return made;
+}

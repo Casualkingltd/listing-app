@@ -337,6 +337,8 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );
    CREATE INDEX room_photos_group ON room_photos(group_id);`,
+  // Listings asked for on an account that is not live yet: published when it goes live.
+  `ALTER TABLE listing_targets ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 function migrate(db: Database.Database) {

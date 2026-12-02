@@ -379,7 +379,7 @@ export default async function ProductPage({
                 return (
                   <tr key={a.id}>
                     <td>{a.channelLabel}: {a.name}</td>
-                    <td><span className={`badge ${t.status}`}>{t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : "Not published"}</span></td>
+                    <td><span className={`badge ${t.status}`}>{t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
                     <td className={t.status === "error" ? "error" : "muted"}>
                       {t.status === "error" && t.error}
                       {t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}</>}
@@ -401,7 +401,7 @@ export default async function ProductPage({
           </table>
           <form action={publishAllAction} className="row">
             <input type="hidden" name="product_id" value={p.id} />
-            <SubmitButton pending="Publishing to all accounts...">Publish to all connected accounts</SubmitButton>
+            <SubmitButton pending="Listing...">List on the ticked accounts</SubmitButton>
             <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
           </form>
         </div>

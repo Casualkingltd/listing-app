@@ -64,7 +64,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     db()
       .prepare(
         `INSERT INTO listing_targets (product_id, account_id, status, external_id, offer_id, error, published_at, pushed_qty) VALUES (?, ?, 'listed', ?, ?, NULL, datetime('now'), ?)
-         ON CONFLICT(product_id, account_id) DO UPDATE SET status = 'listed', external_id = excluded.external_id, offer_id = excluded.offer_id, error = NULL, published_at = excluded.published_at, pushed_qty = excluded.pushed_qty`,
+         ON CONFLICT(product_id, account_id) DO UPDATE SET status = 'listed', external_id = excluded.external_id, offer_id = excluded.offer_id, error = NULL, published_at = excluded.published_at, pushed_qty = excluded.pushed_qty, queued = 0`,
       )
       .run(p.id, a.id, r.externalId, r.offerId ?? null, input.quantity);
     if (kids.length) db().prepare(`UPDATE listing_targets SET pushed_sig = ? WHERE product_id = ? AND account_id = ?`).run(stockSignature(p.id), p.id, a.id);
@@ -82,6 +82,14 @@ export async function publishTarget(productId: number, accountId: number): Promi
 
 /** Publishes a product to every selected, connected account. */
 export async function publishAll(productId: number) {
+  // Ticked accounts that are not live yet (not connected, or switched off) wait in a queue
+  // and are published by themselves when they go live.
+  db()
+    .prepare(
+      `UPDATE listing_targets SET queued = 1 WHERE product_id = ? AND (status IS NULL OR status != 'listed')
+       AND account_id IN (SELECT id FROM accounts WHERE channel IN ('ebay','etsy','amazon','tiktok') AND (connected = 0 OR active = 0))`,
+    )
+    .run(productId);
   const rows = db()
     .prepare(
       `SELECT t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id

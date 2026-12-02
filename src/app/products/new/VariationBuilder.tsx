@@ -1,0 +1,176 @@
+"use client";
+import { useMemo, useState, useTransition } from "react";
+import { VARIATION_TYPES } from "@/lib/basics";
+import { variantSku } from "@/lib/skuParts";
+import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
+import { readVariationsAction } from "@/app/variation-actions";
+
+type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string; touched: boolean };
+
+const NAMES: Record<string, string[]> = { size: ["Size"], colour: ["Colour"], size_colour: ["Colour", "Size"], pack: ["Pack size"], style: ["Style"], material: ["Material"] };
+const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+
+/** Variations are finished here, before anything else: typed in, or read by the AI from the link or a screenshot. */
+export function VariationBuilder({ code, supplierId }: { code: string; supplierId: string }) {
+  const [type, setType] = useState("");
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [otherName, setOtherName] = useState("");
+  const [names, setNames] = useState<string[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [base, setBase] = useState("");
+  const [shots, setShots] = useState<File[]>([]);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = useTransition();
+  const [bulkPrice, setBulkPrice] = useState("");
+  const [bulkQty, setBulkQty] = useState("");
+
+  const main = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
+  // With the supplier's SKU: main SKU + the supplier's code, sharing any overlap
+  // (SW-Spy-Ninja-CK25 + CK25-BLK-5/6 → SW-Spy-Ninja-CK25-BLK-5-6). Without it: main SKU + options.
+  const skuFor = (r: { options: Record<string, string>; supplier_sku: string }, ns: string[], m: string) => {
+    const sup = clean(r.supplier_sku);
+    if (!sup) return m ? variantSku(m, r.options, ns) : "";
+    if (!m) return code ? `${code}-${sup}` : sup;
+    const a = m.split("-");
+    const b = sup.split("-");
+    for (let k = Math.min(a.length, b.length); k > 0; k--) {
+      if (a.slice(-k).join("-").toUpperCase() === b.slice(0, k).join("-").toUpperCase()) return [...a, ...b.slice(k)].join("-");
+    }
+    return `${m}-${sup}`;
+  };
+
+  function rebuild(nextMain: string) {
+    setRows((rs) => rs.map((r) => (r.touched ? r : { ...r, sku: skuFor(r, names, nextMain) })));
+  }
+
+  function makeTable() {
+    const ns = type === "other" ? [otherName.trim() || "Option"] : NAMES[type] ?? [];
+    const lists = ns.map((n) => split(vals[n] ?? ""));
+    if (!ns.length || lists.some((l) => !l.length)) return setMsg({ ok: false, text: "Type the values first, e.g. S, M, L." });
+    let combos: Record<string, string>[] = [{}];
+    ns.forEach((n, i) => (combos = combos.flatMap((c) => lists[i].map((v) => ({ ...c, [n]: v })))));
+    if (combos.length > 100) return setMsg({ ok: false, text: "That makes more than 100 variations. Use fewer values." });
+    setNames(ns);
+    setRows(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: skuFor({ options: o, supplier_sku: "" }, ns, main), price: "", qty: "", touched: false })));
+    setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
+  }
+
+  function readWithAi() {
+    const form = document.querySelector("form") as HTMLFormElement | null;
+    const fd = new FormData();
+    const url = (form?.querySelector("input[name=source_url]") as HTMLInputElement | null)?.value ?? "";
+    fd.set("url", url);
+    fd.set("supplier_id", supplierId);
+    const page = (form?.querySelector("input[name=page_file]") as HTMLInputElement | null)?.files?.[0];
+    if (page) fd.set("page_file", page);
+    shots.forEach((s) => fd.append("var_images", s));
+    if (!url && !page && !shots.length) return setMsg({ ok: false, text: "Paste the supplier link above or upload a screenshot of the page first." });
+    setMsg(null);
+    start(async () => {
+      const r = await readVariationsAction(fd);
+      if (!r.ok) return setMsg({ ok: false, text: r.error });
+      const ns = r.read.options.map((o) => o.name);
+      const b = clean(r.read.product_words);
+      const m = b ? (r.code ? `${r.code}-${b}` : b) : "";
+      setBase(b);
+      setNames(ns);
+      const lower = ns.map((n) => n.toLowerCase());
+      setType(lower.includes("colour") || lower.includes("color") ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "");
+      const list = r.read.variants.length
+        ? r.read.variants.map((v, k) => {
+            const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
+            const row = { options: o, supplier_sku: v.supplier_sku ?? "" };
+            return { key: `a${k}`, ...row, sku: skuFor(row, ns, m), price: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", qty: "", touched: false };
+          })
+        : [];
+      setRows(list);
+      setMsg({ ok: true, text: `Found ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}${r.warning ?? ""}Check them below.` });
+    });
+  }
+
+  const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}) } : r)));
+  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, price, qty }) => ({ options, supplier_sku, sku, price, qty }))), [rows]);
+  const dupes = new Set(rows.map((r) => r.sku).filter((s, i, a) => s && a.indexOf(s) !== i));
+
+  return (
+    <fieldset className="box">
+      <legend>Variation (finish this first)</legend>
+      <input type="hidden" name="var_rows" value={rows.length ? payload : ""} />
+      <input type="hidden" name="var_base" value={main} />
+      <input type="hidden" name="var_type" value={type} />
+
+      <div className="var-ai stack">
+        <strong>Let the AI read them</strong>
+        <span className="hint">It reads the options, the supplier&apos;s SKU for each one and the prices from the link above, or from screenshots of the page.</span>
+        <div className="row">
+          <label className="button secondary" style={{ cursor: "pointer" }}>
+            Upload screenshots
+            <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { setShots([...shots, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = ""; }} />
+          </label>
+          {shots.map((s, i) => (
+            <span key={i} className="badge">{s.name} <button type="button" className="linklike" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button></span>
+          ))}
+          <button type="button" onClick={readWithAi} disabled={pending}>{pending ? "Reading..." : "Read variations with AI"}</button>
+        </div>
+      </div>
+
+      <label>
+        Or type them: does it come in options?
+        <select value={type} onChange={(e) => setType(e.target.value)}>
+          {VARIATION_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </label>
+      {type === "other" && <label>Option name<input value={otherName} onChange={(e) => setOtherName(e.target.value)} placeholder="e.g. Scent" /></label>}
+      {type && (
+        <div className="grid2">
+          {(type === "other" ? [otherName.trim() || "Option"] : NAMES[type] ?? []).map((n) => (
+            <label key={n}>
+              {n === "Size" ? "Sizes" : n === "Colour" ? "Colours" : `${n} values`}
+              <input value={vals[n] ?? ""} onChange={(e) => setVals({ ...vals, [n]: e.target.value })} placeholder={n === "Size" ? "e.g. 5-6 Years, 7-8 Years or S, M, L" : n === "Colour" ? "e.g. Black, Grey" : "Separate with commas"} />
+            </label>
+          ))}
+        </div>
+      )}
+      {type && <div><button type="button" className="secondary" onClick={makeTable}>{rows.length ? "Make the table again" : "Make the table"}</button></div>}
+      {msg && <p className={msg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{msg.text}</p>}
+
+      {rows.length > 0 && (
+        <>
+          <div className="grid2">
+            <label>
+              Main SKU (the listing)
+              <input value={main || base} onChange={(e) => { const v = e.target.value; setBase(v); const m = v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : ""; rebuild(m); }} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
+              <span className="hint">{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</span>
+            </label>
+            <div className="row" style={{ alignItems: "flex-end" }}>
+              <label style={{ flex: 1 }}>All prices<input value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="19.99 or +10%" /></label>
+              <button type="button" className="secondary" onClick={() => setRows((rs) => rs.map((r) => ({ ...r, price: applyPriceFormula(r.price, bulkPrice) ?? r.price })))}>Apply</button>
+              <label style={{ flex: 1 }}>All quantities<input value={bulkQty} onChange={(e) => setBulkQty(e.target.value)} placeholder="e.g. 5" /></label>
+              <button type="button" className="secondary" onClick={() => /^\d+$/.test(bulkQty) && setRows((rs) => rs.map((r) => ({ ...r, qty: bulkQty })))}>Apply</button>
+            </div>
+          </div>
+          <div className="table-scroll">
+            <table className="sku-table">
+              <thead><tr>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Price (£)</th><th>Quantity</th><th></th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key}>
+                    {names.map((n) => <td key={n}><input value={r.options[n] ?? ""} onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, options: { ...x.options, [n]: e.target.value } } : x)))} style={{ width: 100 }} /></td>)}
+                    <td><input value={r.supplier_sku} onChange={(e) => set(r.key, "supplier_sku", e.target.value)} style={{ width: 130 }} /></td>
+                    <td><input value={r.sku} onChange={(e) => set(r.key, "sku", e.target.value)} className={dupes.has(r.sku) ? "bad" : ""} style={{ minWidth: 260 }} /></td>
+                    <td><input value={r.price} onChange={(e) => set(r.key, "price", e.target.value)} inputMode="decimal" style={{ width: 80 }} /></td>
+                    <td><input value={r.qty} onChange={(e) => set(r.key, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
+                    <td><button type="button" className="linklike" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>Delete</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {dupes.size > 0 && <p className="warn" style={{ margin: 0 }}>Some SKUs are the same. Every SKU must be different.</p>}
+          <span className="hint">You can still change all of this on the next page before anything is listed.</span>
+        </>
+      )}
+    </fieldset>
+  );
+}

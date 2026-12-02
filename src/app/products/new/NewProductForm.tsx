@@ -6,7 +6,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { AccountPicker } from "@/components/AccountPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
-import { CONDITIONS, VARIATION_TYPES } from "@/lib/basics";
+import { CONDITIONS } from "@/lib/basics";
+import { VariationBuilder } from "./VariationBuilder";
 
 type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
 
@@ -38,7 +39,6 @@ function Weight({ name, defUnit }: { name: string; defUnit: string }) {
 export function NewProductForm({ suppliers, accounts, prompts, room }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; room: RoomGroup[] }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
-  const [varType, setVarType] = useState("");
   const sup = suppliers.find((x) => String(x.id) === supplierId);
   const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
   return (
@@ -85,6 +85,7 @@ export function NewProductForm({ suppliers, accounts, prompts, room }: { supplie
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>2. Product basics</h2>
         <p className="hint" style={{ margin: 0 }}>The same on every channel. The AI uses these as facts.</p>
+        <VariationBuilder code={short} supplierId={supplierId} />
         <div className="grid2">
           <label>
             Condition
@@ -124,23 +125,6 @@ export function NewProductForm({ suppliers, accounts, prompts, room }: { supplie
             </select>
           </label>
         </div>
-
-        <fieldset className="box">
-          <legend>Variation</legend>
-          <label>
-            Does it come in options?
-            <select name="var_type" value={varType} onChange={(e) => setVarType(e.target.value)}>
-              {VARIATION_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          {(varType === "size" || varType === "size_colour") && <label>Sizes<input name="var_sizes" placeholder="e.g. 5-6 Years, 7-8 Years, 9-10 Years or S, M, L" /></label>}
-          {(varType === "colour" || varType === "size_colour") && <label>Colours<input name="var_colours" placeholder="e.g. Black, Grey, Navy" /></label>}
-          {varType === "other" && <label>Option name<input name="var_name" placeholder="e.g. Scent" /></label>}
-          {["pack", "style", "material", "other"].includes(varType) && (
-            <label>Values<input name="var_values" placeholder={varType === "pack" ? "e.g. 1 pack, 2 pack, 3 pack" : "Separate with commas"} /></label>
-          )}
-          {varType && <span className="hint">One SKU is made for each combination. After the AI has written the listings you set each one&apos;s EAN, quantity and price in the SKU table.</span>}
-        </fieldset>
 
         <fieldset className="box">
           <legend>Shipping &amp; compliance</legend>

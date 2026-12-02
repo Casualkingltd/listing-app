@@ -78,11 +78,11 @@ export function listAccounts(activeOnly = false): Account[] {
     .all() as Account[];
 }
 
-export type Target = { account_id: number; status: string; error: string | null; external_id: string | null; published_at: string | null };
+export type Target = { account_id: number; status: string; error: string | null; external_id: string | null; published_at: string | null; queued?: number };
 
 export function getTargets(productId: number): Record<number, Target> {
   const rows = db()
-    .prepare(`SELECT account_id, status, error, external_id, published_at FROM listing_targets WHERE product_id = ?`)
+    .prepare(`SELECT account_id, status, error, external_id, published_at, queued FROM listing_targets WHERE product_id = ?`)
     .all(productId) as Target[];
   return Object.fromEntries(rows.map((r) => [r.account_id, r]));
 }

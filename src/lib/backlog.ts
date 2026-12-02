@@ -121,6 +121,17 @@ export async function backlogTick() {
   if (busy) return;
   busy = true;
   try {
+    // Listings you asked for while the account was not live yet.
+    const queued = db()
+      .prepare(
+        `SELECT t.product_id, t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id JOIN products p ON p.id = t.product_id
+         WHERE t.queued = 1 AND a.connected = 1 AND a.active = 1 AND p.sku_ok = 1 AND (t.status IS NULL OR t.status NOT IN ('listed','error')) LIMIT 5`,
+      )
+      .all() as { product_id: number; account_id: number }[];
+    for (const q of queued) {
+      const { publishTarget } = await import("./connectors");
+      await publishTarget(q.product_id, q.account_id).catch(() => db().prepare(`UPDATE listing_targets SET queued = 0 WHERE product_id = ? AND account_id = ?`).run(q.product_id, q.account_id));
+    }
     const accounts = db().prepare(`SELECT id FROM accounts WHERE connected = 1 AND active = 1`).all() as { id: number }[];
     for (const a of accounts) {
       if ((getAccountSettings(a.id) as Record<string, string>).auto_backlog !== "1") continue;
