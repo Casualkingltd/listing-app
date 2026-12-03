@@ -4,6 +4,7 @@ import { VARIATION_TYPES } from "@/lib/basics";
 import { variantSku } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
+import { wasFormSent } from "@/components/FormMemory";
 
 type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean };
 
@@ -24,6 +25,30 @@ export function VariationBuilder({ code, supplierId, sellPrice }: { code: string
   const [pending, start] = useTransition();
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
+  // Keep the table when leaving the page and coming back (cleared once the product is created).
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    try {
+      if (!wasFormSent("addproduct")) {
+        const s = JSON.parse(localStorage.getItem("form:addproduct:variations") || "null");
+        if (s) {
+          setType(s.type ?? "");
+          setVals(s.vals ?? {});
+          setOtherName(s.otherName ?? "");
+          setNames(s.names ?? []);
+          setRows(s.rows ?? []);
+          setBase(s.base ?? "");
+        }
+      }
+    } catch {}
+    setLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    try {
+      localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base }));
+    } catch {}
+  }, [loaded, type, vals, otherName, names, rows, base]);
   // Prices follow the selling price above until changed on a row.
   useEffect(() => {
     setRows((rs) => rs.map((r) => (r.priceSet ? r : { ...r, price: sellPrice })));

@@ -6,6 +6,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { AccountPicker } from "@/components/AccountPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
+import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
+import { useEffect } from "react";
 import { CONDITIONS } from "@/lib/basics";
 import { VariationBuilder } from "./VariationBuilder";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
@@ -42,10 +44,14 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
+  // Sending failed (the page stayed): keep what was typed for next time.
+  useEffect(() => {
+    if (state?.error) formNotSent("addproduct");
+  }, [state]);
   const sup = suppliers.find((x) => String(x.id) === supplierId);
   const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
   return (
-    <form action={action} className="stack add-product">
+    <form action={action} className="stack add-product" onSubmit={() => markFormSent("addproduct")}>
       {state?.error && <p className="warn">{state.error}</p>}
 
       <div className="card stack">
@@ -174,8 +180,10 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
 
       <div className="row">
         <SubmitButton pending="Writing listings... this takes about a minute">Create listings with AI</SubmitButton>
+        <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); window.location.reload(); }}>Clear the form</button>
         <span className="hint">Next: approve the SKUs, prices and stock, check each channel, then list. Postage and returns come from each account&apos;s Default settings.</span>
       </div>
+      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations"]} skip={["prompt_category_text"]} />
     </form>
   );
 }

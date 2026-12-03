@@ -356,3 +356,20 @@ export async function deleteOrderGroupAction(f: FormData) {
   deleteOrderGroup(Number(f.get("id")));
   redirect("/orders");
 }
+
+/** The defaults table on Selling accounts: brand and policies for every account at once. */
+export async function saveAllDefaultsAction(f: FormData) {
+  await requireUser();
+  const keys = ["brand", "postage_policy", "returns_policy", "payment_policy", "item_location"];
+  const ids = f.getAll("account_id").map(Number).filter(Boolean);
+  for (const id of ids) {
+    const prev = JSON.parse((db().prepare(`SELECT defaults FROM accounts WHERE id = ?`).get(id) as { defaults: string | null } | undefined)?.defaults || "{}") as Record<string, string>;
+    for (const k of keys) {
+      const v = String(f.get(`${k}_${id}`) ?? "").trim();
+      if (v) prev[k] = v;
+      else delete prev[k];
+    }
+    db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(prev), id);
+  }
+  redirect(`/accounts?saved=defaults#defaults`);
+}

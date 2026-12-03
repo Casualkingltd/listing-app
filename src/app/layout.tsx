@@ -8,7 +8,7 @@ import { currentUser } from "@/lib/users";
 import { Sidebar } from "@/components/Sidebar";
 import { orderGroups } from "@/lib/orderGroups";
 
-export const metadata = { title: "Listing App" };
+export const metadata = { title: "ListFlow" };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const user = await currentUser();

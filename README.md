@@ -1,4 +1,4 @@
-# Listing App
+# ListFlow
 
 A private web app for listing products on many marketplace accounts (eBay, Amazon, Etsy, TikTok Shop, OnBuy, Temu and others) and running the daily stock and purchase-order workflow.
 

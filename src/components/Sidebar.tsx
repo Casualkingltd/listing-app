@@ -18,7 +18,7 @@ export function Sidebar({ userName, logout, groups = [] }: { userName: string; l
   const active = (href: string) => (href === "/" ? path === "/" || (path.startsWith("/products/") && path !== "/products/new") : path === href || path.startsWith(href + "/"));
   return (
     <aside className="sidebar">
-      <Link href="/" className="brand"><span className="logo">LA</span> Listing App</Link>
+      <Link href="/" className="brand"><span className="logo">LF</span> ListFlow</Link>
       <nav>
         {SECTIONS.map((s) => (
           <div key={s.title} className="nav-section">

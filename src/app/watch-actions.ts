@@ -73,8 +73,8 @@ export async function testAlertAction(f: FormData) {
   if (!to) back(`error=${encodeURIComponent("Fill in the email address or WhatsApp number first.")}`);
   let q = "";
   try {
-    if (how === "whatsapp") await sendWhatsApp(to, "Test from your Listing App: Watch List alerts will arrive here.");
-    else await sendEmail({ to, subject: "Test: Watch List alerts", html: "<p>Watch List alerts from your Listing App will arrive here.</p>", text: "Watch List alerts from your Listing App will arrive here." });
+    if (how === "whatsapp") await sendWhatsApp(to, "Test from your ListFlow: Watch List alerts will arrive here.");
+    else await sendEmail({ to, subject: "Test: Watch List alerts", html: "<p>Watch List alerts from your ListFlow will arrive here.</p>", text: "Watch List alerts from your ListFlow will arrive here." });
     q = `msg=${encodeURIComponent(`Test ${how === "whatsapp" ? "WhatsApp" : "email"} sent to ${to}.`)}`;
   } catch (e) {
     q = `error=${encodeURIComponent(msgOf(e))}`;

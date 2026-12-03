@@ -25,6 +25,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const firstRun = userCount() === 0;
   return (
     <div className="card narrow">
+      <p className="login-brand"><span className="logo">LF</span> ListFlow</p>
       <h1>{firstRun ? "Set up your login" : "Sign in"}</h1>
       {error && <p className="error">{ERRORS[error] ?? ERRORS["1"]}</p>}
       {msg && <p className="error">{msg}</p>}

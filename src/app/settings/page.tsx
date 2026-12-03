@@ -48,7 +48,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <label>
               Brand for Amazon (GTIN exemption)
               <input name="amazon_brand" defaultValue={s.amazon_brand} placeholder="The brand name Amazon approved" />
-              <span className="hint">Used as the brand on every listing on all your Amazon accounts, with no EAN needed.</span>
+              <span className="hint">Used on Amazon accounts that have no brand of their own (Selling accounts → Default settings), with no EAN needed.</span>
             </label>
             <label>
               EAN on other channels when a product has none

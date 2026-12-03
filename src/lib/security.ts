@@ -123,7 +123,7 @@ export function checkTotp(secretB32: string, code: string, notStep?: number | nu
   return null;
 }
 
-export function otpauthUrl(secret: string, username: string, issuer = "Listing App") {
+export function otpauthUrl(secret: string, username: string, issuer = "ListFlow") {
   return `otpauth://totp/${encodeURIComponent(`${issuer}:${username}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
 

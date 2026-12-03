@@ -5,11 +5,15 @@ import { listCustomChannels } from "@/lib/prompts";
 import { deleteAccount, saveAccount } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { backlogCounts } from "@/lib/backlog";
+import { getAccountSettings } from "@/lib/accountSettings";
+import { getSettings } from "@/lib/settings";
+import { saveAllDefaultsAction } from "@/app/workflow-actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
+export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
+  const { error, saved } = await searchParams;
+  const amazonBrand = getSettings().amazon_brand;
   const accounts = listAccounts();
   const waiting = backlogCounts();
   const users = listUsers();
@@ -56,6 +60,40 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
           </tbody>
         </table>
       )}
+      {accounts.length > 0 && (
+        <form action={saveAllDefaultsAction} className="card stack" id="defaults">
+          <h2 style={{ marginTop: 0 }}>Default settings for each account</h2>
+          <p className="hint" style={{ margin: 0 }}>Set once, used for every listing on that account until you change it. More settings (price markup, title, description header and footer) are under each account&apos;s Settings.</p>
+          {saved === "defaults" && <p className="ok" style={{ margin: 0 }}>Saved.</p>}
+          {[...new Set(accounts.map((a) => a.channel))].map((ch) => (
+            <div key={ch} className="table-scroll">
+              <table className="defaults-table">
+                <thead>
+                  <tr><th style={{ width: 180 }}>{marketplaceLabel(ch)}</th><th>Brand</th><th>Postage policy</th><th>Returns policy</th><th>Payment policy</th><th>Item location</th></tr>
+                </thead>
+                <tbody>
+                  {accounts.filter((a) => a.channel === ch).map((a) => {
+                    const s = getAccountSettings(a.id);
+                    return (
+                      <tr key={a.id}>
+                        <td><input type="hidden" name="account_id" value={a.id} /><strong>{a.name}</strong>{!a.active && <div className="hint">Not live</div>}</td>
+                        <td><input name={`brand_${a.id}`} defaultValue={s.brand ?? ""} placeholder={ch === "amazon" ? amazonBrand || "GTIN exemption brand" : "e.g. Unbranded"} /></td>
+                        <td><input name={`postage_policy_${a.id}`} defaultValue={s.postage_policy ?? ""} placeholder="e.g. Free postage" /></td>
+                        <td><input name={`returns_policy_${a.id}`} defaultValue={s.returns_policy ?? ""} placeholder="e.g. 30 days free returns" /></td>
+                        <td><input name={`payment_policy_${a.id}`} defaultValue={s.payment_policy ?? ""} placeholder="optional" /></td>
+                        <td><input name={`item_location_${a.id}`} defaultValue={s.item_location ?? ""} placeholder="Town, postcode" /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          <p className="hint" style={{ margin: 0 }}>eBay: type the policy names exactly as they are in your eBay account (Business policies). Amazon: the brand should be the one your GTIN exemption is for{amazonBrand ? `; empty uses ${amazonBrand} from Settings` : ""}.</p>
+          <div><SubmitButton pending="Saving...">Save default settings</SubmitButton></div>
+        </form>
+      )}
+
       <h2>Add an account</h2>
       <form action={saveAccount} className="card stack">
         <div className="grid2">

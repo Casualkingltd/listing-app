@@ -36,7 +36,7 @@ export default async function VerifyPage({ searchParams }: { searchParams: Promi
           </div>
         </div>
       ) : (
-        <p className="muted">Open your authenticator app and type the 6-digit code for Listing App.</p>
+        <p className="muted">Open your authenticator app and type the 6-digit code for ListFlow (it may still show as Listing App if you set it up before the new name).</p>
       )}
       <form action={verifyCode} className="stack">
         <label>6-digit code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} autoFocus required /></label>
