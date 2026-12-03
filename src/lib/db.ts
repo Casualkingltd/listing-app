@@ -339,6 +339,44 @@ const MIGRATIONS: string[] = [
    CREATE INDEX room_photos_group ON room_photos(group_id);`,
   // Listings asked for on an account that is not live yet: published when it goes live.
   `ALTER TABLE listing_targets ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;`,
+  // Competitor price watch: rules per SKU, competitor links, prices seen and changes made.
+  `CREATE TABLE price_rules (
+     product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+     mode TEXT NOT NULL DEFAULT 'suggest',        -- 'auto' or 'suggest'
+     floor_price REAL,
+     ceiling_price REAL,
+     beat_by REAL NOT NULL DEFAULT 0.01,
+     beat_unit TEXT NOT NULL DEFAULT 'gbp',      -- 'gbp' or 'pct'
+     match_postage INTEGER NOT NULL DEFAULT 1,   -- compare price + postage
+     every_hours INTEGER NOT NULL DEFAULT 6,
+     last_run TEXT,
+     last_note TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE competitors (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     url TEXT NOT NULL,
+     label TEXT,
+     price REAL,
+     postage REAL,
+     manual INTEGER NOT NULL DEFAULT 0,
+     active INTEGER NOT NULL DEFAULT 1,
+     checked_at TEXT,
+     error TEXT
+   );
+   CREATE INDEX competitors_product ON competitors(product_id);
+   CREATE TABLE price_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     competitor_id INTEGER,
+     kind TEXT NOT NULL,                         -- 'seen' (competitor price) or 'ours' (our price changed)
+     old_price REAL,
+     new_price REAL,
+     note TEXT,
+     at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX price_log_product ON price_log(product_id, at);`,
 ];
 
 function migrate(db: Database.Database) {

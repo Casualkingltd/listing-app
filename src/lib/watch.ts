@@ -113,7 +113,7 @@ export async function assertPublic(url: string) {
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
-async function get(url: string, accept = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8") {
+export async function get(url: string, accept = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8") {
   let current = url;
   for (let hop = 0; hop < 5; hop++) {
     await assertPublic(current);
