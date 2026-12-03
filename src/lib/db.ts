@@ -377,6 +377,8 @@ const MIGRATIONS: string[] = [
      at TEXT NOT NULL DEFAULT (datetime('now'))
    );
    CREATE INDEX price_log_product ON price_log(product_id, at);`,
+  // The SKU prefix a listing was published with, so stock updates reach the same SKU if the prefix changes later.
+  `ALTER TABLE listing_targets ADD COLUMN sku_prefix TEXT`,
 ];
 
 function migrate(db: Database.Database) {

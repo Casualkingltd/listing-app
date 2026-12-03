@@ -109,7 +109,10 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
         <div className="grid2">
           <label>
             Condition
-            <select name="b_condition" defaultValue="New">{CONDITIONS.map((c) => <option key={c}>{c}</option>)}</select>
+            <select name="b_condition" defaultValue="">
+              <option value="">Account default</option>
+              {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+            </select>
           </label>
           <label>Material<input name="b_material" placeholder="e.g. 80% cotton, 20% polyester" /></label>
           <label>
@@ -140,7 +143,8 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
           </label>
           <label>
             Handling time
-            <select name="b_handling_days" defaultValue="1">
+            <select name="b_handling_days" defaultValue="">
+              <option value="">Account default</option>
               {["0", "1", "2", "3", "5", "10"].map((d) => <option key={d} value={d}>{d === "0" ? "Same day" : `${d} working day${d === "1" ? "" : "s"}`}</option>)}
             </select>
           </label>

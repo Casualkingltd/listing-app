@@ -240,7 +240,7 @@ export default async function AccountSettingsPage({
       <p className="muted">Settings for this channel only, used for every product listed on this account. Condition and handling time are set on each product under Add product, because they are the same on every channel.</p>
       <form action={saveAccountSettingsAction} className="card stack">
         <input type="hidden" name="id" value={a.id} />
-        <AccountSettingsFields values={getAccountSettings(a.id)} channelOnly />
+        <AccountSettingsFields values={getAccountSettings(a.id)} channel={a.channel} />
         <div><SubmitButton pending="Saving...">Save default settings</SubmitButton></div>
       </form>
     </>

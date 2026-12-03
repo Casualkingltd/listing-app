@@ -137,7 +137,9 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
     generic_keyword: v(String(l.search_terms ?? "")),
     condition_type: [{ value: /used/i.test(String(p.extra.Condition)) ? "used_good" : "new_new", marketplace_id: mp }],
     purchasable_offer: [{ currency: mk.currency, marketplace_id: mp, our_price: [{ schedule: [{ value_with_tax: p.price }] }] }],
-    fulfillment_availability: [{ fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, p.quantity) }],
+    // FBA: Amazon holds and counts the stock; merchant-fulfilled: we send the count.
+    fulfillment_availability: [p.extra.Fulfilment === "FBA" ? { fulfillment_channel_code: "AMAZON_EU" } : { fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, p.quantity) }],
+    ...(p.extra.Manufacturer ? { manufacturer: v(String(p.extra.Manufacturer)) } : {}),
     // A real barcode typed on the product is sent; otherwise the brand's GTIN exemption is used.
     ...(realEan(p.ean ?? (master.gtin as string | null))
       ? { externally_assigned_product_identifier: [{ type: "ean", value: String(p.ean ?? master.gtin).replace(/\s/g, ""), marketplace_id: mp }] }

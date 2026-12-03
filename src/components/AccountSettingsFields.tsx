@@ -1,9 +1,10 @@
-import { ACCOUNT_FIELDS as ALL_FIELDS, PRODUCT_LEVEL_KEYS, type AccountSettings } from "@/lib/accountSettings";
+import { ACCOUNT_FIELDS as ALL_FIELDS, type AccountSettings } from "@/lib/accountSettings";
 
 /** The settings inputs. `placeholder` shows the account default when editing one product. */
-export function AccountSettingsFields({ values, placeholder, channelOnly }: { values: AccountSettings; placeholder?: AccountSettings; channelOnly?: boolean }) {
-  // On an account's own page, details typed once on Add product (same for every channel) are not shown.
-  const ACCOUNT_FIELDS = channelOnly ? ALL_FIELDS.filter((f) => !(PRODUCT_LEVEL_KEYS as readonly string[]).includes(f.key)) : ALL_FIELDS;
+export function AccountSettingsFields({ values, placeholder, channel }: { values: AccountSettings; placeholder?: AccountSettings; channel?: string }) {
+  // Amazon-only and eBay-only settings are shown only on those accounts.
+  // SKU prefix and stock buffer are whole-account settings, so not changed for one product.
+  const ACCOUNT_FIELDS = ALL_FIELDS.filter((f) => (!("channel" in f) || !channel || f.channel === channel) && !(placeholder && ["sku_prefix", "stock_buffer"].includes(f.key)));
   const long = ACCOUNT_FIELDS.filter((f) => "type" in f && f.type === "textarea");
   const short = ACCOUNT_FIELDS.filter((f) => !("type" in f && f.type === "textarea"));
   return (
@@ -24,7 +25,7 @@ export function AccountSettingsFields({ values, placeholder, channelOnly }: { va
               <label key={f.key}>
                 {f.label}
                 <select name={f.key} defaultValue={v}>
-                  {f.options.map((o) => <option key={o} value={o}>{o || (ph ? `Account default (${ph})` : "No rounding")}</option>)}
+                  {f.options.map((o) => <option key={o} value={o}>{o || (ph ? `Account default (${ph})` : f.key === "price_ending" ? "No rounding" : "Not set")}</option>)}
                 </select>
                 {"hint" in f && <span className="hint">{f.hint}</span>}
               </label>

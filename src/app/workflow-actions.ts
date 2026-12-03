@@ -1,5 +1,6 @@
 "use server";
 
+import { TABLE_KEYS } from "@/lib/accountSettings";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -360,11 +361,12 @@ export async function deleteOrderGroupAction(f: FormData) {
 /** The defaults table on Selling accounts: brand and policies for every account at once. */
 export async function saveAllDefaultsAction(f: FormData) {
   await requireUser();
-  const keys = ["brand", "postage_policy", "returns_policy", "payment_policy", "item_location"];
+  const keys = TABLE_KEYS as readonly string[];
   const ids = f.getAll("account_id").map(Number).filter(Boolean);
   for (const id of ids) {
     const prev = JSON.parse((db().prepare(`SELECT defaults FROM accounts WHERE id = ?`).get(id) as { defaults: string | null } | undefined)?.defaults || "{}") as Record<string, string>;
     for (const k of keys) {
+      if (!f.has(`${k}_${id}`)) continue; // not shown for this marketplace
       const v = String(f.get(`${k}_${id}`) ?? "").trim();
       if (v) prev[k] = v;
       else delete prev[k];

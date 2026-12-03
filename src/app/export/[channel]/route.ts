@@ -4,7 +4,7 @@ import { toCsv } from "@/lib/csv";
 import { imagesForChannel } from "@/lib/products";
 import { eanFor, realEan } from "@/lib/skus";
 import { listVariants, variantLabel } from "@/lib/variants";
-import { applyPrice, getAccountSettings, listingForAccount } from "@/lib/accountSettings";
+import { accountSku, applyPrice, bufferedQty, getAccountSettings, listingForAccount } from "@/lib/accountSettings";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +47,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
       // Apply this account's default settings and the product's changes for it
       const a = listingForAccount({ accountId: account, accountChannel: acc.channel, productId: r.product_id, sellPrice: r.sell_price, masterBrand: master.brand ?? null, listing: data });
       data = a.listing;
-      row = { SKU: r.sku, Quantity: Math.max(0, r.stock_qty), EAN: ean, MPN: master.mpn ?? "", Status: r.status, ...a.extra };
+      const acs = getAccountSettings(account);
+      row = { SKU: accountSku(r.sku, acs.sku_prefix), Quantity: bufferedQty(r.stock_qty, acs), EAN: ean, MPN: master.mpn ?? "", Status: r.status, ...a.extra };
     }
     for (const [k, v] of Object.entries(data)) {
       if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && "name" in x)) {
@@ -67,13 +68,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
       { ...row, "Parent / child": "Parent", Quantity: "" },
       ...kids.map((k) => ({
         ...row,
-        SKU: k.sku,
-        "Parent SKU": r.sku,
+        SKU: account ? accountSku(k.sku, getAccountSettings(account).sku_prefix) : k.sku,
+        "Parent SKU": row.SKU,
         "Parent / child": "Child",
         Variation: variantLabel(k.options),
         ...Object.fromEntries(Object.entries(k.options).map(([n, v]) => [`Variation: ${n}`, v])),
         Price: k.sell_price == null ? row.Price ?? "" : account ? applyPrice(k.sell_price, getAccountSettings(account))?.toFixed(2) ?? "" : k.sell_price,
-        Quantity: Math.max(0, k.stock_qty),
+        Quantity: account ? bufferedQty(k.stock_qty, getAccountSettings(account)) : Math.max(0, k.stock_qty),
         "Supplier code": k.supplier_sku ?? "",
       })),
     ];

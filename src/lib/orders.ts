@@ -272,8 +272,19 @@ export function insertOrder(o: NormalOrder, accountId: number | null): { added: 
       );
     const orderId = Number(r.lastInsertRowid);
     const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
+    // SKU prefixes used on this account (its setting, and any a listing was published with): an order for A2-SW-Hoodie matches SW-Hoodie.
+    const prefixes = accountId == null ? [] : skuPrefixes(accountId);
+    const match = (sku: string) => {
+      const hit = findProduct.get(sku) as { id: number } | undefined;
+      if (hit) return hit;
+      for (const pre of prefixes) if (sku.toUpperCase().startsWith(pre.toUpperCase())) {
+        const h = findProduct.get(sku.slice(pre.length)) as { id: number } | undefined;
+        if (h) return h;
+      }
+      return undefined;
+    };
     for (const it of o.items) {
-      const p = it.sku ? (findProduct.get(it.sku) as { id: number } | undefined) : undefined;
+      const p = it.sku ? match(it.sku) : undefined;
       d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price, external_line_id) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
         orderId, p?.id ?? null, it.sku ?? null, it.title ?? null, it.qty, it.price ?? null, it.external_line_id ?? null,
       );
@@ -282,4 +293,12 @@ export function insertOrder(o: NormalOrder, accountId: number | null): { added: 
     }
   })();
   return { added: true, unknown };
+}
+
+function skuPrefixes(accountId: number): string[] {
+  const d = db();
+  const own = (d.prepare(`SELECT defaults FROM accounts WHERE id = ?`).get(accountId) as { defaults: string | null } | undefined)?.defaults;
+  const cur = own ? (JSON.parse(own) as { sku_prefix?: string }).sku_prefix?.trim() : "";
+  const used = (d.prepare(`SELECT DISTINCT sku_prefix FROM listing_targets WHERE account_id = ? AND sku_prefix IS NOT NULL AND sku_prefix != ''`).all(accountId) as { sku_prefix: string }[]).map((r) => r.sku_prefix);
+  return [...new Set([cur, ...used].filter(Boolean) as string[])];
 }

@@ -1,7 +1,7 @@
 import { db, type Account } from "../db";
 import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
-import { applyPrice, getAccountSettings, listingForAccount } from "../accountSettings";
+import { accountSku, applyPrice, bufferedQty, getAccountSettings, isFba, listingForAccount } from "../accountSettings";
 import { listVariants, stockSignature } from "../variants";
 import { insertOrder, type NormalOrder } from "../orders";
 import { getSettings } from "../settings";
@@ -32,19 +32,21 @@ export async function publishTarget(productId: number, accountId: number): Promi
   const l = getListings(p.id)[listingKeyFor(a.channel)];
   if (!l) throw new Error("No listing written for this marketplace yet.");
   if (l.status !== "approved") throw new Error("Approve the listing for this marketplace first.");
-  const t = db().prepare(`SELECT external_id, offer_id FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(p.id, a.id) as
-    | { external_id: string | null; offer_id: string | null }
+  const t = db().prepare(`SELECT external_id, offer_id, sku_prefix, status FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(p.id, a.id) as
+    | { external_id: string | null; offer_id: string | null; sku_prefix: string | null; status: string | null }
     | undefined;
   const applied = listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed });
   const base = appUrl();
   const kids = listVariants(p.id);
   if (kids.length && a.channel !== "ebay" && a.channel !== "tiktok") throw new Error(`This product has variations. Direct publishing of variations works for eBay and TikTok now; for ${a.channel === "etsy" ? "Etsy" : "Amazon"} use Export for the moment.`);
   const accSettings = getAccountSettings(a.id);
+  // A listing keeps the SKU prefix it was first published with; new listings use the account's current one.
+  const prefix = t?.status === "listed" && t.sku_prefix != null ? t.sku_prefix : accSettings.sku_prefix ?? "";
   const input: PublishInput = {
     accountId: a.id,
     productId: p.id,
-    sku: p.sku,
-    quantity: Math.max(0, p.stock_qty),
+    sku: accountSku(p.sku, prefix),
+    quantity: bufferedQty(p.stock_qty, accSettings),
     price: applied.extra.Price === "" ? null : Number(applied.extra.Price),
     listing: applied.listing,
     extra: applied.extra,
@@ -55,7 +57,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     weightG: p.weight_g,
     ean: p.ean ?? null,
     variants: kids.map((k) => ({
-      sku: k.sku, quantity: Math.max(0, k.stock_qty), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
+      sku: accountSku(k.sku, prefix), quantity: bufferedQty(k.stock_qty, accSettings), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
       imageUrl: k.image ? `${base}/files/${listingKeyFor(a.channel)}/${k.image}` : null,
     })),
   };
@@ -66,7 +68,8 @@ export async function publishTarget(productId: number, accountId: number): Promi
         `INSERT INTO listing_targets (product_id, account_id, status, external_id, offer_id, error, published_at, pushed_qty) VALUES (?, ?, 'listed', ?, ?, NULL, datetime('now'), ?)
          ON CONFLICT(product_id, account_id) DO UPDATE SET status = 'listed', external_id = excluded.external_id, offer_id = excluded.offer_id, error = NULL, published_at = excluded.published_at, pushed_qty = excluded.pushed_qty, queued = 0`,
       )
-      .run(p.id, a.id, r.externalId, r.offerId ?? null, input.quantity);
+      .run(p.id, a.id, r.externalId, r.offerId ?? null, Math.max(0, p.stock_qty));
+    db().prepare(`UPDATE listing_targets SET sku_prefix = ? WHERE product_id = ? AND account_id = ?`).run(prefix, p.id, a.id);
     if (kids.length) db().prepare(`UPDATE listing_targets SET pushed_sig = ? WHERE product_id = ? AND account_id = ?`).run(stockSignature(p.id), p.id, a.id);
     log(a.id, "publish", `Listed ${p.sku}`);
     return r;
@@ -115,26 +118,28 @@ export async function pushStock(accountId: number) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account;
   const rows = db()
     .prepare(
-      `SELECT t.product_id, t.external_id, t.offer_id, p.sku, p.stock_qty, p.sell_price FROM listing_targets t JOIN products p ON p.id = t.product_id
+      `SELECT t.product_id, t.external_id, t.offer_id, t.sku_prefix, p.sku, p.stock_qty, p.sell_price FROM listing_targets t JOIN products p ON p.id = t.product_id
        WHERE t.account_id = ? AND t.status = 'listed' AND (t.pushed_qty IS NULL OR t.pushed_qty != MAX(p.stock_qty, 0))`,
     )
-    .all(accountId) as { product_id: number; external_id: string; offer_id: string | null; sku: string; stock_qty: number; sell_price: number | null }[];
+    .all(accountId) as { product_id: number; external_id: string; offer_id: string | null; sku_prefix: string | null; sku: string; stock_qty: number; sell_price: number | null }[];
   // Products with variations: send each variation's stock when any of them changed.
   const groups = (db()
-    .prepare(`SELECT t.product_id, t.pushed_sig, t.external_id, t.offer_id FROM listing_targets t WHERE t.account_id = ? AND t.status = 'listed' AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = t.product_id)`)
-    .all(accountId) as { product_id: number; pushed_sig: string | null; external_id: string | null; offer_id: string | null }[])
+    .prepare(`SELECT t.product_id, t.pushed_sig, t.external_id, t.offer_id, t.sku_prefix FROM listing_targets t WHERE t.account_id = ? AND t.status = 'listed' AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = t.product_id)`)
+    .all(accountId) as { product_id: number; pushed_sig: string | null; external_id: string | null; offer_id: string | null; sku_prefix: string | null }[])
     .map((g) => ({ ...g, sig: stockSignature(g.product_id) }))
     .filter((g) => g.sig !== g.pushed_sig);
   const groupIds = new Set(groups.map((g) => g.product_id));
   const singles = rows.filter((r) => !groupIds.has(r.product_id) && !listVariants(r.product_id).length);
   if (!singles.length && !groups.length) return 0;
+  const acc = getAccountSettings(accountId);
   const items = [
-    ...singles.map((r) => ({ sku: r.sku, quantity: Math.max(0, r.stock_qty), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
-    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: v.sku, quantity: Math.max(0, v.stock_qty), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" ? g.external_id ?? "" : "", productType: null }))),
+    ...singles.map((r) => ({ sku: accountSku(r.sku, r.sku_prefix), quantity: bufferedQty(r.stock_qty, acc), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(v.stock_qty, acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" ? g.external_id ?? "" : "", productType: null }))),
   ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
   else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);
-  else if (a.channel === "amazon") await amazonUpdateStock(accountId, items);
+  // FBA: Amazon holds the stock and counts it, so nothing is sent.
+  else if (a.channel === "amazon" && !isFba(acc)) await amazonUpdateStock(accountId, items);
   else if (a.channel === "tiktok") await tiktokUpdateStock(accountId, items);
   const upd = db().prepare(`UPDATE listing_targets SET pushed_qty = ? WHERE product_id = ? AND account_id = ?`);
   for (const r of singles) upd.run(Math.max(0, r.stock_qty), r.product_id, accountId);

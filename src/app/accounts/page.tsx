@@ -5,7 +5,8 @@ import { listCustomChannels } from "@/lib/prompts";
 import { deleteAccount, saveAccount } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { backlogCounts } from "@/lib/backlog";
-import { getAccountSettings } from "@/lib/accountSettings";
+import { fieldApplies, fieldFor, getAccountSettings, TABLE_KEYS } from "@/lib/accountSettings";
+import { CONDITIONS } from "@/lib/basics";
 import { getSettings } from "@/lib/settings";
 import { saveAllDefaultsAction } from "@/app/workflow-actions";
 
@@ -63,32 +64,51 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       {accounts.length > 0 && (
         <form action={saveAllDefaultsAction} className="card stack" id="defaults">
           <h2 style={{ marginTop: 0 }}>Default settings for each account</h2>
-          <p className="hint" style={{ margin: 0 }}>Set once, used for every listing on that account until you change it. More settings (price markup, title, description header and footer) are under each account&apos;s Settings.</p>
+          <p className="hint" style={{ margin: 0 }}>Set once, used for every listing on that account until you change it. Price adjustment is a % markup and/or a £ amount added. A few more (title start and end, description header, price ending) are under each account&apos;s Settings. A condition or handling time picked on Add product beats these.</p>
           {saved === "defaults" && <p className="ok" style={{ margin: 0 }}>Saved.</p>}
-          {[...new Set(accounts.map((a) => a.channel))].map((ch) => (
-            <div key={ch} className="table-scroll">
-              <table className="defaults-table">
-                <thead>
-                  <tr><th style={{ width: 180 }}>{marketplaceLabel(ch)}</th><th>Brand</th><th>Postage policy</th><th>Returns policy</th><th>Payment policy</th><th>Item location</th></tr>
-                </thead>
-                <tbody>
-                  {accounts.filter((a) => a.channel === ch).map((a) => {
-                    const s = getAccountSettings(a.id);
-                    return (
-                      <tr key={a.id}>
-                        <td><input type="hidden" name="account_id" value={a.id} /><strong>{a.name}</strong>{!a.active && <div className="hint">Not live</div>}</td>
-                        <td><input name={`brand_${a.id}`} defaultValue={s.brand ?? ""} placeholder={ch === "amazon" ? amazonBrand || "GTIN exemption brand" : "e.g. Unbranded"} /></td>
-                        <td><input name={`postage_policy_${a.id}`} defaultValue={s.postage_policy ?? ""} placeholder="e.g. Free postage" /></td>
-                        <td><input name={`returns_policy_${a.id}`} defaultValue={s.returns_policy ?? ""} placeholder="e.g. 30 days free returns" /></td>
-                        <td><input name={`payment_policy_${a.id}`} defaultValue={s.payment_policy ?? ""} placeholder="optional" /></td>
-                        <td><input name={`item_location_${a.id}`} defaultValue={s.item_location ?? ""} placeholder="Town, postcode" /></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ))}
+          {[...new Set(accounts.map((a) => a.channel))].map((ch) => {
+            const accs = accounts.filter((a) => a.channel === ch);
+            const sets = new Map(accs.map((a) => [a.id, getAccountSettings(a.id)]));
+            return (
+              <details key={ch} className="defaults-group" open={accs.length > 0 && ch === [...new Set(accounts.map((x) => x.channel))][0]}>
+                <summary><strong>{marketplaceLabel(ch)}</strong> <span className="muted">({accs.map((a) => a.name).join(", ")})</span></summary>
+                <div className="table-scroll">
+                <table className="defaults-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 200 }}>{marketplaceLabel(ch)}</th>
+                      {accs.map((a) => (
+                        <th key={a.id}><input type="hidden" name="account_id" value={a.id} />{a.name}{!a.active && <span className="hint"> (not live)</span>}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {TABLE_KEYS.filter((k) => fieldApplies(k, ch)).map((k) => {
+                      const f = fieldFor(k);
+                      return (
+                        <tr key={k}>
+                          <td><strong>{f.label}</strong>{"hint" in f && <div className="hint">{f.hint}</div>}</td>
+                          {accs.map((a) => {
+                            const v = sets.get(a.id)?.[k] ?? "";
+                            const name = `${k}_${a.id}`;
+                            if (k === "condition")
+                              return <td key={a.id}><select name={name} defaultValue={v}><option value="">Not set</option>{CONDITIONS.map((c) => <option key={c}>{c}</option>)}{v && !CONDITIONS.includes(v) && <option>{v}</option>}</select></td>;
+                            if ("options" in f)
+                              return <td key={a.id}><select name={name} defaultValue={v}>{f.options.map((o) => <option key={o} value={o}>{o || "Not set"}</option>)}</select></td>;
+                            if ("type" in f && f.type === "textarea")
+                              return <td key={a.id}><textarea name={name} rows={3} defaultValue={v} placeholder="e.g. Thanks for shopping with us. Dispatched same day before 2pm." /></td>;
+                            const ph = k === "brand" ? (ch === "amazon" ? amazonBrand || "GTIN exemption brand" : "e.g. Unbranded") : k === "postage_policy" ? "e.g. Free postage" : k === "returns_policy" ? "e.g. 30 days free returns" : k === "item_location" ? "Town, postcode" : k === "sku_prefix" ? "e.g. A2-" : "";
+                            return <td key={a.id}><input name={name} type={"type" in f && f.type === "number" ? "number" : "text"} step="any" defaultValue={v} placeholder={ph} /></td>;
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                </div>
+              </details>
+            );
+          })}
           <p className="hint" style={{ margin: 0 }}>eBay: type the policy names exactly as they are in your eBay account (Business policies). Amazon: the brand should be the one your GTIN exemption is for{amazonBrand ? `; empty uses ${amazonBrand} from Settings` : ""}.</p>
           <div><SubmitButton pending="Saving...">Save default settings</SubmitButton></div>
         </form>

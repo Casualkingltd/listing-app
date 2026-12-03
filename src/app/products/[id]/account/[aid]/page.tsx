@@ -38,7 +38,7 @@ export default async function ProductAccountPage({ params }: { params: Promise<{
           <label>Price for this account (£)<input name="price" type="number" step="0.01" defaultValue={o.price ?? ""} placeholder="Worked out from the account's price rules" /></label>
           <label>Title for this account<input name="title" defaultValue={o.title ?? ""} placeholder="Uses the channel listing title" /></label>
         </div>
-        <AccountSettingsFields values={o} placeholder={defaults} />
+        <AccountSettingsFields values={o} placeholder={defaults} channel={a.channel} />
         <div><SubmitButton pending="Saving...">Save for this product</SubmitButton></div>
       </form>
     </>
