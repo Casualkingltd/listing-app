@@ -34,11 +34,14 @@ function Dims({ prefix, units, size, onChange }: { prefix: string; units: string
   );
 }
 
-function Weight({ name, defUnit }: { name: string; defUnit: string }) {
+type Wt = { value: string; unit: string };
+
+/** Weight box. Product basics and Shipping & compliance share one weight, like the size. */
+function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt) => void }) {
   return (
     <div className="wt">
-      <input name={name} inputMode="decimal" placeholder="e.g. 350" />
-      <select name={`${name}_unit`} defaultValue={defUnit}>{["g", "kg", "oz", "lb"].map((u) => <option key={u}>{u}</option>)}</select>
+      <input name={name} inputMode="decimal" placeholder="e.g. 350" value={wt.value} onChange={(e) => onChange({ ...wt, value: e.target.value })} />
+      <select name={`${name}_unit`} value={wt.unit} onChange={(e) => onChange({ ...wt, unit: e.target.value })}>{["g", "kg", "oz", "lb"].map((u) => <option key={u}>{u}</option>)}</select>
     </div>
   );
 }
@@ -48,6 +51,7 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
   const [size, setSize] = useState<Size>({ l: "", w: "", h: "", unit: "cm" });
+  const [wt, setWt] = useState<Wt>({ value: "", unit: "g" });
   // Sending failed (the page stayed): keep what was typed for next time.
   useEffect(() => {
     if (state?.error) formNotSent("addproduct");
@@ -126,11 +130,11 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
           <label>
             Size (L × W × H)
             <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
-            <span className="hint">Also fills the package size under Shipping &amp; compliance.</span>
+            <span className="hint">Size and weight also fill Shipping &amp; compliance.</span>
           </label>
           <label>
             Item weight
-            <Weight name="b_weight" defUnit="g" />
+            <Weight name="b_weight" wt={wt} onChange={setWt} />
           </label>
           <label>
             Target customer
@@ -165,8 +169,8 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
             Package (L × W × H) and weight
             <Dims prefix="pkg" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
           </label>
-          <Weight name="pkg_weight" defUnit="g" />
-          <span className="hint">The size is the same as in Product basics; change it here or there. Weight with packaging. Used for postage (Evri band) and sent to channels that ask for it.</span>
+          <Weight name="pkg_weight" wt={wt} onChange={setWt} />
+          <span className="hint">Size and weight are the same as in Product basics; change them here or there. Used for postage (Evri band) and sent to channels that ask for it.</span>
         </fieldset>
 
 
