@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { bandFor, calcProfit, markupPrice, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
 
-export type SummaryAccount = { id: number; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string } };
+export type SummaryAccount = { id: number; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
 
 const num = (v: FormDataEntryValue | null) => {
   const n = Number(String(v ?? "").replace(/[£,\s]/g, ""));
@@ -36,7 +36,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
     };
   }, []);
 
-  if (v.price == null) return <p className="hint" style={{ margin: 0 }}>Type the selling price to see the profit on every channel.</p>;
+  if (v.price == null) return <p className="hint" style={{ margin: 0 }}>Type the selling price to see the profit on every channel here. Weight and size below set the postage band.</p>;
   const band = bandFor(v.weight ?? 0, v.dims, postage);
   return (
     <div className="stack">

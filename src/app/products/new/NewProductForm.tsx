@@ -18,15 +18,18 @@ type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
 const COUNTRIES = ["United Kingdom", "China", "Turkey", "Bangladesh", "India", "Pakistan", "Vietnam", "Portugal", "Italy", "Poland", "Romania", "Sri Lanka", "Cambodia"];
 const TARGETS = ["Boys", "Girls", "Kids (unisex)", "Baby", "Men", "Women", "Adults (unisex)", "Teens"];
 
-function Dims({ prefix, units, defUnit }: { prefix: string; units: string[]; defUnit: string }) {
+type Size = { l: string; w: string; h: string; unit: string };
+
+/** L × W × H boxes. Product basics and Shipping & compliance share one size, so it is typed once and can be changed in either place. */
+function Dims({ prefix, units, size, onChange }: { prefix: string; units: string[]; size: Size; onChange: (s: Size) => void }) {
   return (
     <div className="dims">
-      <input name={`${prefix}_l`} inputMode="decimal" placeholder="L" />
+      <input name={`${prefix}_l`} inputMode="decimal" placeholder="L" value={size.l} onChange={(e) => onChange({ ...size, l: e.target.value })} />
       <span>×</span>
-      <input name={`${prefix}_w`} inputMode="decimal" placeholder="W" />
+      <input name={`${prefix}_w`} inputMode="decimal" placeholder="W" value={size.w} onChange={(e) => onChange({ ...size, w: e.target.value })} />
       <span>×</span>
-      <input name={`${prefix}_h`} inputMode="decimal" placeholder="H" />
-      <select name={`${prefix}_unit`} defaultValue={defUnit}>{units.map((u) => <option key={u}>{u}</option>)}</select>
+      <input name={`${prefix}_h`} inputMode="decimal" placeholder="H" value={size.h} onChange={(e) => onChange({ ...size, h: e.target.value })} />
+      <select name={`${prefix}_unit`} value={size.unit} onChange={(e) => onChange({ ...size, unit: e.target.value })}>{units.map((u) => <option key={u}>{u}</option>)}</select>
     </div>
   );
 }
@@ -44,6 +47,7 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
+  const [size, setSize] = useState<Size>({ l: "", w: "", h: "", unit: "cm" });
   // Sending failed (the page stayed): keep what was typed for next time.
   useEffect(() => {
     if (state?.error) formNotSent("addproduct");
@@ -94,17 +98,21 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>2. Product basics</h2>
         <p className="hint" style={{ margin: 0 }}>The same on every channel. The AI uses these as facts.</p>
-        <div className="grid2">
-          <label>
-            Cost price inc. VAT (£)
-            <input name="b_cost" inputMode="decimal" placeholder="What you pay the supplier per item" />
-          </label>
-          <label>
-            Selling price (£)
-            <input name="b_price" inputMode="decimal" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} placeholder="e.g. 19.99" />
-            <span className="hint">Each account&apos;s own markup is added on top. Variations take this price unless you change theirs.</span>
-          </label>
-        </div>
+        <fieldset className="box price-profit">
+          <legend>Price and profit on each channel</legend>
+          <div className="grid2">
+            <label>
+              Cost price inc. VAT (£)
+              <input name="b_cost" inputMode="decimal" placeholder="What you pay the supplier per item" />
+            </label>
+            <label>
+              Selling price (£)
+              <input name="b_price" inputMode="decimal" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} placeholder="e.g. 19.99" />
+              <span className="hint">Type it once here. Each account&apos;s own markup is added on top. Variations take this price unless you change theirs.</span>
+            </label>
+          </div>
+          <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
+        </fieldset>
         <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} />
         <div className="grid2">
           <label>
@@ -117,7 +125,8 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
           <label>Material<input name="b_material" placeholder="e.g. 80% cotton, 20% polyester" /></label>
           <label>
             Size (L × W × H)
-            <Dims prefix="b_size" units={["cm", "mm", "in"]} defUnit="cm" />
+            <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
+            <span className="hint">Also fills the package size under Shipping &amp; compliance.</span>
           </label>
           <label>
             Item weight
@@ -154,16 +163,12 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
           <legend>Shipping &amp; compliance</legend>
           <label>
             Package (L × W × H) and weight
-            <Dims prefix="pkg" units={["cm", "in"]} defUnit="cm" />
+            <Dims prefix="pkg" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
           </label>
           <Weight name="pkg_weight" defUnit="g" />
-          <span className="hint">Weight with packaging. Used for postage (Evri band) and sent to channels that ask for it.</span>
+          <span className="hint">The size is the same as in Product basics; change it here or there. Weight with packaging. Used for postage (Evri band) and sent to channels that ask for it.</span>
         </fieldset>
 
-        <fieldset className="box">
-          <legend>Profit on each channel</legend>
-          <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
-        </fieldset>
 
         <label>
           Anything else for the AI

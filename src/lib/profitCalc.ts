@@ -124,8 +124,10 @@ export const CATEGORIES: Category[] = [
 ];
 
 /** An account's price from your selling price: markup %, then a fixed amount, then the price ending. */
-export function markupPrice(base: number, m: { pct?: number; add?: number; ending?: string }): number {
+export function markupPrice(base: number, m: { pct?: number; add?: number; ending?: string; addVat?: number }): number {
   let p = base * (1 + (m.pct || 0) / 100) + (m.add || 0);
+  // Account set to "prices do not include VAT": VAT goes on top.
+  if (m.addVat) p *= 1 + m.addVat / 100;
   if (m.ending) {
     const cents = Number(m.ending);
     const whole = Math.floor(p);
