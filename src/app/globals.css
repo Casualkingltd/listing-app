@@ -351,3 +351,9 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .eo-title { max-width: 340px; }
 .eo-order { min-width: 380px; }
 .eo-table td, .eo-table th { padding-left: 8px; padding-right: 8px; }
+.ot-photos { display: flex; flex-direction: column; gap: 6px; }
+.ot-photos img, .ot-nophoto { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; background: #f2f2f2; }
+.ot-nophoto { display: grid; place-items: center; font-size: 11px; color: #888; }
+.ot-num b { word-break: break-all; }
+.ot-num b { word-break: normal; white-space: nowrap; }
+.ot-table td.ot-sticky { min-width: 150px; }

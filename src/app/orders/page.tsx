@@ -9,6 +9,7 @@ import { listCouriers } from "@/lib/couriers";
 import { SubmitButton } from "@/components/SubmitButton";
 import { getSettings } from "@/lib/settings";
 import { getAccountSettings } from "@/lib/accountSettings";
+import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db } from "@/lib/db";
 import { OrdersTable, type OrderView } from "./OrdersTable";
 import { OrdersFilters, OrdersList } from "./OrdersList";
@@ -145,6 +146,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     const shape = ch ? shapeOf(ch) : "";
     return {
       id: o.id,
+      no: orderNo(o.id),
       ref: o.order_ref,
       trading: o.account_name ?? (o.channel_label || "Imported"),
       channel: ch ? marketplaceLabel(ch) : o.channel_label || "Other",
@@ -202,7 +204,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     if (!want) return true;
     const has = (v: string | null | undefined) => (v ?? "").toLowerCase().includes(want);
     const fields: Record<string, () => boolean> = {
-      ref: () => has(o.ref),
+      ref: () => has(o.ref) || has(o.no) || idFromOrderNo(want) === o.id,
       buyer: () => has(o.customer) || has(o.email),
       sku: () => o.items.some((i) => has(i.sku)),
       title: () => o.items.some((i) => has(i.title)),

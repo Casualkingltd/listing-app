@@ -7,6 +7,7 @@ import { OrderMenu, OrderToast } from "./OrderMenu";
 
 export type OrderView = {
   id: number;
+  no: string; // ListFlow's own order number, e.g. LF00065
   ref: string;
   trading: string;
   channel: string; // "eBay", "Amazon", ...
@@ -45,8 +46,9 @@ export type OrderView = {
   dateFull?: string;
 };
 
-type ColId = "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
+type ColId = "photo" | "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
 const COLS: { id: ColId; label: string; width?: number }[] = [
+  { id: "photo", label: "Photo", width: 90 },
   { id: "channel", label: "Channel & reference", width: 190 },
   { id: "value", label: "Order value", width: 90 },
   { id: "tags", label: "Tags", width: 110 },
@@ -69,7 +71,7 @@ type Field = { id: FieldId; label: string; kind: "is" | "text" | "sort"; get: (o
 const FIELDS: Record<FieldId, Field> = {
   trading: { id: "trading", label: "Trading name", kind: "is", get: (o) => o.trading },
   channel: { id: "channel", label: "Channel", kind: "is", get: (o) => o.channel },
-  ref: { id: "ref", label: "Channel reference", kind: "text", get: (o) => o.ref },
+  ref: { id: "ref", label: "Order number (ListFlow or channel)", kind: "text", get: (o) => `${o.no} ${o.ref}` },
   value: { id: "value", label: "Order value", kind: "sort", get: (o) => o.value ?? 0 },
   tags: { id: "tags", label: "Tags", kind: "is", get: (o) => o.tags.join(", ") },
   date: { id: "date", label: "Order date", kind: "is", get: (o) => o.dateIso },
@@ -85,7 +87,8 @@ const FIELDS: Record<FieldId, Field> = {
   group: { id: "group", label: "Group", kind: "is", get: (o) => o.group },
 };
 const COL_FIELDS: Record<ColId | "order" | "status", FieldId[]> = {
-  order: ["trading", "channel", "ref"],
+  order: ["ref", "trading", "channel"],
+  photo: ["product"],
   channel: ["trading", "channel", "ref"],
   value: ["value"],
   tags: ["tags"],
@@ -113,7 +116,10 @@ function loadPrefs(): Prefs {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || "null") as Partial<Prefs> | null;
     if (!p) return base;
     const order = (p.order ?? []).filter((c) => DEFAULT_ORDER.includes(c));
-    for (const c of DEFAULT_ORDER) if (!order.includes(c)) order.push(c);
+    // New columns go where they sit by default, not at the end.
+    DEFAULT_ORDER.forEach((c, i) => {
+      if (!order.includes(c)) order.splice(Math.min(i, order.length), 0, c);
+    });
     return { order, hidden: (p.hidden ?? []).filter((c) => DEFAULT_ORDER.includes(c)), perPage: p.perPage || 50 };
   } catch {
     return base;
@@ -337,7 +343,7 @@ export function OrdersTable({
         <table className="ot-table">
           <thead>
             <tr>
-              <th style={{ width: 130 }} className="ot-sticky">
+              <th style={{ width: 190 }} className="ot-sticky">
                 <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
                   <input type="checkbox" checked={allOnPage} onChange={toggleAll} aria-label="Select all on this page" />
                   {headerInner("order", "Order")}
@@ -359,7 +365,9 @@ export function OrdersTable({
                 <td className="ot-sticky">
                   <div className="row" style={{ flexWrap: "nowrap", gap: 8 }}>
                     <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={`Select order ${o.ref}`} />
-                    <Link href={`/orders/${o.id}`} className="ot-num" title="Manage order"><b>{o.id}</b></Link>
+                    <Link href={`/orders/${o.id}`} className="ot-num" title="Manage order">
+                      <b>{o.no}</b>
+                    </Link>
                     <OrderMenu ids={[o.id]} status={o.status} couriers={couriers} groups={groups} button="⋯" />
                   </div>
                 </td>
@@ -385,6 +393,12 @@ export function OrdersTable({
 
 function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) {
   switch (c) {
+    case "photo":
+      return (
+        <div className="ot-photos">
+          {o.items.map((i, n) => (i.image ? <img key={n} src={i.image} alt={i.title} title={`${i.qty} x ${i.title || i.sku}`} /> : <div key={n} className="ot-nophoto">No photo</div>))}
+        </div>
+      );
     case "channel": {
       const st = CHANNEL_STYLE[o.channelKey];
       return (

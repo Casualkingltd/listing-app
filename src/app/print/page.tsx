@@ -1,3 +1,4 @@
+import { orderNo } from "@/lib/orderNo";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { itemsFor, listOrders } from "@/lib/shipping";
@@ -86,7 +87,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
               <strong>{o.buyer_name}</strong><br />
               {[o.address1, o.address2, o.address3, o.city, o.county, o.postcode].filter(Boolean).join(", ")}
             </div>
-            <div style={{ textAlign: "right" }}>Order {o.order_ref}<br />{o.order_date.slice(0, 10)}<br />{o.account_name}</div>
+            <div style={{ textAlign: "right" }}>Order {orderNo(o.id)}<br />{o.order_ref}<br />{o.order_date.slice(0, 10)}<br />{o.account_name}</div>
           </div>
           <table style={{ marginTop: 8 }}>
             <thead><tr><th>Qty</th><th>SKU</th><th>Item</th><th>Row</th></tr></thead>

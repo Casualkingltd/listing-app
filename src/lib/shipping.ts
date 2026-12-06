@@ -1,3 +1,4 @@
+import { idFromOrderNo } from "./orderNo";
 import { db } from "./db";
 import { getSettings } from "./settings";
 import { toCsv } from "./csv";
@@ -63,9 +64,11 @@ export function listOrders(filter: { status?: string; batch?: number; q?: string
     args.push(filter.batch);
   }
   if (filter.q) {
-    where.push(`(o.order_ref LIKE ? OR o.buyer_name LIKE ? OR o.postcode LIKE ? OR o.tracking_number LIKE ?)`);
+    // Our own order number (LF00065) finds that order; otherwise search the usual fields.
+    const own = idFromOrderNo(filter.q);
+    where.push(`(o.id = ? OR o.order_ref LIKE ? OR o.buyer_name LIKE ? OR o.postcode LIKE ? OR o.tracking_number LIKE ?)`);
     const l = `%${filter.q}%`;
-    args.push(l, l, l, l);
+    args.push(own ?? -1, l, l, l, l);
   }
   return db()
     .prepare(`${ORDER_SELECT} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY o.order_date DESC, o.id DESC LIMIT ${Math.min(filter.limit ?? 500, 20000)}`)

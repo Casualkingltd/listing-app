@@ -1,3 +1,4 @@
+import { orderNo } from "@/lib/orderNo";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
@@ -32,7 +33,7 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
       <p><Link href="/orders">← Orders</Link></p>
       <div className="spread">
         <h1>
-          Order {o.id} <span className="muted" style={{ fontWeight: 500 }}>· {v("order_ref")}</span>
+          Order {orderNo(Number(o.id))} <span className="muted" style={{ fontWeight: 500 }}>· {v("order_ref")}</span>
         </h1>
         <OrderMenu
           ids={[Number(id)]}

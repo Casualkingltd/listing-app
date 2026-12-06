@@ -25,7 +25,7 @@ export const PERIODS = [
 ] as const;
 export const SEARCH_BY = [
   ["any", "Anything"],
-  ["ref", "Order number"],
+  ["ref", "Order number (LF or channel)"],
   ["buyer", "Buyer name"],
   ["sku", "SKU"],
   ["title", "Item title"],
@@ -117,9 +117,9 @@ export function OrdersList({
 
   const report = () => {
     const rows = (none ? orders : orders.filter((o) => selected.has(o.id))).flatMap((o) =>
-      o.items.map((i) => [o.ref, o.channel, o.trading, o.customer, o.postcode, i.sku, i.title, Object.entries(i.options ?? {}).map(([k, v]) => `${k}: ${v}`).join("; "), i.qty, i.price ?? "", o.subtotal ?? "", o.postage ?? "", o.value ?? "", o.dateFull ?? "", o.statusLabel, o.tracking]),
+      o.items.map((i) => [o.no, o.ref, o.channel, o.trading, o.customer, o.postcode, i.sku, i.title, Object.entries(i.options ?? {}).map(([k, v]) => `${k}: ${v}`).join("; "), i.qty, i.price ?? "", o.subtotal ?? "", o.postage ?? "", o.value ?? "", o.dateFull ?? "", o.statusLabel, o.tracking]),
     );
-    const head = ["Order number", "Channel", "Account", "Buyer", "Postcode", "SKU", "Title", "Variation", "Quantity", "Item price", "Subtotal", "Postage", "Total", "Date sold", "Status", "Tracking"];
+    const head = ["ListFlow order no.", "Channel order number", "Channel", "Account", "Buyer", "Postcode", "SKU", "Title", "Variation", "Quantity", "Item price", "Subtotal", "Postage", "Total", "Date sold", "Status", "Tracking"];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const csv = [head, ...rows].map((r) => r.map(esc).join(",")).join("\n");
     const a = document.createElement("a");
@@ -228,7 +228,8 @@ export function OrdersList({
                         <div className="eo-info">
                           {n === 0 && (
                             <div className="eo-top">
-                              <Link href={`/orders/${o.id}`} className="eo-ref">{o.ref}</Link>
+                              <Link href={`/orders/${o.id}`} className="eo-ref"><b>{o.no}</b></Link>
+                              <span className="eo-ch">{o.ref}</span>
                               <span className="eo-buyer">{o.customer || <span className="muted">No name</span>}</span>
                               <span className="eo-ch">{o.channel} · {o.trading}</span>
                             </div>
