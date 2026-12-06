@@ -8,8 +8,10 @@ import { ConfirmButton } from "@/components/ConfirmButton";
 import { listCouriers } from "@/lib/couriers";
 import { SubmitButton } from "@/components/SubmitButton";
 import { getSettings } from "@/lib/settings";
+import { getAccountSettings } from "@/lib/accountSettings";
 import { db } from "@/lib/db";
 import { OrdersTable, type OrderView } from "./OrdersTable";
+import { OrdersFilters, OrdersList } from "./OrdersList";
 
 export const dynamic = "force-dynamic";
 
@@ -67,10 +69,19 @@ function countryCode(c: string | null) {
   return "";
 }
 
-export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string }> }) {
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string; view?: string; period?: string; by?: string; sort?: string; page?: string }> }) {
   const sp = await searchParams;
-  const status = sp.status ?? "new";
-  const allOrders = listOrders({ status: status === "all" ? undefined : status, q: sp.q, limit: 10000 });
+  const listView = sp.view !== "table";
+  const status = sp.status ?? (listView ? "all" : "new");
+  const period = sp.period ?? "90";
+  const by = sp.by ?? "any";
+  const sort = sp.sort ?? "paid_desc";
+  // The list view searches by the chosen field itself (below); the table view uses the plain search.
+  let allOrders = listOrders({ status: status === "all" ? undefined : status, q: listView ? undefined : sp.q, limit: 20000 });
+  if (listView && period !== "all") {
+    const since = Date.now() - Number(period) * 864e5;
+    allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);
+  }
   const keys = groupKeys(allOrders.map((o) => o.id));
   const groups = orderGroups();
   const groupLabel = new Map(groups.map((g) => [g.key, g.label]));
@@ -89,11 +100,18 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   // First photo of each product (or its parent, for variations).
   const pids = [...new Set(items.map((i) => i.product_id).filter((x): x is number => !!x))];
   const photo = new Map<number, string>();
+  const info = new Map<number, { stock: number; options: Record<string, string>; parent: number }>();
   if (pids.length) {
     const rows = db()
-      .prepare(`SELECT p.id, p.images, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id IN (${pids.map(() => "?").join(",")})`)
-      .all(...pids) as { id: number; images: string | null; parent_images: string | null }[];
+      .prepare(`SELECT p.id, p.images, p.stock_qty, p.variant, p.parent_id, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id IN (${pids.map(() => "?").join(",")})`)
+      .all(...pids) as { id: number; images: string | null; parent_images: string | null; stock_qty: number; variant: string | null; parent_id: number | null }[];
     for (const r of rows) {
+      let options: Record<string, string> = {};
+      try {
+        const v = r.variant ? JSON.parse(r.variant) : null;
+        if (v && typeof v === "object") options = (v.options ?? v) as Record<string, string>;
+      } catch {}
+      info.set(r.id, { stock: r.stock_qty, options: Object.fromEntries(Object.entries(options).filter(([, x]) => typeof x === "string")), parent: r.parent_id ?? r.id });
       const first = (JSON.parse(r.images || "[]") as string[])[0] ?? (JSON.parse(r.parent_images || "[]") as string[])[0];
       if (first) photo.set(r.id, `/files/${encodeURIComponent(first)}`);
     }
@@ -103,6 +121,21 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     if (!byOrder.has(i.order_id)) byOrder.set(i.order_id, []);
     byOrder.get(i.order_id)!.push(i);
   }
+  // Marketplace item number of each product on each account.
+  const listingIds = new Map<string, string>();
+  for (const r of db().prepare(`SELECT product_id, account_id, external_id FROM listing_targets WHERE external_id IS NOT NULL`).all() as { product_id: number; account_id: number; external_id: string }[])
+    listingIds.set(`${r.product_id}:${r.account_id}`, r.external_id);
+  // Dispatch-by date: order date + the account's handling time (working days), 1 if not set.
+  const handling = new Map(accounts.map((a) => [a.id, Number(getAccountSettings(a.id).handling_days || 1)]));
+  const addWorkingDays = (d: Date, n: number) => {
+    const x = new Date(d);
+    let left = n;
+    while (left > 0) {
+      x.setUTCDate(x.getUTCDate() + 1);
+      if (x.getUTCDay() !== 0 && x.getUTCDay() !== 6) left--;
+    }
+    return x;
+  };
   const view: OrderView[] = orders.map((o) => {
     const its = byOrder.get(o.id) ?? [];
     const d = parseDate(o.order_date);
@@ -128,7 +161,25 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       email: o.email ?? "",
       postcode: o.postcode ?? "",
       countryName: countryName(o.country),
-      items: its.map((i) => ({ qty: i.qty, title: i.product_title || i.title || "", sku: i.sku ?? "", image: i.product_id ? photo.get(i.product_id) ?? null : null, productId: i.product_id })),
+      items: its.map((i) => {
+        const inf = i.product_id ? info.get(i.product_id) : undefined;
+        return {
+          qty: i.qty, title: i.product_title || i.title || "", sku: i.sku ?? "", image: i.product_id ? photo.get(i.product_id) ?? null : null, productId: i.product_id,
+          options: inf?.options ?? {}, stock: inf ? inf.stock : null, price: i.price,
+          listingId: inf && o.account_id ? listingIds.get(`${inf.parent}:${o.account_id}`) ?? listingIds.get(`${i.product_id}:${o.account_id}`) ?? null : null,
+        };
+      }),
+      subtotal: its.length && its.some((i) => i.price != null) ? its.reduce((t, i) => t + (i.price ?? 0) * i.qty, 0) : null,
+      postage: (() => {
+        const sub = its.reduce((t, i) => t + (i.price ?? 0) * i.qty, 0);
+        return o.total != null && its.some((i) => i.price != null) ? Math.max(0, Math.round((o.total - sub) * 100) / 100) : null;
+      })(),
+      dispatchBy: (() => {
+        const by = addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1);
+        return by.toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" });
+      })(),
+      dispatchLate: o.status === "new" && addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1).getTime() < Date.now() - 864e5,
+      dateFull: d.toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" }),
       packageFormat: packageFormat(weight),
       weightG: Math.round(weight),
       courierId: o.courier_id,
@@ -145,18 +196,69 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       groupManual: !!o.group_key,
     };
   });
+  // List view: search by the chosen field, sort, then 200 orders a page.
+  const want = (sp.q ?? "").trim().toLowerCase();
+  const hit = (o: OrderView) => {
+    if (!want) return true;
+    const has = (v: string | null | undefined) => (v ?? "").toLowerCase().includes(want);
+    const fields: Record<string, () => boolean> = {
+      ref: () => has(o.ref),
+      buyer: () => has(o.customer) || has(o.email),
+      sku: () => o.items.some((i) => has(i.sku)),
+      title: () => o.items.some((i) => has(i.title)),
+      item: () => o.items.some((i) => has(i.listingId)),
+      postcode: () => has(o.postcode.replace(/\s/g, "")) || has(o.postcode),
+      tracking: () => has(o.tracking),
+    };
+    return by in fields ? fields[by]() : Object.values(fields).some((f) => f());
+  };
+  const dispatchKey = (o: OrderView) => new Date(o.dateIso).getTime();
+  const sorters: Record<string, (a: OrderView, b: OrderView) => number> = {
+    paid_desc: (a, b) => b.dateIso.localeCompare(a.dateIso),
+    paid_asc: (a, b) => a.dateIso.localeCompare(b.dateIso),
+    dispatch_asc: (a, b) => dispatchKey(a) - dispatchKey(b),
+    total_desc: (a, b) => (b.value ?? 0) - (a.value ?? 0),
+    total_asc: (a, b) => (a.value ?? 0) - (b.value ?? 0),
+    buyer_asc: (a, b) => a.customer.localeCompare(b.customer),
+  };
+  const found = listView ? view.filter(hit).sort(sorters[sort] ?? sorters.paid_desc) : view;
+  const PER = 200;
+  const pages = Math.max(1, Math.ceil(found.length / PER));
+  const pageNo = Math.min(pages, Math.max(1, Number(sp.page) || 1));
+  const pageRows = found.slice((pageNo - 1) * PER, pageNo * PER);
+  const sum = found.reduce((t, o) => t + (o.value ?? 0), 0);
+  const counts: Record<string, number> = { all: 0 };
+  for (const r of db().prepare(`SELECT status, COUNT(*) n FROM orders WHERE status != 'deleted' GROUP BY status`).all() as { status: string; n: number }[]) {
+    counts[r.status] = r.n;
+    counts.all += r.n;
+  }
+  const query: Record<string, string> = Object.fromEntries(
+    Object.entries({ status, period, by, q: sp.q ?? "", sort, group: current?.key ?? "" }).filter(([, v]) => v),
+  );
+  const viewHref = (v: string) => {
+    const u = new URLSearchParams(v === "table" ? { view: "table", ...(current ? { group: current.key } : {}) } : query);
+    return `/orders?${u}`;
+  };
+
   return (
     <>
       <div className="spread">
         <h1>
           Orders{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.label}</span>}
         </h1>
-        <form className="row">
-          <input type="hidden" name="status" value={status} />
-          {current && <input type="hidden" name="group" value={current.key} />}
-          <input name="q" defaultValue={sp.q} placeholder="Order, buyer, postcode, tracking" style={{ width: 260 }} />
-          <button className="secondary">Search</button>
-        </form>
+        <div className="row" style={{ gap: 6 }}>
+          <Link href={viewHref("list")} className={`button ${listView ? "" : "secondary"}`}>List view</Link>
+          <Link href={viewHref("table")} className={`button ${listView ? "secondary" : ""}`}>Table view</Link>
+          {!listView && (
+            <form className="row">
+              <input type="hidden" name="view" value="table" />
+              <input type="hidden" name="status" value={status} />
+              {current && <input type="hidden" name="group" value={current.key} />}
+              <input name="q" defaultValue={sp.q} placeholder="Order, buyer, postcode, tracking" style={{ width: 240 }} />
+              <button className="secondary">Search</button>
+            </form>
+          )}
+        </div>
       </div>
       {sp.msg && <p className="warn">{sp.msg}</p>}
 
@@ -181,11 +283,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         </form>
       </details>
 
-      <div className="tabs">
-        {TABS.map(([k, label]) => (
-          <Link key={k} href={qs({ status: k })} className={`button ${status === k ? "" : "secondary"}`} style={{ marginRight: 4 }}>{label}</Link>
-        ))}
-      </div>
+      {listView ? (
+        <OrdersFilters status={status} period={period} by={by} q={sp.q ?? ""} sort={sort} counts={counts} view="list" group={current?.key} />
+      ) : (
+        <div className="tabs">
+          {TABS.map(([k, label]) => (
+            <Link key={k} href={qs({ status: k, view: "table" })} className={`button ${status === k ? "" : "secondary"}`} style={{ marginRight: 4 }}>{label}</Link>
+          ))}
+        </div>
+      )}
       {current && (
         <p className="hint">
           {current.kind === "supplier"
@@ -196,12 +302,28 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           Tick orders and use “Move to group” to change where they go.
         </p>
       )}
-      <OrdersTable
-        orders={view}
-        couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
-        groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
-        backHref={qs({})}
-      />
+      {listView ? (
+        <OrdersList
+          orders={pageRows}
+          total={found.length}
+          sum={sum}
+          from={(pageNo - 1) * PER + 1}
+          to={Math.min(pageNo * PER, found.length)}
+          page={pageNo}
+          pages={pages}
+          sort={sort}
+          couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
+          groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
+          query={query}
+        />
+      ) : (
+        <OrdersTable
+          orders={view}
+          couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
+          groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
+          backHref={qs({ view: "table" })}
+        />
+      )}
       <div className="card" style={{ marginTop: 16 }}>
         <h2 style={{ marginTop: 0 }}>Order groups</h2>
         <p className="hint">Each supplier gets its own group under Orders in the left menu. Add your own groups here, for example “Gifts” or “Wholesale”.</p>

@@ -35,6 +35,9 @@ export function OrderMenu({
   button,
   single,
   onDone,
+  only,
+  direct,
+  className,
 }: {
   ids: number[];
   status?: string;
@@ -43,6 +46,11 @@ export function OrderMenu({
   button: React.ReactNode;
   single?: boolean;
   onDone?: () => void;
+  /** Show only these actions (e.g. the postage ones), in this order. */
+  only?: string[];
+  /** The button does this one action straight away, with no menu. */
+  direct?: string;
+  className?: string;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -97,10 +105,12 @@ export function OrderMenu({
     <div className="om" ref={box}>
       <button
         type="button"
-        className={single ? "secondary" : "om-dots"}
-        aria-label="Order actions"
+        className={className ?? (single ? "secondary" : "om-dots")}
+        aria-label={direct ? undefined : "Order actions"}
         disabled={pending}
         onClick={(e) => {
+          const d = direct && ITEMS.find((x) => x.op === direct);
+          if (d) return choose(d);
           const r = e.currentTarget.getBoundingClientRect();
           const left = Math.max(8, Math.min(r.left, window.innerWidth - 300));
           const top = r.bottom + 4 + 560 > window.innerHeight ? Math.max(8, window.innerHeight - 570) : r.bottom + 4;
@@ -112,7 +122,7 @@ export function OrderMenu({
       </button>
       {open && (
         <div className="om-box" style={{ top: pos.top, left: pos.left }}>
-          {ITEMS.map((it) => {
+          {(only ? only.map((k) => ITEMS.find((x) => x.op === k)!).filter(Boolean).map((x) => ({ ...x, sep: false })) : ITEMS).map((it) => {
             if (it.single && ids.length !== 1) return null;
             const off = !!(status && it.when && !it.when.includes(status));
             return (

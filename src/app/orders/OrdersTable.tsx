@@ -23,7 +23,7 @@ export type OrderView = {
   email: string;
   postcode: string;
   countryName: string;
-  items: { qty: number; title: string; sku: string; image: string | null; productId: number | null }[];
+  items: { qty: number; title: string; sku: string; image: string | null; productId: number | null; options?: Record<string, string>; stock?: number | null; listingId?: string | null; price?: number | null }[];
   packageFormat: string;
   weightG: number;
   courierId: number | null;
@@ -38,6 +38,11 @@ export type OrderView = {
   canEdit: boolean;
   group: string;
   groupManual: boolean;
+  subtotal?: number | null;
+  postage?: number | null;
+  dispatchBy?: string;
+  dispatchLate?: boolean;
+  dateFull?: string;
 };
 
 type ColId = "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";

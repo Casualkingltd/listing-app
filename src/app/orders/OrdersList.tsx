@@ -1,0 +1,284 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { OrderMenu, OrderToast } from "./OrderMenu";
+import type { OrderView } from "./OrdersTable";
+
+type Opt = { key: string; label: string; kind: string };
+
+export const STATUS_CHOICES = [
+  ["all", "All orders"],
+  ["new", "Awaiting dispatch"],
+  ["labelling", "In shipping file"],
+  ["shipped", "Dispatched"],
+  ["cancelled", "Cancelled"],
+] as const;
+export const PERIODS = [
+  ["1", "Last 24 hours"],
+  ["7", "Last 7 days"],
+  ["30", "Last 30 days"],
+  ["90", "Last 90 days"],
+  ["365", "Last 12 months"],
+  ["all", "All time"],
+] as const;
+export const SEARCH_BY = [
+  ["any", "Anything"],
+  ["ref", "Order number"],
+  ["buyer", "Buyer name"],
+  ["sku", "SKU"],
+  ["title", "Item title"],
+  ["item", "Item number"],
+  ["postcode", "Postcode"],
+  ["tracking", "Tracking number"],
+] as const;
+export const SORTS = [
+  ["paid_desc", "Date paid: newest first"],
+  ["paid_asc", "Date paid: oldest first"],
+  ["dispatch_asc", "Dispatch by: soonest first"],
+  ["total_desc", "Total: highest first"],
+  ["total_asc", "Total: lowest first"],
+  ["buyer_asc", "Buyer name: A to Z"],
+] as const;
+
+const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
+
+export function OrdersFilters({
+  status, period, by, q, sort, counts, view, group,
+}: { status: string; period: string; by: string; q: string; sort: string; counts: Record<string, number>; view: string; group?: string }) {
+  const router = useRouter();
+  const go = (patch: Record<string, string>) => {
+    const u = new URLSearchParams({ status, period, by, q, sort, ...(group ? { group } : {}), ...(view !== "list" ? { view } : {}), ...patch });
+    for (const [k, v] of [...u.entries()]) if (!v) u.delete(k);
+    router.push(`/orders?${u}`);
+  };
+  const [text, setText] = useState(q);
+  return (
+    <div className="eo-filters card">
+      <label className="eo-pill">
+        <span>Status:</span>
+        <select value={status} onChange={(e) => go({ status: e.target.value, page: "" })}>
+          {STATUS_CHOICES.map(([k, l]) => <option key={k} value={k}>{l} ({counts[k] ?? 0})</option>)}
+        </select>
+      </label>
+      <label className="eo-pill">
+        <span>Period:</span>
+        <select value={period} onChange={(e) => go({ period: e.target.value, page: "" })}>
+          {PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </label>
+      <form className="eo-search" onSubmit={(e) => { e.preventDefault(); go({ q: text.trim(), page: "" }); }}>
+        <label className="eo-pill eo-by">
+          <span>Search by:</span>
+          <select value={by} onChange={(e) => go({ by: e.target.value, page: "" })}>
+            {SEARCH_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search..." aria-label="Search orders" />
+        <button className="eo-go" aria-label="Search">⌕</button>
+      </form>
+      <button type="button" className="linklike" onClick={() => { setText(""); router.push(`/orders?status=all&period=90${view !== "list" ? `&view=${view}` : ""}`); }}>Reset</button>
+    </div>
+  );
+}
+
+export function OrdersList({
+  orders, total, sum, from, to, page, pages, sort, couriers, groups, query,
+}: {
+  orders: OrderView[];
+  total: number;
+  sum: number;
+  from: number;
+  to: number;
+  page: number;
+  pages: number;
+  sort: string;
+  couriers: { id: number; name: string }[];
+  groups: Opt[];
+  query: Record<string, string>;
+}) {
+  const router = useRouter();
+  const pageHref = (patch: Record<string, string>) => {
+    const u = new URLSearchParams({ ...query, ...patch });
+    for (const [k, v] of [...u.entries()]) if (!v) u.delete(k);
+    return `/orders?${u}`;
+  };
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const ids = [...selected];
+  const none = ids.length === 0;
+  const allOn = orders.length > 0 && orders.every((o) => selected.has(o.id));
+  const toggle = (id: number) => {
+    const s = new Set(selected);
+    s.has(id) ? s.delete(id) : s.add(id);
+    setSelected(s);
+  };
+  const statusOf = (o: OrderView) => o.status;
+
+  const report = () => {
+    const rows = (none ? orders : orders.filter((o) => selected.has(o.id))).flatMap((o) =>
+      o.items.map((i) => [o.ref, o.channel, o.trading, o.customer, o.postcode, i.sku, i.title, Object.entries(i.options ?? {}).map(([k, v]) => `${k}: ${v}`).join("; "), i.qty, i.price ?? "", o.subtotal ?? "", o.postage ?? "", o.value ?? "", o.dateFull ?? "", o.statusLabel, o.tracking]),
+    );
+    const head = ["Order number", "Channel", "Account", "Buyer", "Postcode", "SKU", "Title", "Variation", "Quantity", "Item price", "Subtotal", "Postage", "Total", "Date sold", "Status", "Tracking"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [head, ...rows].map((r) => r.map(esc).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
+
+  return (
+    <div className="card eo">
+      <OrderToast />
+      <div className="spread">
+        <div className="eo-results">
+          <b>Results: {total ? `${from}-${to}` : 0} of {total}</b>
+          <span>Total: <b className="eo-sum">£{sum.toFixed(2)}</b></span>
+        </div>
+        <div className="row" style={{ gap: 6 }}>
+          <button type="button" className="linklike" onClick={() => window.open(`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`, "_blank")}>Print</button>
+          <span className="muted">|</span>
+          <button type="button" className="linklike" onClick={report}>Download report</button>
+        </div>
+      </div>
+      <div className="spread eo-bulk">
+        <div className="row" style={{ gap: 8 }}>
+          {none ? (
+            <>
+              <button type="button" className="eo-btn" disabled>Postage ▾</button>
+              <button type="button" className="eo-btn" disabled>Print ▾</button>
+              <button type="button" className="eo-btn" disabled>Mark as dispatched</button>
+              <button type="button" className="eo-btn" disabled>Tags ▾</button>
+              <button type="button" className="eo-btn" disabled>More ▾</button>
+              <span className="hint">Tick orders to use these.</span>
+            </>
+          ) : (
+            <>
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Postage ▾</>} only={["postage", "service", "batch", "labels", "manifest"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Print ▾</>} only={["notes", "labels"]} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Mark as dispatched</>} only={["despatched", "despatched_other"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Tags ▾</>} only={["tag", "untag", "group"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} onDone={() => setSelected(new Set())} />
+              <span><b>{ids.length}</b> selected</span>
+              <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>
+            </>
+          )}
+        </div>
+        <label className="eo-check eo-sort">
+          Sort by:
+          <select value={sort} onChange={(e) => router.push(pageHref({ sort: e.target.value, page: "" }))}>
+            {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="table-scroll">
+        <table className="eo-table">
+          <thead>
+            <tr>
+              <th style={{ width: 200 }}>
+                <label className="eo-check">
+                  <input type="checkbox" checked={allOn} onChange={() => setSelected(allOn ? new Set() : new Set(orders.map((o) => o.id)))} aria-label="Select all orders on this page" /> Actions
+                </label>
+              </th>
+              <th>Order</th>
+              <th>Quantity</th>
+              <th className="num">Subtotal</th>
+              <th className="num">Total</th>
+              <th className="num">Date sold</th>
+              <th className="num">Date paid</th>
+            </tr>
+          </thead>
+          <tbody>
+            {orders.length === 0 && <tr><td colSpan={7} className="muted" style={{ padding: 24 }}>No orders match.</td></tr>}
+            {orders.map((o) => {
+              const st = statusOf(o);
+              const open = st === "new" || st === "labelling";
+              return (
+                <tr key={o.id} className={selected.has(o.id) ? "sel" : ""}>
+                  <td>
+                    <div className="eo-act">
+                      <label className="eo-check">
+                        <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={`Select order ${o.ref}`} />
+                        {open ? (
+                          <b className={o.dispatchLate ? "error" : ""}>Dispatch by {o.dispatchBy}</b>
+                        ) : st === "shipped" ? (
+                          <b className="eo-done">Dispatched{o.despatched ? ` ${o.despatched}` : ""}</b>
+                        ) : (
+                          <b className="muted">{o.statusLabel}</b>
+                        )}
+                        <span className="eo-truck" title={open ? "Waiting to be dispatched" : o.statusLabel}>🚚</span>
+                      </label>
+                      <div className="row" style={{ gap: 6, flexWrap: "nowrap", marginTop: 8 }}>
+                        {open ? (
+                          <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-label" button={<>Get postage label</>} direct="labels" />
+                        ) : (
+                          <Link href={`/orders/${o.id}`} className="button secondary eo-label">View order</Link>
+                        )}
+                        <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-dots" button="⋮" />
+                      </div>
+                      {st === "labelling" && <div className="hint" style={{ marginTop: 6 }}>In shipping file</div>}
+                    </div>
+                  </td>
+                  <td>
+                    {o.items.map((i, n) => (
+                      <div key={n} className="eo-order">
+                        <div className="eo-photo">{i.image ? <img src={i.image} alt="" /> : <span className="muted">No photo</span>}</div>
+                        <div className="eo-info">
+                          {n === 0 && (
+                            <div className="eo-top">
+                              <Link href={`/orders/${o.id}`} className="eo-ref">{o.ref}</Link>
+                              <span className="eo-buyer">{o.customer || <span className="muted">No name</span>}</span>
+                              <span className="eo-ch">{o.channel} · {o.trading}</span>
+                            </div>
+                          )}
+                          {i.productId ? <Link href={`/products/${i.productId}`} className="eo-title">{i.title || i.sku}</Link> : <span className="eo-title">{i.title || i.sku}</span>}
+                          {i.listingId && <div className="muted">{i.listingId}</div>}
+                          {Object.keys(i.options ?? {}).length > 0 && (
+                            <div>{Object.entries(i.options!).map(([k, v]) => <span key={k} style={{ marginRight: 10 }}>{k}: <b>{v}</b></span>)}</div>
+                          )}
+                          <div>Custom label (SKU): <b>{i.sku || "-"}</b>{!i.productId && i.sku && <span className="error" title="This SKU is not in your products"> (not in your products)</span>}</div>
+                          {n === o.items.length - 1 && (
+                            <>
+                              {o.tracking ? (
+                                <div>Tracking: <b>{o.tracking}</b> <span className="muted">{o.carrier}</span>{o.trackingError && <span className="error" title={o.trackingError}> not sent to channel</span>}</div>
+                              ) : open ? (
+                                <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="linklike" button={<>+ Add tracking</>} direct="despatched_other" />
+                              ) : null}
+                              <div className="muted">Postcode {o.postcode || "-"}</div>
+                              {o.tags.length > 0 && <div>{o.tags.map((t) => <span key={t} className="ot-tag">{t}</span>)}</div>}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </td>
+                  <td>
+                    {o.items.map((i, n) => (
+                      <div key={n} className="eo-qty"><b>{i.qty}</b>{i.stock != null && <span className="muted"> ({Math.max(0, i.stock)} available)</span>}</div>
+                    ))}
+                  </td>
+                  <td className="num">
+                    <div>{money(o.subtotal)}</div>
+                    {o.postage != null && <div className="muted">{o.postage > 0 ? `${money(o.postage)} postage` : "Free postage"}</div>}
+                  </td>
+                  <td className="num">{money(o.value)}</td>
+                  <td className="num"><div>{o.dateFull}</div><div className="muted">{o.dateText}</div></td>
+                  <td className="num">{o.dateFull}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {pages > 1 && (
+        <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
+          {page > 1 && <Link className="button secondary" href={pageHref({ page: String(page - 1) })}>Previous</Link>}
+          <span>Page <b>{page}</b> of <b>{pages}</b></span>
+          {page < pages && <Link className="button secondary" href={pageHref({ page: String(page + 1) })}>Next</Link>}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -304,3 +304,50 @@ input.bad { border-color: var(--bad); }
 .defaults-group { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 10px 12px; }
 .defaults-group summary { cursor: pointer; padding: 2px 0; }
 .defaults-group[open] summary { margin-bottom: 8px; }
+/* Orders: list view (eBay Seller Hub style) */
+.eo-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; }
+.eo-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #c7c7c7; border-radius: 10px; padding: 0 4px 0 12px; background: #fff; font-weight: 400; flex-direction: row; margin: 0; }
+.eo-pill span { color: #555; white-space: nowrap; }
+.eo-pill select { border: 0; font-weight: 700; padding: 9px 8px; width: auto; background: transparent; box-shadow: none; }
+.eo-search { display: flex; align-items: stretch; flex: 1; min-width: 320px; max-width: 560px; }
+.eo-search .eo-by { border-radius: 10px 0 0 10px; border-right: 0; }
+.eo-search input { border-radius: 0; border: 1px solid #c7c7c7; min-width: 140px; flex: 1; margin: 0; }
+.eo-search .eo-go { border-radius: 0 10px 10px 0; background: #fff; color: #111; border: 1px solid #c7c7c7; border-left: 0; padding: 0 14px; font-size: 18px; }
+button.linklike { background: none; border: 0; padding: 0; color: #111; text-decoration: underline; cursor: pointer; font: inherit; box-shadow: none; }
+button.linklike:hover { color: #2563eb; background: none; }
+.eo-results { display: flex; gap: 18px; align-items: baseline; font-size: 16px; }
+.eo-sum { border-bottom: 1px dashed #111; }
+.eo-bulk { margin: 14px 0 6px; }
+.eo-btn { background: #fff !important; color: #111 !important; border: 1px solid #b8b8b8 !important; border-radius: 999px !important; padding: 8px 18px !important; font-weight: 500; }
+.eo-btn:disabled { color: #b8b8b8 !important; border-color: #ddd !important; }
+.eo-sort select { width: auto; font-weight: 700; border-radius: 10px; }
+.eo .om { display: inline-block; }
+.eo-table { width: 100%; border-collapse: collapse; }
+.eo-table th { text-align: left; font-weight: 700; padding: 12px 10px; border-bottom: 1px solid #ddd; white-space: nowrap; background: none; }
+.eo-table td { vertical-align: top; padding: 16px 10px; border-bottom: 1px solid #e5e5e5; }
+.eo-table .num { text-align: right; white-space: nowrap; }
+.eo-table tr.sel td { background: #f3f7ff; }
+.eo-act b { white-space: nowrap; }
+.eo-done { color: #067d3a; }
+.eo-truck { font-size: 15px; background: #f2f2f2; border-radius: 50%; width: 30px; height: 30px; display: inline-grid; place-items: center; margin-left: auto; }
+.eo-label { background: #fff !important; color: #111 !important; border: 1px solid #111 !important; border-radius: 999px !important; padding: 7px 26px !important; font-weight: 500; white-space: nowrap; }
+.eo-dots { background: #fff !important; color: #111 !important; border: 1px solid #b8b8b8 !important; border-radius: 50% !important; width: 32px; height: 32px; padding: 0 !important; font-size: 16px; }
+.eo-order { display: flex; gap: 14px; margin-bottom: 12px; min-width: 520px; }
+.eo-order:last-child { margin-bottom: 0; }
+.eo-photo { width: 120px; height: 120px; flex: 0 0 120px; border-radius: 10px; background: #f2f2f2; overflow: hidden; display: grid; place-items: center; font-size: 12px; }
+.eo-photo img { width: 100%; height: 100%; object-fit: cover; }
+.eo-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 14px; }
+.eo-top { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; margin-bottom: 4px; }
+.eo-ref { color: #111; text-decoration: underline; font-weight: 500; }
+.eo-buyer { text-decoration: underline; }
+.eo-ch { color: #666; font-size: 12px; }
+.eo-title { color: #111; text-decoration: underline; max-width: 380px; }
+.eo-qty { white-space: nowrap; margin-bottom: 4px; }
+label.eo-check { display: flex; flex-direction: row; align-items: center; gap: 10px; flex-wrap: nowrap; margin: 0; font-weight: 700; }
+label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex: none; }
+.eo-truck { margin-left: 4px; width: 28px; height: 28px; font-size: 14px; }
+.eo-photo { width: 96px; height: 96px; flex-basis: 96px; }
+.eo-order { min-width: 440px; }
+.eo-title { max-width: 340px; }
+.eo-order { min-width: 380px; }
+.eo-table td, .eo-table th { padding-left: 8px; padding-right: 8px; }
