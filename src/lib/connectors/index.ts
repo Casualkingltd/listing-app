@@ -6,7 +6,7 @@ import { listVariants, stockSignature } from "../variants";
 import { insertOrder, type NormalOrder } from "../orders";
 import { getSettings } from "../settings";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
-import { ebayConfigured, ebayFetchOrders, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
+import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
 import { amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
@@ -164,6 +164,8 @@ export async function pullOrders(accountId: number) {
   let added = 0;
   for (const o of orders) if (insertOrder(o, accountId).added) added++;
   db().prepare(`UPDATE accounts SET last_order_time = ? WHERE id = ?`).run(started, accountId);
+  // Photos for order lines (also older orders and file imports for this account), a few each run.
+  if (a.channel === "ebay") await ebayFillOrderImages(accountId).catch(() => 0);
   if (added) log(accountId, "orders", `${added} new order(s)`);
   return added;
 }

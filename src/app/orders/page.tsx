@@ -117,6 +117,26 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       if (first) photo.set(r.id, `/files/${encodeURIComponent(first)}`);
     }
   }
+  // Lines whose SKU is not linked to a product: find the product by SKU ignoring case, spaces and
+  // dashes, or by the SKU ending with one of yours (an account prefix in front), for the photo and stock.
+  const norm = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const loose = new Map<string, { id: number; image: string | null; stock: number; options: Record<string, string>; parent: number }>();
+  if (items.some((i) => !i.product_id && i.sku)) {
+    const all = db()
+      .prepare(`SELECT p.id, p.sku, p.images, p.stock_qty, p.variant, p.parent_id, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id`)
+      .all() as { id: number; sku: string; images: string | null; parent_images: string | null; stock_qty: number; variant: string | null; parent_id: number | null }[];
+    const byNorm = new Map(all.filter((p) => p.sku).map((p) => [norm(p.sku), p]));
+    for (const i of items) {
+      if (i.product_id || !i.sku || loose.has(i.sku)) continue;
+      const n = norm(i.sku);
+      const p = byNorm.get(n) ?? all.find((x) => x.sku && norm(x.sku).length >= 6 && n.endsWith(norm(x.sku)));
+      if (!p) continue;
+      const first = (JSON.parse(p.images || "[]") as string[])[0] ?? (JSON.parse(p.parent_images || "[]") as string[])[0];
+      let options: Record<string, string> = {};
+      try { options = p.variant ? JSON.parse(p.variant) : {}; } catch {}
+      loose.set(i.sku, { id: p.id, image: first ? `/files/${encodeURIComponent(first)}` : null, stock: p.stock_qty, options, parent: p.parent_id ?? p.id });
+    }
+  }
   const byOrder = new Map<number, typeof items>();
   for (const i of items) {
     if (!byOrder.has(i.order_id)) byOrder.set(i.order_id, []);
@@ -164,11 +184,16 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       postcode: o.postcode ?? "",
       countryName: countryName(o.country),
       items: its.map((i) => {
-        const inf = i.product_id ? info.get(i.product_id) : undefined;
+        const lz = !i.product_id && i.sku ? loose.get(i.sku) : undefined;
+        const inf = i.product_id ? info.get(i.product_id) : lz;
+        const pid = i.product_id ?? lz?.id ?? null;
         return {
-          qty: i.qty, title: i.product_title || i.title || "", sku: i.sku ?? "", image: i.product_id ? photo.get(i.product_id) ?? null : null, productId: i.product_id,
+          qty: i.qty, title: i.product_title || i.title || "", sku: i.sku ?? "",
+          // Your product's photo first, else the marketplace's photo of the listing.
+          image: (i.product_id ? photo.get(i.product_id) : lz?.image) || i.image_url || null,
+          productId: pid,
           options: inf?.options ?? {}, stock: inf ? inf.stock : null, price: i.price,
-          listingId: inf && o.account_id ? listingIds.get(`${inf.parent}:${o.account_id}`) ?? listingIds.get(`${i.product_id}:${o.account_id}`) ?? null : null,
+          listingId: (inf && o.account_id ? listingIds.get(`${inf.parent}:${o.account_id}`) ?? listingIds.get(`${pid}:${o.account_id}`) : null) ?? i.item_ref ?? null,
         };
       }),
       subtotal: its.length && its.some((i) => i.price != null) ? its.reduce((t, i) => t + (i.price ?? 0) * i.qty, 0) : null,

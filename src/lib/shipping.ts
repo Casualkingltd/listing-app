@@ -48,6 +48,8 @@ export type ItemRow = {
   supplier_name: string | null;
   weight_g: number | null;
   product_title: string | null;
+  item_ref?: string | null;
+  image_url?: string | null;
 };
 
 const ORDER_SELECT = `SELECT o.*, a.name AS account_name, a.channel AS account_channel FROM orders o LEFT JOIN accounts a ON a.id = o.account_id`;
@@ -79,7 +81,7 @@ export function itemsFor(orderIds: number[]): ItemRow[] {
   if (!orderIds.length) return [];
   return db()
     .prepare(
-      `SELECT oi.order_id, o.order_ref, oi.product_id, oi.sku, oi.title, oi.qty, oi.price,
+      `SELECT oi.order_id, o.order_ref, oi.product_id, oi.sku, oi.title, oi.qty, oi.price, oi.item_ref, oi.image_url,
          p.stock_location, p.weight_g, p.title AS product_title, s.name AS supplier_name
        FROM order_items oi JOIN orders o ON o.id = oi.order_id
        LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id

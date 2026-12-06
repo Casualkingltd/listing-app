@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { api, ApiError, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
+import { db } from "../db";
 import { eanFor } from "../skus";
 
 // eBay Sell APIs (Inventory, Fulfillment, Account, Taxonomy), eBay UK.
@@ -311,7 +312,7 @@ type EbayOrder = {
       };
     };
   }[];
-  lineItems: { lineItemId: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
+  lineItems: { lineItemId: string; legacyItemId?: string; legacyVariationId?: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
 };
 
 export async function ebayFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
@@ -343,6 +344,8 @@ export async function ebayFetchOrders(accountId: number, since: Date): Promise<N
           qty: li.quantity,
           price: li.lineItemCost ? Number(li.lineItemCost.value) / Math.max(1, li.quantity) : null,
           external_line_id: li.lineItemId,
+          item_ref: li.legacyItemId ?? null,
+          image_url: null,
         })),
       });
     }
@@ -372,3 +375,60 @@ export async function ebaySendTracking(
 }
 
 export const ebayState = () => crypto.randomBytes(16).toString("hex");
+
+// ---------- Order photos ----------
+
+const imageCache = new Map<string, string>();
+
+/** The main photo of an eBay listing (by its item number), from eBay's Browse API. Empty string if none. */
+export async function ebayItemImage(accountId: number, itemId: string, variationId?: string | null): Promise<string> {
+  const key = `${itemId}:${variationId ?? ""}`;
+  if (imageCache.has(key)) return imageCache.get(key)!;
+  type Item = { image?: { imageUrl?: string }; additionalImages?: { imageUrl?: string }[] };
+  let url = "";
+  try {
+    const q = `legacy_item_id=${encodeURIComponent(itemId)}${variationId ? `&legacy_variation_id=${encodeURIComponent(variationId)}` : ""}`;
+    const r = await call<Item>(accountId, `/buy/browse/v1/item/get_item_by_legacy_id?${q}`);
+    url = r.image?.imageUrl ?? r.additionalImages?.[0]?.imageUrl ?? "";
+  } catch {
+    // A listing with variations needs the group call instead.
+    try {
+      const g = await call<{ items?: Item[]; commonDescriptions?: unknown }>(accountId, `/buy/browse/v1/item/get_items_by_item_group?item_group_id=${encodeURIComponent(itemId)}`);
+      url = g.items?.[0]?.image?.imageUrl ?? "";
+    } catch {}
+  }
+  imageCache.set(key, url);
+  return url;
+}
+
+/**
+ * Fills in the photo for recent eBay order lines that have none: finds each line's item number
+ * (asking eBay for the order when it was not saved), then the listing's photo. A few per run.
+ */
+export async function ebayFillOrderImages(accountId: number, max = 40) {
+  const rows = db()
+    .prepare(
+      `SELECT oi.id, oi.item_ref, oi.external_line_id, o.order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE o.account_id = ? AND oi.image_url IS NULL AND o.order_date >= datetime('now', '-120 days') ORDER BY o.order_date DESC LIMIT ?`,
+    )
+    .all(accountId, max) as { id: number; item_ref: string | null; external_line_id: string | null; order_ref: string }[];
+  const orderLines = new Map<string, EbayOrder["lineItems"]>();
+  let n = 0;
+  for (const r of rows) {
+    let ref = r.item_ref;
+    let variation: string | undefined;
+    if (!ref) {
+      if (!orderLines.has(r.order_ref)) {
+        const o = await call<EbayOrder>(accountId, `/sell/fulfillment/v1/order/${encodeURIComponent(r.order_ref)}`).catch(() => null);
+        orderLines.set(r.order_ref, o?.lineItems ?? []);
+      }
+      const li = orderLines.get(r.order_ref)!.find((x) => x.lineItemId === r.external_line_id) ?? orderLines.get(r.order_ref)![0];
+      ref = li?.legacyItemId ?? null;
+      variation = li?.legacyVariationId;
+    }
+    const url = ref ? await ebayItemImage(accountId, ref, variation) : "";
+    db().prepare(`UPDATE order_items SET item_ref = COALESCE(item_ref, ?), image_url = ? WHERE id = ?`).run(ref, url, r.id);
+    if (url) n++;
+  }
+  return n;
+}

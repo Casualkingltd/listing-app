@@ -396,7 +396,7 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
     case "photo":
       return (
         <div className="ot-photos">
-          {o.items.map((i, n) => (i.image ? <img key={n} src={i.image} alt={i.title} title={`${i.qty} x ${i.title || i.sku}`} /> : <div key={n} className="ot-nophoto">No photo</div>))}
+          {o.items.map((i, n) => (i.image ? <img key={n} src={i.image} alt={i.title} title={`${i.qty} x ${i.title || i.sku}`} /> : <div key={n} className="ot-nophoto" title={i.productId ? "This product has no photo yet" : "This SKU is not in your Products, and the marketplace has not sent a photo"}>No photo</div>))}
         </div>
       );
     case "channel": {

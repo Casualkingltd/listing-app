@@ -20,6 +20,8 @@ const COLUMNS: Record<string, string[]> = {
   email: ["email", "emailaddress", "buyeremail", "recipientemail"],
   shipping_service: ["shippingservice", "deliveryservice", "postageservice", "shipservicelevel", "service", "servicecode"],
   sku: ["sku", "customlabel", "productsku", "sellersku", "itemsku", "skucode"],
+  item_ref: ["itemnumber", "itemid", "listingid", "asin", "productid"],
+  image: ["imageurl", "image", "itemimage", "productimage", "photo", "pictureurl"],
   title: ["itemtitle", "productname", "itemname", "title", "description", "product"],
   qty: ["quantity", "quantitypurchased", "qty", "itemquantity"],
   price: ["itemprice", "unitprice", "soldfor", "price", "itemtotal"],
@@ -122,7 +124,7 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
     `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const insItem = d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price) VALUES (?, ?, ?, ?, ?, ?)`);
+  const insItem = d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price, item_ref, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
   const unknown = new Set<string>();
 
@@ -149,7 +151,8 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
         const sku = get(l, "sku");
         const qty = Math.max(1, parseInt(get(l, "qty") || "1", 10) || 1);
         const p = sku ? (findProduct.get(sku) as { id: number } | undefined) : undefined;
-        insItem.run(orderId, p?.id ?? null, sku || null, get(l, "title") || null, qty, money(get(l, "price")));
+        const img = get(l, "image");
+        insItem.run(orderId, p?.id ?? null, sku || null, get(l, "title") || null, qty, money(get(l, "price")), get(l, "item_ref") || null, /^https?:\/\//.test(img) ? img : null);
         result.items++;
         if (p) moveStock(p.id, -qty, "sale", ref, userId);
         else unknown.add(sku || get(l, "title"));
@@ -245,7 +248,7 @@ export type NormalOrder = {
   email?: string | null;
   shipping_service?: string | null;
   total?: number | null;
-  items: { sku?: string | null; title?: string | null; qty: number; price?: number | null; external_line_id?: string | null }[];
+  items: { sku?: string | null; title?: string | null; qty: number; price?: number | null; external_line_id?: string | null; item_ref?: string | null; image_url?: string | null }[];
 };
 
 /**
@@ -285,8 +288,8 @@ export function insertOrder(o: NormalOrder, accountId: number | null): { added: 
     };
     for (const it of o.items) {
       const p = it.sku ? match(it.sku) : undefined;
-      d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price, external_line_id) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-        orderId, p?.id ?? null, it.sku ?? null, it.title ?? null, it.qty, it.price ?? null, it.external_line_id ?? null,
+      d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price, external_line_id, item_ref, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        orderId, p?.id ?? null, it.sku ?? null, it.title ?? null, it.qty, it.price ?? null, it.external_line_id ?? null, it.item_ref ?? null, it.image_url ?? null,
       );
       if (p) moveStock(p.id, -it.qty, "sale", o.order_ref);
       else unknown.push(it.sku || it.title || "?");

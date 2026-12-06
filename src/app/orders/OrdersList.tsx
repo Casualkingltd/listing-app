@@ -224,7 +224,7 @@ export function OrdersList({
                   <td>
                     {o.items.map((i, n) => (
                       <div key={n} className="eo-order">
-                        <div className="eo-photo">{i.image ? <img src={i.image} alt="" /> : <span className="muted">No photo</span>}</div>
+                        <div className="eo-photo">{i.image ? <img src={i.image} alt="" /> : <span className="muted" title={i.productId ? "This product has no photo yet" : "This SKU is not in your Products, and the marketplace has not sent a photo"}>No photo</span>}</div>
                         <div className="eo-info">
                           {n === 0 && (
                             <div className="eo-top">

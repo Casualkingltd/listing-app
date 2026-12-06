@@ -186,7 +186,7 @@ type TtOrder = {
     region_code?: string;
     district_info?: { address_level_name: string; address_name: string }[];
   };
-  line_items: { id: string; seller_sku?: string; product_name?: string; sale_price?: string }[];
+  line_items: { id: string; seller_sku?: string; product_name?: string; sale_price?: string; sku_image?: string; product_id?: string }[];
   delivery_option_name?: string;
 };
 
@@ -204,14 +204,14 @@ export async function tiktokFetchOrders(accountId: number, since: Date): Promise
       const a = o.recipient_address ?? {};
       const city = a.district_info?.find((d) => /city|town|post town/i.test(d.address_level_name))?.address_name ?? a.district_info?.slice(-1)[0]?.address_name;
       // Each unit is its own line on TikTok: group them by SKU.
-      const lines = new Map<string, { sku?: string; title?: string; qty: number; price?: number; external_line_id: string }>();
+      const lines = new Map<string, { sku?: string; title?: string; qty: number; price?: number; external_line_id: string; image_url?: string | null; item_ref?: string | null }>();
       for (const li of o.line_items) {
         const k = li.seller_sku || li.product_name || li.id;
         const cur = lines.get(k);
         if (cur) {
           cur.qty++;
           cur.external_line_id += `,${li.id}`;
-        } else lines.set(k, { sku: li.seller_sku, title: li.product_name, qty: 1, price: li.sale_price ? Number(li.sale_price) : undefined, external_line_id: li.id });
+        } else lines.set(k, { sku: li.seller_sku, title: li.product_name, qty: 1, price: li.sale_price ? Number(li.sale_price) : undefined, external_line_id: li.id, image_url: li.sku_image ?? null, item_ref: li.product_id ?? null });
       }
       out.push({
         order_ref: o.id,
