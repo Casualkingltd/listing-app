@@ -280,6 +280,7 @@ export function OrdersList({
                           )}
                         </div>
                       )}
+                      <OrderSigns signs={o.signs} />
                     </div>
                   </td>
                   <td>
@@ -295,7 +296,6 @@ export function OrdersList({
                               <span className="eo-ch">{o.channel} · {o.trading}</span>
                             </div>
                           )}
-                          {n === 0 && <OrderSigns signs={o.signs} />}
                           {i.productId ? <Link href={`/products/${i.productId}`} className="eo-title">{i.title || i.sku}</Link> : <span className="eo-title">{i.title || i.sku}</span>}
                           {i.listingId && <div className="muted">{i.listingId}</div>}
                           {Object.keys(i.options ?? {}).length > 0 && (
