@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ServiceOptions, type ServiceOpt } from "./ServiceOptions";
 import Link from "next/link";
 import { setOrderCourierAction, setOrderTagsAction } from "@/app/workflow-actions";
 import { OrderMenu } from "./OrderMenu";
@@ -117,7 +118,7 @@ export function OrdersGrid({
   onOrder,
 }: {
   orders: OrderView[];
-  couriers: { id: number; name: string }[];
+  couriers: ServiceOpt[];
   groups: { key: string; label: string; kind: string }[];
   prefs: Prefs;
   selected: Set<number>;
@@ -290,7 +291,7 @@ export function OrdersGrid({
   );
 }
 
-function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) {
+function cell(c: ColId, o: OrderView, couriers: ServiceOpt[]) {
   switch (c) {
     case "photo":
       return (
@@ -371,7 +372,7 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
           <input type="hidden" name="id" value={o.id} />
           <select name="courier_id" defaultValue={o.courierId ?? ""} style={{ width: 150 }} onChange={(e) => e.currentTarget.form?.requestSubmit()}>
             <option value="">Not planned yet</option>
-            {couriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            <ServiceOptions services={couriers} />
           </select>
         </form>
       ) : (

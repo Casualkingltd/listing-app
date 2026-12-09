@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { ServiceOptions, type ServiceOpt } from "./ServiceOptions";
 import { useRouter } from "next/navigation";
 import { orderAction, type ActionResult } from "@/app/order-actions";
 
@@ -42,7 +43,7 @@ export function OrderMenu({
 }: {
   ids: number[];
   status?: string;
-  couriers: { id: number; name: string }[];
+  couriers: ServiceOpt[];
   groups: Opt[];
   button: React.ReactNode;
   single?: boolean;
@@ -159,7 +160,7 @@ export function OrderMenu({
             {ask === "service" && (
               <select autoFocus required value={form.courier_id ?? ""} onChange={(e) => setForm({ courier_id: e.target.value })}>
                 <option value="">Choose…</option>
-                {couriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                <ServiceOptions services={couriers} />
               </select>
             )}
             {ask === "group" && (

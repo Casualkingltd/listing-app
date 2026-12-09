@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { ServiceOpt } from "./ServiceOptions";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -107,7 +108,7 @@ export function OrdersList({
   page: number;
   pages: number;
   sort: string;
-  couriers: { id: number; name: string }[];
+  couriers: ServiceOpt[];
   groups: Opt[];
   query: Record<string, string>;
 }) {
@@ -313,6 +314,10 @@ export function OrdersList({
                                 <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="linklike" button={<>+ Add tracking</>} direct="despatched_other" />
                               ) : null}
                               <div className="muted">Postcode {o.postcode || "-"}</div>
+                              <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                                Shipping service: <b>{o.service || <span className="error">not chosen</span>}</b>
+                                {open && <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="linklike" button={<>Change</>} direct="service" />}
+                              </div>
                               {o.tags.length > 0 && <div>{o.tags.map((t) => <span key={t} className="ot-tag">{t}</span>)}</div>}
                             </>
                           )}

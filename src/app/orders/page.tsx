@@ -1,3 +1,4 @@
+import { listShippingAccounts } from "@/lib/shippingAccounts";
 import Link from "next/link";
 import { RefreshButton } from "./RefreshButton";
 import { UndoBar } from "./UndoBar";
@@ -136,6 +137,16 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const items = itemsFor(orders.map((o) => o.id));
   const accounts = listAccounts();
   const couriers = listCouriers(true);
+  // Shipping services grouped by courier (each courier's page), favourites first.
+  const shipAccts = listShippingAccounts();
+  const acctOrder = new Map(shipAccts.map((a, i) => [a.id, i]));
+  const serviceOpts = couriers
+    .map((c) => {
+      const sa = shipAccts.find((a) => a.id === c.shipping_account_id);
+      return { id: c.id, name: c.name, code: c.service_code ?? null, fav: !!c.favourite, group: sa ? sa.name : "Other services", ord: sa ? acctOrder.get(sa.id)! : 999 };
+    })
+    .sort((a, b) => a.ord - b.ord || Number(b.fav) - Number(a.fav) || a.name.localeCompare(b.name))
+    .map(({ ord: _o, ...s }) => s);
   const courierName = new Map(listCouriers(false).map((c) => [c.id, c.name]));
   const defW = Number(getSettings().default_weight_g) || 100;
   // First photo of each product (or its parent, for variations).
@@ -369,7 +380,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         page={pageNo}
         pages={pages}
         sort={sort}
-        couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
+        couriers={serviceOpts}
         groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
         query={query}
       />
