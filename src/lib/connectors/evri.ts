@@ -1,3 +1,4 @@
+import { orderNo } from "@/lib/orderNo";
 import fs from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
@@ -44,7 +45,7 @@ async function post(a: ShippingAccount, command: string, xml: string) {
   return $;
 }
 
-type Dest = { name: string; address1: string; address2?: string | null; city: string; county?: string | null; postcode: string; country?: string | null; phone?: string | null; email?: string | null; ref: string };
+type Dest = { name: string; address1: string; address2?: string | null; city: string; county?: string | null; postcode: string; country?: string | null; phone?: string | null; email?: string | null; ref: string; ref2?: string };
 type Parcel = { weightG: number; valuePence: number; description: string; dims?: number[] | null; items?: number };
 
 function requestXml(c: { client_id: string; client_name: string }, d: Dest, p: Parcel, sender: string[]) {
@@ -60,7 +61,7 @@ ${tag("clientId", c.client_id, 3)}${tag("clientName", c.client_name, 32)}
 <sourceOfRequest>CLIENTWS</sourceOfRequest>
 <deliveryRoutingRequestEntries><deliveryRoutingRequestEntry>
 <customer><address>${tag("firstName", first, 50)}${tag("lastName", last, 50)}${tag("streetName", d.address1, 50)}${tag("addressLine2", d.address2, 50)}${tag("city", d.city, 30)}${tag("region", d.county, 30)}${tag("postCode", d.postcode, 10)}${tag("countryCode", (d.country || "GB").slice(0, 2).toUpperCase())}</address>
-${tag("mobilePhoneNo", d.phone?.replace(/[^\d+]/g, ""), 15)}${tag("email", d.email, 80)}${tag("customerReference1", d.ref, 20)}</customer>
+${tag("mobilePhoneNo", d.phone?.replace(/[^\d+]/g, ""), 15)}${tag("email", d.email, 80)}${tag("customerReference1", d.ref, 20)}${tag("customerReference2", d.ref2, 20)}</customer>
 <parcel><weight>${Math.max(1, Math.round(p.weightG))}</weight><length>${l || 0}</length><width>${w || 0}</width><depth>${h || 0}</depth><girth>0</girth><combinedDimension>0</combinedDimension><volume>${l * w * h || 0}</volume><currency>GBP</currency><value>${Math.max(0, Math.round(p.valuePence))}</value><numberOfParts>1</numberOfParts><numberOfItems>${p.items ?? 1}</numberOfItems>${tag("description", p.description, 32)}</parcel>
 <senderAddress>${sender.slice(0, 4).map((line, i) => tag(`addressLine${i + 1}`, line, 50)).join("")}</senderAddress>
 <expectedDespatchDate>${today}T00:00:00</expectedDespatchDate>
@@ -107,7 +108,7 @@ export async function evriLabel(a: ShippingAccount, orderId: number) {
   const c = creds(a);
   const xml = requestXml(
     c,
-    { name: String(o.buyer_name ?? ""), address1: String(o.address1 ?? ""), address2: (o.address2 as string) || null, city: String(o.city ?? ""), county: (o.county as string) || null, postcode: String(o.postcode ?? ""), country: (o.country as string) || "GB", phone: (o.phone as string) || null, email: (o.email as string) || null, ref: (items.map((i) => `${i.qty}x${i.sku ?? "?"}`).join(",") || String(o.order_ref)).slice(0, 20) },
+    { name: String(o.buyer_name ?? ""), address1: String(o.address1 ?? ""), address2: (o.address2 as string) || null, city: String(o.city ?? ""), county: (o.county as string) || null, postcode: String(o.postcode ?? ""), country: (o.country as string) || "GB", phone: (o.phone as string) || null, email: (o.email as string) || null, ref: orderNo(Number(o.id)), ref2: items.map((i) => `${i.qty}x${i.sku ?? "?"}`).join(",").slice(0, 20) || undefined },
     { weightG: weight, valuePence: value * 100, description: (items[0]?.title || items[0]?.sku || "Goods").slice(0, 32), dims, items: items.reduce((t, i) => t + i.qty, 0) },
     senderLines(),
   );

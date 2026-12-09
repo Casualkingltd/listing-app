@@ -1,3 +1,4 @@
+import { orderNo } from "@/lib/orderNo";
 import { idFromOrderNo } from "./orderNo";
 import { db } from "./db";
 import { getSettings } from "./settings";
@@ -186,6 +187,7 @@ export function courierCsv(batchId: number, courierId: number) {
       description: its.map((i) => i.product_title || i.title || i.sku).join("; ").slice(0, 200),
       skus: its.map((i) => `${i.sku ?? "?"} x${i.qty}`).join("; "),
       units_sku: its.map((i) => `${i.qty}x${i.sku ?? "?"}`).join(", "),
+      lf_no: orderNo(o.id),
       units: its.reduce((a, i) => a + i.qty, 0),
       rows: [...new Set(its.map((i) => i.stock_location).filter(Boolean))].join(", "),
       channel: o.account_name ?? "",

@@ -7,6 +7,7 @@ import { db } from "./db";
 
 export const FIELDS: Record<string, string> = {
   order_ref: "Order number",
+  lf_no: "ListFlow order number, e.g. LF00065",
   units_sku: "Units x SKU, e.g. 1xCK16-BLK-XL",
   name: "Recipient name",
   address1: "Address line 1",
@@ -35,7 +36,8 @@ const PRESETS: { name: string; service: string; columns: string }[] = [
   {
     name: "Royal Mail Click & Drop",
     service: "Royal Mail Tracked 48",
-    columns: `Order reference = units_sku
+    columns: `Order reference = lf_no
+Reference 2 = units_sku
 Full name = name
 Address line 1 = address1
 Address line 2 = address2
@@ -59,7 +61,8 @@ Stock rows = rows`,
   {
     name: "Evri",
     service: "Standard",
-    columns: `Reference = units_sku
+    columns: `Reference = lf_no
+Reference 2 = units_sku
 Recipient Name = name
 Address Line 1 = address1
 Address Line 2 = address2
@@ -77,7 +80,8 @@ Service = service`,
   {
     name: "DPD",
     service: "Next Day",
-    columns: `Customer Reference = units_sku
+    columns: `Customer Reference = lf_no
+Reference 2 = units_sku
 Contact Name = name
 Address 1 = address1
 Address 2 = address2
@@ -96,7 +100,8 @@ Service = service`,
   {
     name: "Parcelforce",
     service: "express48",
-    columns: `Reference = units_sku
+    columns: `Reference = lf_no
+Reference 2 = units_sku
 Recipient Name = name
 Address Line 1 = address1
 Address Line 2 = address2
@@ -189,7 +194,7 @@ export function chooseCourier(o: { account_id: number | null; postcode: string |
   return couriers.find((c) => c.is_default)?.id ?? couriers[0]?.id ?? null;
 }
 
-const GENERIC = "Reference = units_sku\nName = name\nAddress 1 = address1\nAddress 2 = address2\nTown = town\nPostcode = postcode\nCountry = country\nEmail = email\nPhone = phone\nWeight (kg) = weight_kg\nContents = description\nValue = value";
+const GENERIC = "Reference = lf_no\nReference 2 = units_sku\nName = name\nAddress 1 = address1\nAddress 2 = address2\nTown = town\nPostcode = postcode\nCountry = country\nEmail = email\nPhone = phone\nWeight (kg) = weight_kg\nContents = description\nValue = value";
 const PRESET_FOR: Record<string, string> = { evri: "Evri", royalmail: "Royal Mail Click & Drop", dpd: "DPD", parcelforce: "Parcelforce" };
 
 /** A courier's column layout: its own saved one, else its services', else the starting layout for that courier. */

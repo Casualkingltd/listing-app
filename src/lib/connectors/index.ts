@@ -1,3 +1,4 @@
+import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
 import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
@@ -253,7 +254,8 @@ export async function sendOrdersToClickDrop(orderIds: number[]) {
     const sub = items.reduce((t, i) => t + (i.price ?? 0) * i.qty, 0);
     const weight = items.reduce((t, i) => t + (i.weight_g ?? defW) * i.qty, 0);
     return {
-      orderReference: String(o.order_ref),
+      // Reference 1 on the label: ListFlow order number (LF00065).
+      orderReference: orderNo(o.id),
       recipient: {
         address: {
           fullName: String(o.buyer_name ?? ""),
@@ -298,8 +300,11 @@ export async function sendOrdersToClickDrop(orderIds: number[]) {
   for (const [acct, idx] of groups) {
     const these = idx.map((i) => orders[i]);
     const r = await clickDropCreate(idx.map((i) => payload[i]), clickDropKey(acct));
-    const upd = db().prepare(`UPDATE orders SET clickdrop_id = ?, shipping_account_id = ? WHERE order_ref = ? AND id IN (${these.map(() => "?").join(",")})`);
-    for (const c of r.createdOrders ?? []) upd.run(String(c.orderIdentifier), acct, c.orderReference, ...these.map((o) => o.id));
+    const upd = db().prepare(`UPDATE orders SET clickdrop_id = ?, shipping_account_id = ? WHERE id = ? AND id IN (${these.map(() => "?").join(",")})`);
+    for (const c of r.createdOrders ?? []) {
+      const oid = idFromOrderNo(c.orderReference) ?? (these.find((o) => String(o.order_ref) === c.orderReference)?.id ?? 0);
+      upd.run(String(c.orderIdentifier), acct, oid, ...these.map((o) => o.id));
+    }
     failed.push(...(r.failedOrders ?? []).map((f) => `${f.order.orderReference}: ${f.errors.map((e) => e.errorMessage).join(", ")}`));
     sent += r.successCount;
   }

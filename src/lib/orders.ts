@@ -1,3 +1,4 @@
+import { idFromOrderNo } from "@/lib/orderNo";
 import { parse } from "csv-parse/sync";
 import { db } from "./db";
 
@@ -236,6 +237,12 @@ export function importTracking(text: string): TrackingResult {
       if (!ref || !tn) continue;
       const carrier = col.carrier ? (r[col.carrier] ?? "").trim() || null : null;
       let n = upd.run(tn, carrier, ref).changes;
+      // Reference 1 on labels is the ListFlow order number (LF00065).
+      if (!n) {
+        const lf = idFromOrderNo(ref);
+        const o = lf ? (d.prepare(`SELECT order_ref FROM orders WHERE id = ?`).get(lf) as { order_ref: string } | undefined) : undefined;
+        if (o) n = upd.run(tn, carrier, o.order_ref).changes;
+      }
       // Labels now carry "units x SKU" (e.g. 1xCK16-BLK-XL) as the reference: match an order
       // waiting to ship with exactly those items (and the same postcode when the file has one).
       if (!n) {
