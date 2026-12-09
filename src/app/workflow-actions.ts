@@ -1,7 +1,8 @@
 "use server";
 
 import { TABLE_KEYS } from "@/lib/accountSettings";
-import { courierInfo, deleteShippingAccount, forgetShippingCreds, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
+import { courierInfo, deleteShippingAccount, forgetShippingCreds, getShippingAccount, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
+import { evriTest } from "@/lib/connectors/evri";
 import { idFromOrderNo } from "@/lib/orderNo";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -391,7 +392,7 @@ export async function saveShippingAccountAction(f: FormData) {
   const courier = String(f.get("courier") || "evri");
   const name = String(f.get("name") || "").trim() || courierInfo(courier).label;
   const creds: Record<string, string> = {};
-  for (const fd of courierInfo(courier).fields) creds[fd.key] = String(f.get(`cred_${fd.key}`) ?? "");
+  for (const fd of [...courierInfo(courier).fields, ...(courierInfo(courier).optional ?? [])]) creds[fd.key] = String(f.get(`cred_${fd.key}`) ?? "");
   const id = saveShippingAccount({
     id: Number(f.get("id")) || null,
     courier,
@@ -409,6 +410,16 @@ export async function shippingAccountOpAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
   const op = String(f.get("op"));
+  if (op === "test") {
+    const a = getShippingAccount(id);
+    let msg = "";
+    try {
+      msg = a?.courier === "evri" ? await evriTest(a) : "A test is only available for Evri for now.";
+    } catch (e) {
+      msg = `Test failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    redirect(`/settings/shipping-accounts?test=${encodeURIComponent(msg)}#acct-${id}`);
+  }
   if (op === "default") setDefaultShippingAccount(id);
   else if (op === "forget") forgetShippingCreds(id);
   else if (op === "delete") deleteShippingAccount(id);

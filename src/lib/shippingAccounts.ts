@@ -7,15 +7,21 @@ import { ensureCouriers } from "./couriers";
 // "file" accounts get a shipping file to upload on the courier's website;
 // "api" accounts are connected with the courier's API key.
 
-export type CourierInfo = { key: string; label: string; api: "live" | "stored" | "none"; how: string; fields: { key: string; label: string; secret?: boolean }[] };
+export type CourierInfo = { key: string; label: string; api: "live" | "stored" | "none"; how: string; fields: { key: string; label: string; secret?: boolean }[]; optional?: { key: string; label: string }[] };
 
 export const COURIERS: CourierInfo[] = [
   {
     key: "evri",
     label: "Evri",
-    api: "stored",
-    how: "Evri gives API access to business accounts through your Evri account manager. Until then, orders go out as an Evri bulk-upload file from Shipping.",
-    fields: [{ key: "client_id", label: "Client ID" }, { key: "api_key", label: "API key", secret: true }],
+    api: "live",
+    how: "Ask your Evri account manager for API access (the Evri routing and labelling web service). They send a username, password, client ID and client name. Type them here, press Test connection, and labels then print straight from Orders with the tracking number filled in. Until then, orders go out as an Evri bulk-upload file from Shipping.",
+    fields: [
+      { key: "username", label: "API username" },
+      { key: "password", label: "API password", secret: true },
+      { key: "client_id", label: "Client ID" },
+      { key: "client_name", label: "Client name" },
+    ],
+    optional: [{ key: "api_url", label: "API address (only if Evri gives you a different one)" }],
   },
   {
     key: "royalmail",
@@ -89,7 +95,7 @@ export function saveShippingAccount(input: { id?: number | null; courier: string
   const prev = input.id ? getShippingAccount(input.id) : null;
   // Secret boxes left empty keep what was saved before.
   const creds = { ...shippingCreds(prev) };
-  for (const f of info.fields) {
+  for (const f of [...info.fields, ...(info.optional ?? [])]) {
     const v = (input.creds?.[f.key] ?? "").trim();
     if (v) creds[f.key] = v;
   }
@@ -138,4 +144,19 @@ export function clickDropKeys(): { accountId: number | null; key: string; isDefa
     .filter((k) => k.key);
   if (!out.length && process.env.CLICKDROP_API_KEY) out.push({ accountId: null, key: process.env.CLICKDROP_API_KEY, isDefault: true });
   return out;
+}
+
+/** Evri accounts connected with their API, default first. */
+export function evriApiAccounts(): ShippingAccount[] {
+  return (db().prepare(`SELECT * FROM shipping_accounts WHERE courier = 'evri' AND mode = 'api' AND active = 1 ORDER BY is_default DESC, id`).all() as ShippingAccount[]);
+}
+
+/** The shipping account an order's labels go through: its service's account, else the default account. */
+export function shippingAccountForOrder(orderId: number): ShippingAccount | null {
+  const r = db()
+    .prepare(`SELECT c.shipping_account_id FROM orders o LEFT JOIN couriers c ON c.id = o.courier_id WHERE o.id = ?`)
+    .get(orderId) as { shipping_account_id: number | null } | undefined;
+  const own = r?.shipping_account_id ? getShippingAccount(r.shipping_account_id) : null;
+  if (own && own.active) return own;
+  return (db().prepare(`SELECT * FROM shipping_accounts WHERE is_default = 1 AND active = 1`).get() as ShippingAccount | undefined) ?? null;
 }

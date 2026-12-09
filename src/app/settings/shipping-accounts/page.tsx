@@ -8,8 +8,8 @@ import { AccountForm } from "./AccountForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function ShippingAccountsPage({ searchParams }: { searchParams: Promise<{ saved?: string; done?: string }> }) {
-  const { saved, done } = await searchParams;
+export default async function ShippingAccountsPage({ searchParams }: { searchParams: Promise<{ saved?: string; done?: string; test?: string }> }) {
+  const { saved, done, test } = await searchParams;
   const accounts = listShippingAccounts();
   const services = listCouriers();
   return (
@@ -17,6 +17,7 @@ export default async function ShippingAccountsPage({ searchParams }: { searchPar
       title="Shipping accounts"
       intro="Your accounts with each courier. Add as many as you need, including several with the same courier. The default one is used for every order that no shipping rule sends elsewhere."
     >
+      {test && <p className={test.startsWith("Test failed") ? "warn" : "ok"}>{test}</p>}
       {(saved || done) && <p className="ok">{done === "delete" ? "Removed." : done === "forget" ? "Login removed." : done === "default" ? "Default courier changed." : "Saved."}</p>}
       <div className="stack">
         {accounts.map((a) => {
@@ -32,11 +33,14 @@ export default async function ShippingAccountsPage({ searchParams }: { searchPar
                   {a.is_default ? <span className="badge approved">Default</span> : null} {!a.active && <span className="badge">Not in use</span>}
                   <div className="hint">
                     {a.account_number ? `Account ${a.account_number} · ` : ""}
-                    {live ? "Connected: orders, labels and tracking go through the API" : a.mode === "api" ? "Login saved. Orders go out as a shipping file until the direct connection is built" : "Shipping file: upload it on the courier's website"}
+                    {live ? (a.courier === "evri" ? "Connected: Get postage label books the parcel with Evri and prints its label; the tracking number goes to the marketplace when you mark it despatched" : "Connected: orders, labels and tracking go through the API") : a.mode === "api" ? "Login saved. Orders go out as a shipping file until the direct connection is built" : "Shipping file: upload it on the courier's website"}
                     {linked.length ? ` · Services: ${linked.map((s) => s.name).join(", ")}` : ""}
                   </div>
                 </div>
                 <div className="row" style={{ gap: 6 }}>
+                  {a.mode === "api" && a.courier === "evri" && (
+                    <form action={shippingAccountOpAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="op" value="test" /><button className="secondary">Test connection</button></form>
+                  )}
                   {!a.is_default && (
                     <form action={shippingAccountOpAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="op" value="default" /><button className="secondary">Make default</button></form>
                   )}

@@ -1,25 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
+import { PDFDocument } from "pdf-lib";
 import { currentUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { clickDropKey, clickDropLabels } from "@/lib/connectors/clickdrop";
+import { LABEL_DIR } from "@/lib/connectors/evri";
 
 export const dynamic = "force-dynamic";
 
-// Label PDF from Click & Drop for the ticked orders.
+// One PDF with the labels for the ticked orders: Evri labels saved here, plus Click & Drop labels.
 export async function GET(req: NextRequest) {
   if (!(await currentUser())) return NextResponse.redirect(new URL("/login", req.url));
+  const back = (msg: string) => NextResponse.redirect(new URL(`/orders?msg=${encodeURIComponent(msg)}`, req.url));
   const ids = (req.nextUrl.searchParams.get("ids") ?? "").split(",").map(Number).filter((n) => n > 0);
   const rows = ids.length
-    ? (db().prepare(`SELECT clickdrop_id, shipping_account_id FROM orders WHERE id IN (${ids.map(() => "?").join(",")}) AND clickdrop_id IS NOT NULL`).all(...ids) as { clickdrop_id: string; shipping_account_id: number | null }[])
+    ? (db().prepare(`SELECT id, clickdrop_id, shipping_account_id, label_file FROM orders WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { id: number; clickdrop_id: string | null; shipping_account_id: number | null; label_file: string | null }[])
     : [];
-  const accts = [...new Set(rows.map((r) => r.shipping_account_id))];
-  if (accts.length > 1) return NextResponse.redirect(new URL(`/orders?msg=${encodeURIComponent("These orders are on different Royal Mail accounts. Print the labels for each account separately.")}`, req.url));
-  const cd = rows.map((r) => r.clickdrop_id);
-  if (!cd.length) return NextResponse.redirect(new URL(`/orders?msg=${encodeURIComponent("These orders are not in Click & Drop yet.")}`, req.url));
+  const files = rows.filter((r) => r.label_file).map((r) => path.join(LABEL_DIR, path.basename(r.label_file!))).filter((f) => fs.existsSync(f));
+  const cdRows = rows.filter((r) => !r.label_file && r.clickdrop_id);
+  if (!files.length && !cdRows.length) return back("These orders have no labels yet. Use Get postage label first.");
+  const pdfs: Uint8Array[] = files.map((f) => new Uint8Array(fs.readFileSync(f)));
   try {
-    const pdf = await clickDropLabels(cd, clickDropKey(accts[0]));
-    return new Response(new Uint8Array(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="labels.pdf"` } });
+    for (const acct of new Set(cdRows.map((r) => r.shipping_account_id)))
+      pdfs.push(new Uint8Array(await clickDropLabels(cdRows.filter((r) => r.shipping_account_id === acct).map((r) => r.clickdrop_id!), clickDropKey(acct))));
   } catch (e) {
-    return NextResponse.redirect(new URL(`/orders?msg=${encodeURIComponent(e instanceof Error ? e.message : String(e))}`, req.url));
+    if (!pdfs.length) return back(e instanceof Error ? e.message : String(e));
   }
+  let out: Uint8Array = pdfs[0];
+  if (pdfs.length > 1) {
+    const all = await PDFDocument.create();
+    for (const b of pdfs) {
+      try {
+        const doc = await PDFDocument.load(b);
+        for (const pg of await all.copyPages(doc, doc.getPageIndices())) all.addPage(pg);
+      } catch {}
+    }
+    out = await all.save();
+  }
+  return new Response(new Uint8Array(out), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="labels.pdf"` } });
 }

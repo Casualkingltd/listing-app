@@ -44,6 +44,12 @@ export function AccountForm({
                 />
               </label>
             ))}
+            {(info.optional ?? []).map((f) => (
+              <label key={f.key}>
+                {f.label}
+                <input name={`cred_${f.key}`} autoComplete="off" placeholder={savedFields?.includes(f.key) ? "Saved. Leave empty to keep it" : ""} />
+              </label>
+            ))}
           </div>
           <span className="hint">Stored encrypted. Type it here only, never in a chat or email.</span>
         </div>

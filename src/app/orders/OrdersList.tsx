@@ -212,7 +212,7 @@ export function OrdersList({
                       </label>
                       <div className="row" style={{ gap: 6, flexWrap: "nowrap", marginTop: 8 }}>
                         {open ? (
-                          <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-label" button={<>Get postage label</>} direct="labels" />
+                          <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-label" button={<>{o.tracking ? "Print postage label" : "Get postage label"}</>} direct="labels" />
                         ) : (
                           <Link href={`/orders/${o.id}`} className="button secondary eo-label">View order</Link>
                         )}

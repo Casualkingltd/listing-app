@@ -400,6 +400,9 @@ const MIGRATIONS: string[] = [
    ALTER TABLE orders ADD COLUMN shipping_account_id INTEGER;`,
   // Evri is the default service for orders no shipping rule sends elsewhere.
   `UPDATE couriers SET is_default = 1 WHERE id = (SELECT id FROM couriers WHERE name LIKE 'Evri%' ORDER BY sort, id LIMIT 1) AND NOT EXISTS (SELECT 1 FROM couriers WHERE is_default = 1);`,
+  // Labels made directly with a courier's API (Evri): the saved PDF and any error.
+  `ALTER TABLE orders ADD COLUMN label_file TEXT;
+   ALTER TABLE orders ADD COLUMN label_error TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

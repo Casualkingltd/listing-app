@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { cloneOrder, createBatchFor, runSimple, updateOrder, type OrderEdit } from "@/lib/orderActions";
 import { clickDropConfigured, clickDropManifest } from "@/lib/connectors/clickdrop";
+import { evriLabel } from "@/lib/connectors/evri";
+import { evriApiAccounts, shippingAccountForOrder } from "@/lib/shippingAccounts";
 import { sendOrdersToClickDrop } from "@/lib/connectors";
 import { db } from "@/lib/db";
 
@@ -19,6 +21,7 @@ export async function orderAction(op: string, ids: number[], data: Record<string
   if (!ids.length && op !== "manifest") return { msg: "Tick at least one order.", ok: false };
   try {
     let r: ActionResult;
+    const evriFailed: string[] = [];
     switch (op) {
       case "batch": {
         const b = createBatchFor(ids);
@@ -34,20 +37,51 @@ export async function orderAction(op: string, ids: number[], data: Record<string
         r = { msg: "Despatch notes opened in a new tab.", ok: true, open: `/print?type=packing&ids=${ids.join(",")}` };
         break;
       case "labels": {
-        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Shipping accounts.", ok: false };
-        const fresh = ids.filter((id) => (db().prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status === "new");
-        if (fresh.length) createBatchFor(fresh);
-        const sent = await sendOrdersToClickDrop(ids);
-        const ready = (db().prepare(`SELECT COUNT(*) n FROM orders WHERE id IN (${ids.map(() => "?").join(",")}) AND clickdrop_id IS NOT NULL`).get(...ids) as { n: number }).n;
+        // Orders whose shipping account is a connected Evri account are booked with Evri;
+        // the rest go to Royal Mail Click & Drop when it is connected.
+        const evri: number[] = [];
+        const rest: number[] = [];
+        for (const id of ids) {
+          const acct = shippingAccountForOrder(id);
+          const already = (db().prepare(`SELECT label_file FROM orders WHERE id = ?`).get(id) as { label_file: string | null } | undefined)?.label_file;
+          if (already) evri.push(id);
+          else if (acct && acct.courier === "evri" && acct.mode === "api") {
+            try {
+              await evriLabel(acct, id);
+              evri.push(id);
+            } catch (e) {
+              rest.push(-id);
+              evriFailed.push(`${(db().prepare(`SELECT order_ref FROM orders WHERE id = ?`).get(id) as { order_ref: string }).order_ref}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          } else rest.push(id);
+        }
+        const toCd = rest.filter((n) => n > 0);
+        let cdMsg = "";
+        let cdOk = true;
+        if (toCd.length) {
+          if (!clickDropConfigured()) {
+            cdMsg = evriApiAccounts().length
+              ? `${toCd.length} order(s) are not on a connected Evri account or Click & Drop. `
+              : "Evri is not connected yet: add its API login in Settings → Shipping accounts, or use the Evri shipping file on the Shipping page. ";
+            cdOk = false;
+          } else {
+            const fresh = toCd.filter((id) => (db().prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status === "new");
+            if (fresh.length) createBatchFor(fresh);
+            const sent = await sendOrdersToClickDrop(toCd);
+            cdMsg = `${sent.sent ? `Sent ${sent.sent} order(s) to Click & Drop. ` : ""}${sent.failed.length ? `Failed: ${sent.failed.join(" | ")}. ` : ""}`;
+            cdOk = !sent.failed.length;
+          }
+        }
+        const ready = (db().prepare(`SELECT COUNT(*) n FROM orders WHERE id IN (${ids.map(() => "?").join(",")}) AND (clickdrop_id IS NOT NULL OR label_file IS NOT NULL)`).get(...ids) as { n: number }).n;
         r = {
-          msg: `${sent.sent ? `Sent ${sent.sent} order(s) to Click & Drop. ` : ""}${sent.failed.length ? `Failed: ${sent.failed.join(" | ")}. ` : ""}${ready ? "Labels are opening in a new tab." : "No labels to print."}`,
-          ok: !sent.failed.length,
+          msg: `${evri.length ? `Evri labels ready for ${evri.length} order(s). ` : ""}${evriFailed.length ? `Evri failed: ${evriFailed.join(" | ")}. ` : ""}${cdMsg}${ready ? "Labels are opening in a new tab." : "No labels to print."}`,
+          ok: cdOk && !evriFailed.length,
           open: ready ? `/orders/labels?ids=${ids.join(",")}` : undefined,
         };
         break;
       }
       case "manifest": {
-        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Shipping accounts.", ok: false };
+        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Shipping accounts. Evri parcels need no manifest.", ok: false };
         const m = await clickDropManifest();
         r = { msg: m.manifestNumber ? `Manifest ${m.manifestNumber} made in Click & Drop.` : "Manifest sent to Click & Drop.", ok: true };
         break;
