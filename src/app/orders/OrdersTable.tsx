@@ -53,7 +53,6 @@ export type Sign = { key: string; label: string; tone: "ok" | "info" | "warn" | 
 
 type ColId = "photo" | "signs" | "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
 const COLS: { id: ColId; label: string; width?: number }[] = [
-  { id: "photo", label: "Photo", width: 90 },
   { id: "channel", label: "Channel & reference", width: 190 },
   { id: "signs", label: "Status icons", width: 130 },
   { id: "value", label: "Order value", width: 90 },
@@ -255,13 +254,12 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
     case "channel": {
       const st = CHANNEL_STYLE[o.channelKey];
       return (
-        <div className="ot-channel">
+        <div className="ot-channel" title={`${o.channel} account: ${o.trading}`}>
           <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
             <span className="ot-logo" style={{ color: st?.color ?? "#344054" }}>{st?.text ?? o.channel}</span>
             <span title={o.country}>{flag(o.country)}</span>
           </div>
-          <div className="muted">{o.trading}</div>
-          <div className="ot-ref">{o.ref}</div>
+          <div className="ot-ref" title={`${o.channel} · ${o.trading}`}>{o.ref}</div>
         </div>
       );
     }
