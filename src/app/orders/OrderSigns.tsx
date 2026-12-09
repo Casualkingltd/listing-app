@@ -2,6 +2,7 @@ import type { Sign } from "./OrdersTable";
 
 // Our own small line icons (24px grid), one per sign.
 const PATHS: Record<string, React.ReactNode> = {
+  needs: <><path d="M3 8l9-5 9 5v8l-9 5-9-5z" /><path d="M3 8l9 5 9-5M12 13v8" /></>,
   late: <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>,
   service: <><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" /><circle cx="7" cy="18" r="1.6" /><circle cx="17" cy="18" r="1.6" /></>,
   label_error: <><path d="M4 5h11l5 7-5 7H4z" /><path d="M8 9l5 6M13 9l-5 6" /></>,
@@ -18,14 +19,16 @@ const PATHS: Record<string, React.ReactNode> = {
   cancelled: <><circle cx="12" cy="12" r="9" /><path d="M6 6l12 12" /></>,
 };
 
+const STAGE = new Set(["needs", "label", "shipped", "cancelled"]);
+
 /** The status icons on an order, with the meaning on hover. */
 export function OrderSigns({ signs }: { signs?: Sign[] }) {
   if (!signs?.length) return null;
   return (
     <div className="signs" aria-label="Order status">
       {signs.map((s) => (
-        <span key={s.key} className={`sign sign-${s.tone}`} title={s.label} aria-label={s.label} role="img">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{PATHS[s.key]}</svg>
+        <span key={s.key} className={`sign sign-${s.tone}${STAGE.has(s.key) ? " sign-stage" : ""}`} title={s.label} aria-label={s.label} role="img">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{PATHS[s.key]}</svg>
         </span>
       ))}
     </div>
@@ -33,6 +36,7 @@ export function OrderSigns({ signs }: { signs?: Sign[] }) {
 }
 
 const KEY: Sign[] = [
+  { key: "needs", label: "Needs postage (no label yet)", tone: "warn" },
   { key: "late", label: "Late", tone: "bad" },
   { key: "service", label: "No shipping service", tone: "warn" },
   { key: "label_error", label: "Label failed", tone: "bad" },

@@ -38,6 +38,8 @@ function signsFor(
 ): Sign[] {
   const out: Sign[] = [];
   const open = o.status === "new" || o.status === "labelling";
+  // The order's stage comes first, on every order: needs postage, label created or dispatched.
+  if (o.status === "new" && !o.label_file && !o.clickdrop_id) out.push({ key: "needs", label: "Needs postage: no label yet", tone: "warn" });
   if (x.late) out.push({ key: "late", label: "Late: past its dispatch-by date", tone: "bad" });
   if (o.status === "new" && !x.service) out.push({ key: "service", label: "No shipping service chosen yet", tone: "warn" });
   if (o.label_error && o.status === "new") out.push({ key: "label_error", label: `Label failed: ${o.label_error}`, tone: "bad" });
