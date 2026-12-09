@@ -1,74 +1,46 @@
-import { getSettings, ukNow } from "@/lib/settings";
-import { emailConfigured } from "@/lib/email";
-import { saveSettingsAction } from "@/app/workflow-actions";
-import { SubmitButton } from "@/components/SubmitButton";
+import Link from "next/link";
+import { listShippingAccounts, courierInfo } from "@/lib/shippingAccounts";
+import { listAccounts } from "@/lib/products";
 
 export const dynamic = "force-dynamic";
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
-  const { saved } = await searchParams;
-  const s = getSettings();
-  const now = ukNow();
-  const check = (k: "po_auto_send" | "shipping_auto", label: string) => (
-    <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
-      <input type="checkbox" name={k} defaultChecked={s[k] === "1"} style={{ width: "auto" }} /> {label}
-    </label>
-  );
+const TILES: { href: string; title: string; text: string; icon: string; color: string }[] = [
+  { href: "/settings/integrations", title: "Integrations", text: "Connect and manage your online stores and courier accounts, so orders come in and labels go out by themselves", icon: "⛓", color: "#2f9e44" },
+  { href: "/settings/company", title: "Company address", text: "Set up and manage your trading and return addresses", icon: "⌖", color: "#1c7ed6" },
+  { href: "/people", title: "User management", text: "Set up and manage the people who can sign in to ListFlow", icon: "☺", color: "#e8590c" },
+  { href: "/accounts#defaults", title: "Trading names", text: "Your selling accounts and the brand, policies and defaults each one trades with", icon: "▦", color: "#1098ad" },
+  { href: "/settings/shipping-accounts", title: "Shipping accounts", text: "Set up and manage your Evri, Royal Mail, DPD and other courier accounts, as many as you need", icon: "⌂", color: "#0ca678" },
+  { href: "/couriers", title: "Shipping services", text: "See your shipping services, their upload file layouts and which one is the default", icon: "⛟", color: "#5f3dc4" },
+  { href: "/settings/labels", title: "Label format", text: "Choose the size your despatch notes print at: 6 × 4 inch thermal labels or A4", icon: "▤", color: "#ae3ec9" },
+  { href: "/couriers#rules", title: "Shipping rules", text: "Set up rules that choose the courier and service for each order automatically", icon: "⚑", color: "#c92a2a" },
+  { href: "/settings/returns", title: "Returns", text: "Your return address and the returns note printed on every despatch note", icon: "↺", color: "#e03131" },
+  { href: "/settings/data", title: "My data", text: "Download your orders, or erase customers' details from old orders", icon: "◫", color: "#a07a2c" },
+  { href: "/settings/customs", title: "Customs", text: "Manage your customs details for parcels leaving the UK (EORI, IOSS, tariff code)", icon: "◍", color: "#2b7a9b" },
+  { href: "/settings/misc", title: "Miscellaneous", text: "Daily workflow, listing defaults, shipping file defaults and photo settings", icon: "⋯", color: "#94a52b" },
+];
+
+export default async function SettingsPage() {
+  const ship = listShippingAccounts();
+  const def = ship.find((a) => a.is_default);
+  const stores = listAccounts();
   return (
     <>
-      <div className="spread"><h1>Settings</h1><a className="button secondary" href="/settings/photos">Photo settings</a></div>
-      {saved && <p className="muted">Saved.</p>}
-      <form action={saveSettingsAction} className="stack">
-        <div className="card stack">
-          <h2 style={{ marginTop: 0 }}>Your business</h2>
-          <p className="hint">Shown on purchase orders and packing slips.</p>
-          <div className="grid2">
-            <label>Business name<input name="business_name" defaultValue={s.business_name} /></label>
-            <label>Email for supplier replies<input type="email" name="business_email" defaultValue={s.business_email} /></label>
-            <label>Phone<input name="business_phone" defaultValue={s.business_phone} /></label>
-            <label>VAT number<input name="vat_number" defaultValue={s.vat_number} placeholder="e.g. GB123456789" /><span className="hint">Shown on purchase orders, packing slips and supplier messages.</span></label>
-          </div>
-          <label>Delivery address for suppliers<textarea name="business_address" rows={3} defaultValue={s.business_address} /></label>
-        </div>
-
-        <div className="card stack">
-          <h2 style={{ marginTop: 0 }}>Daily workflow</h2>
-          <p className="hint">UK time now: {now.time}. Each supplier&apos;s order cut-off is set on the Suppliers page.</p>
-          {check("po_auto_send", "Create and email each supplier's purchase order automatically at its cut-off time")}
-          {!emailConfigured() && <p className="warn">Email is not set up yet, so purchase orders will be created but not sent. Add the SMTP settings in your hosting variables.</p>}
-          {check("shipping_auto", "Create the shipping file automatically at the dispatch cut-off")}
-          <div className="grid2">
-            <label>Dispatch cut-off time<input type="time" name="dispatch_cutoff" defaultValue={s.dispatch_cutoff} /></label>
-          </div>
-        </div>
-
-        <div className="card stack" id="listing-defaults">
-          <h2 style={{ marginTop: 0 }}>Listing defaults</h2>
-          <div className="grid2">
-            <label>
-              Brand for Amazon (GTIN exemption)
-              <input name="amazon_brand" defaultValue={s.amazon_brand} placeholder="The brand name Amazon approved" />
-              <span className="hint">Used on Amazon accounts that have no brand of their own (Selling accounts → Default settings), with no EAN needed.</span>
-            </label>
-            <label>
-              EAN on other channels when a product has none
-              <input name="ean_default" defaultValue={s.ean_default || "Does not apply"} />
-              <span className="hint">eBay, Etsy, TikTok and the rest. You can type a real EAN for any product or size on its page.</span>
-            </label>
-          </div>
-          {!s.amazon_brand && <p className="warn" style={{ margin: 0 }}>Add your Amazon brand so Amazon listings use your GTIN exemption.</p>}
-        </div>
-
-        <div className="card stack">
-          <h2 style={{ marginTop: 0 }}>Shipping file defaults</h2>
-          <div className="grid2">
-            <label>Shipping service<input name="default_service" defaultValue={s.default_service} placeholder="e.g. Royal Mail Tracked 48" /></label>
-            <label>Package size<input name="default_package" defaultValue={s.default_package} placeholder="e.g. Small parcel" /></label>
-            <label>Weight per item if not set (g)<input name="default_weight_g" inputMode="numeric" defaultValue={s.default_weight_g} /></label>
-          </div>
-        </div>
-        <div><SubmitButton pending="Saving...">Save settings</SubmitButton></div>
-      </form>
+      <h1>Settings</h1>
+      <p className="muted" style={{ marginTop: -6 }}>
+        {stores.length} selling account{stores.length === 1 ? "" : "s"} · {ship.length} shipping account{ship.length === 1 ? "" : "s"}
+        {def && <> · default courier <strong>{courierInfo(def.courier).label}{def.name !== courierInfo(def.courier).label ? ` (${def.name})` : ""}</strong></>}
+      </p>
+      <div className="tiles">
+        {TILES.map((t) => (
+          <Link key={t.href} href={t.href} className="tile">
+            <div className="tile-head">
+              <span className="tile-icon" style={{ background: t.color }}>{t.icon}</span>
+              <strong>{t.title}</strong>
+            </div>
+            <p>{t.text}</p>
+          </Link>
+        ))}
+      </div>
     </>
   );
 }

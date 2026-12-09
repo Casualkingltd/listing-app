@@ -1,4 +1,5 @@
 import { api } from "./common";
+import { clickDropKeys } from "../shippingAccounts";
 
 // Royal Mail Click & Drop API. The API key comes from Click & Drop
 // (Settings > Integrations > Click & Drop API) and goes in hosting settings
@@ -7,11 +8,18 @@ import { api } from "./common";
 
 const API = "https://api.parcel.royalmail.com/api/v1";
 
+// Keys come from Royal Mail shipping accounts (Settings → Shipping accounts), or CLICKDROP_API_KEY.
 export function clickDropConfigured() {
-  return !!process.env.CLICKDROP_API_KEY;
+  return clickDropKeys().length > 0;
 }
 
-const headers = () => ({ authorization: process.env.CLICKDROP_API_KEY! });
+/** The key for a Royal Mail shipping account, else the default one. */
+export function clickDropKey(accountId?: number | null) {
+  const keys = clickDropKeys();
+  return (keys.find((k) => k.accountId === accountId) ?? keys.find((k) => k.isDefault) ?? keys[0])?.key ?? "";
+}
+
+const headers = (key: string) => ({ authorization: key });
 
 export type CdOrder = {
   orderReference: string;
@@ -36,10 +44,10 @@ type CreateResult = {
   failedOrders?: { order: { orderReference: string }; errors: { errorMessage: string; fields?: { fieldName: string }[] }[] }[];
 };
 
-export async function clickDropCreate(orders: CdOrder[]): Promise<CreateResult> {
+export async function clickDropCreate(orders: CdOrder[], key = clickDropKey()): Promise<CreateResult> {
   const result: CreateResult = { successCount: 0, errorsCount: 0, createdOrders: [], failedOrders: [] };
   for (let i = 0; i < orders.length; i += 100) {
-    const r = await api<CreateResult>(`${API}/orders`, { method: "POST", headers: headers(), json: { items: orders.slice(i, i + 100) } });
+    const r = await api<CreateResult>(`${API}/orders`, { method: "POST", headers: headers(key), json: { items: orders.slice(i, i + 100) } });
     result.successCount += r.successCount;
     result.errorsCount += r.errorsCount;
     result.createdOrders!.push(...(r.createdOrders ?? []));
@@ -48,19 +56,19 @@ export async function clickDropCreate(orders: CdOrder[]): Promise<CreateResult> 
   return result;
 }
 
-export async function clickDropStatus(ids: string[]): Promise<{ orderIdentifier: number; orderReference: string; trackingNumber?: string; shippedOn?: string; despatchedOn?: string }[]> {
+export async function clickDropStatus(ids: string[], key = clickDropKey()): Promise<{ orderIdentifier: number; orderReference: string; trackingNumber?: string; shippedOn?: string; despatchedOn?: string }[]> {
   const out: { orderIdentifier: number; orderReference: string; trackingNumber?: string; shippedOn?: string; despatchedOn?: string }[] = [];
   for (let i = 0; i < ids.length; i += 100) {
-    const r = await api<typeof out>(`${API}/orders/${ids.slice(i, i + 100).join(";")}`, { headers: headers() });
+    const r = await api<typeof out>(`${API}/orders/${ids.slice(i, i + 100).join(";")}`, { headers: headers(key) });
     out.push(...r);
   }
   return out;
 }
 
 /** Label PDF for orders already in Click & Drop. Only works on accounts that allow labels through the API. */
-export async function clickDropLabels(ids: string[]): Promise<Buffer> {
+export async function clickDropLabels(ids: string[], key = clickDropKey()): Promise<Buffer> {
   const res = await fetch(`${API}/orders/${ids.join(";")}/label?documentType=postageLabel&includeReturnsLabel=false&includeCN=true`, {
-    headers: { ...headers(), accept: "application/pdf" },
+    headers: { ...headers(key), accept: "application/pdf" },
     signal: AbortSignal.timeout(60_000),
   });
   if (!res.ok) {
@@ -77,5 +85,8 @@ export async function clickDropLabels(ids: string[]): Promise<Buffer> {
 
 /** Manifests every eligible Royal Mail order in Click & Drop (end-of-day collection list). */
 export async function clickDropManifest(): Promise<{ manifestNumber?: number; documentPdf?: string }> {
-  return api(`${API}/manifests`, { method: "POST", headers: headers(), json: { carrierName: "Royal Mail" } });
+  // Every connected Royal Mail account.
+  let last: { manifestNumber?: number; documentPdf?: string } = {};
+  for (const k of clickDropKeys()) last = await api(`${API}/manifests`, { method: "POST", headers: headers(k.key), json: { carrierName: "Royal Mail" } });
+  return last;
 }

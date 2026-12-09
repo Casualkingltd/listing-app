@@ -114,7 +114,7 @@ Service = service`,
   },
 ];
 
-export type Courier = { id: number; name: string; default_service: string | null; columns: string; active: number; sort: number };
+export type Courier = { id: number; name: string; default_service: string | null; columns: string; active: number; sort: number; shipping_account_id?: number | null; is_default?: number };
 export type CourierRule = {
   id: number;
   courier_id: number;
@@ -132,6 +132,7 @@ export function ensureCouriers() {
   if (n) return;
   const ins = db().prepare(`INSERT INTO couriers (name, default_service, columns, sort) VALUES (?, ?, ?, ?)`);
   PRESETS.forEach((p, i) => ins.run(p.name, p.service, p.columns, i));
+  db().prepare(`UPDATE couriers SET is_default = 1 WHERE id = (SELECT id FROM couriers WHERE name LIKE 'Evri%' ORDER BY sort, id LIMIT 1)`).run();
 }
 
 export function listCouriers(activeOnly = false): Courier[] {
@@ -166,7 +167,7 @@ export function parseColumns(text: string): { header: string; field: string | nu
     });
 }
 
-/** Picks a courier for an order: first matching rule, else the first active courier. */
+/** Picks a courier for an order: first matching rule, else the default service, else the first active one. */
 export function chooseCourier(o: { account_id: number | null; postcode: string | null; weight_g: number; value: number }, rules = listRules(), couriers = listCouriers(true)): number | null {
   const activeIds = new Set(couriers.map((c) => c.id));
   const pc = (o.postcode ?? "").toUpperCase().replace(/\s/g, "");
@@ -183,5 +184,6 @@ export function chooseCourier(o: { account_id: number | null; postcode: string |
     }
     return r.courier_id;
   }
-  return couriers[0]?.id ?? null;
+  // No rule matched: the default service (Evri unless you change it), else the first in the list.
+  return couriers.find((c) => c.is_default)?.id ?? couriers[0]?.id ?? null;
 }

@@ -14,6 +14,15 @@ export const SETTING_KEYS = [
   "default_package", // e.g. "Large letter", "Small parcel"
   "amazon_brand", // brand on every Amazon listing (the brand the GTIN exemption is for)
   "ean_default", // EAN on other channels when a product has none, e.g. "Does not apply"
+  "return_address", // where returns go, if not the business address
+  "returns_note", // printed on despatch notes
+  "returns_days", // e.g. 30
+  "label_size", // "6x4" thermal or "A4"
+  "customs_contents", // Sale of goods, Gift, Commercial sample, Documents, Returned goods
+  "customs_origin", // default country of origin
+  "customs_hs", // default tariff (HS) code
+  "eori", // EORI number
+  "ioss", // IOSS number for EU sales
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 

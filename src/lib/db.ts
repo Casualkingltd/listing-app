@@ -382,6 +382,24 @@ const MIGRATIONS: string[] = [
   // The marketplace's item number and photo for each order line, so orders show a photo even when the SKU is not in Products.
   `ALTER TABLE order_items ADD COLUMN item_ref TEXT;
    ALTER TABLE order_items ADD COLUMN image_url TEXT;`,
+  // Shipping accounts: several accounts per courier (Evri, Royal Mail, DPD...), one of them the default.
+  `CREATE TABLE shipping_accounts (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     courier TEXT NOT NULL,                 -- evri, royalmail, dpd, parcelforce, yodel, dhl, ups, fedex, other
+     name TEXT NOT NULL,
+     account_number TEXT,
+     mode TEXT NOT NULL DEFAULT 'file',     -- 'file' (upload file on the courier's website) or 'api' (connected)
+     credentials TEXT,                      -- encrypted API key / login for 'api'
+     is_default INTEGER NOT NULL DEFAULT 0,
+     active INTEGER NOT NULL DEFAULT 1,
+     notes TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   ALTER TABLE couriers ADD COLUMN shipping_account_id INTEGER REFERENCES shipping_accounts(id) ON DELETE SET NULL;
+   ALTER TABLE couriers ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE orders ADD COLUMN shipping_account_id INTEGER;`,
+  // Evri is the default service for orders no shipping rule sends elsewhere.
+  `UPDATE couriers SET is_default = 1 WHERE id = (SELECT id FROM couriers WHERE name LIKE 'Evri%' ORDER BY sort, id LIMIT 1) AND NOT EXISTS (SELECT 1 FROM couriers WHERE is_default = 1);`,
 ];
 
 function migrate(db: Database.Database) {

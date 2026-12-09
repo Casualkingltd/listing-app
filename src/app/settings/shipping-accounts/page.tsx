@@ -1,0 +1,68 @@
+import Link from "next/link";
+import { COURIERS, courierInfo, listShippingAccounts, shippingCreds } from "@/lib/shippingAccounts";
+import { listCouriers } from "@/lib/couriers";
+import { saveShippingAccountAction, shippingAccountOpAction } from "@/app/workflow-actions";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { SettingsShell } from "@/components/SettingsShell";
+import { AccountForm } from "./AccountForm";
+
+export const dynamic = "force-dynamic";
+
+export default async function ShippingAccountsPage({ searchParams }: { searchParams: Promise<{ saved?: string; done?: string }> }) {
+  const { saved, done } = await searchParams;
+  const accounts = listShippingAccounts();
+  const services = listCouriers();
+  return (
+    <SettingsShell
+      title="Shipping accounts"
+      intro="Your accounts with each courier. Add as many as you need, including several with the same courier. The default one is used for every order that no shipping rule sends elsewhere."
+    >
+      {(saved || done) && <p className="ok">{done === "delete" ? "Removed." : done === "forget" ? "Login removed." : done === "default" ? "Default courier changed." : "Saved."}</p>}
+      <div className="stack">
+        {accounts.map((a) => {
+          const info = courierInfo(a.courier);
+          const creds = shippingCreds(a);
+          const linked = services.filter((s) => s.shipping_account_id === a.id);
+          const live = a.mode === "api" && info.api === "live";
+          return (
+            <div key={a.id} id={`acct-${a.id}`} className={`card stack ship-acct ${a.is_default ? "is-default" : ""}`}>
+              <div className="spread">
+                <div>
+                  <strong style={{ fontSize: 17 }}>{info.label}</strong> <span className="muted">· {a.name}</span>{" "}
+                  {a.is_default ? <span className="badge approved">Default</span> : null} {!a.active && <span className="badge">Not in use</span>}
+                  <div className="hint">
+                    {a.account_number ? `Account ${a.account_number} · ` : ""}
+                    {live ? "Connected: orders, labels and tracking go through the API" : a.mode === "api" ? "Login saved. Orders go out as a shipping file until the direct connection is built" : "Shipping file: upload it on the courier's website"}
+                    {linked.length ? ` · Services: ${linked.map((s) => s.name).join(", ")}` : ""}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  {!a.is_default && (
+                    <form action={shippingAccountOpAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="op" value="default" /><button className="secondary">Make default</button></form>
+                  )}
+                  {a.credentials && (
+                    <form action={shippingAccountOpAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="op" value="forget" /><ConfirmButton message="Remove the saved login for this account?">Remove login</ConfirmButton></form>
+                  )}
+                  <form action={shippingAccountOpAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="op" value="delete" /><ConfirmButton className="danger-outline" message={`Remove the shipping account “${a.name}”? Its services stay, unlinked.`}>Remove</ConfirmButton></form>
+                </div>
+              </div>
+              <details open={saved === String(a.id)}>
+                <summary style={{ cursor: "pointer" }}>Change</summary>
+                <div style={{ marginTop: 10 }}>
+                  <AccountForm couriers={COURIERS} action={saveShippingAccountAction} initial={{ id: a.id, courier: a.courier, name: a.name, account_number: a.account_number, notes: a.notes, active: a.active, is_default: a.is_default }} savedFields={Object.keys(creds)} />
+                </div>
+              </details>
+            </div>
+          );
+        })}
+      </div>
+      <h2>Add a shipping account</h2>
+      <div className="card">
+        <AccountForm couriers={COURIERS} action={saveShippingAccountAction} />
+      </div>
+      <p className="hint">
+        Link each shipping service (and its upload file) to an account in <Link href="/couriers">Shipping services</Link>, and send orders to the right one with <Link href="/couriers#rules">Shipping rules</Link>.
+      </p>
+    </SettingsShell>
+  );
+}

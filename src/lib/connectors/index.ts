@@ -10,7 +10,8 @@ import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebay
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
 import { amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
-import { clickDropConfigured, clickDropCreate, clickDropStatus, type CdOrder } from "./clickdrop";
+import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
+import { clickDropKeys } from "../shippingAccounts";
 
 export const CONNECTABLE = ["ebay", "etsy", "amazon", "tiktok"] as const;
 export type Connectable = (typeof CONNECTABLE)[number];
@@ -280,19 +281,39 @@ export async function sendOrdersToClickDrop(orderIds: number[]) {
       ],
     };
   });
-  const r = await clickDropCreate(payload);
-  const upd = db().prepare(`UPDATE orders SET clickdrop_id = ? WHERE order_ref = ? AND id IN (${orders.map(() => "?").join(",")})`);
-  for (const c of r.createdOrders ?? []) upd.run(String(c.orderIdentifier), c.orderReference, ...orders.map((o) => o.id));
-  const failed = (r.failedOrders ?? []).map((f) => `${f.order.orderReference}: ${f.errors.map((e) => e.errorMessage).join(", ")}`);
-  log(null, "clickdrop", `Sent ${r.successCount} order(s) to Click & Drop${failed.length ? `, ${failed.length} failed` : ""}`, !failed.length);
-  return { sent: r.successCount, failed };
+  // Each order goes to the Royal Mail account its shipping service is linked to, else the default one.
+  const keys = clickDropKeys();
+  const acctFor = (o: Record<string, unknown>) => {
+    const sa = o.courier_id ? (db().prepare(`SELECT shipping_account_id FROM couriers WHERE id = ?`).get(o.courier_id) as { shipping_account_id: number | null } | undefined)?.shipping_account_id : null;
+    return keys.find((k) => k.accountId === sa)?.accountId ?? keys.find((k) => k.isDefault)?.accountId ?? keys[0]?.accountId ?? null;
+  };
+  const groups = new Map<number | null, number[]>();
+  orders.forEach((o, i) => {
+    const a = acctFor(o);
+    if (!groups.has(a)) groups.set(a, []);
+    groups.get(a)!.push(i);
+  });
+  let sent = 0;
+  const failed: string[] = [];
+  for (const [acct, idx] of groups) {
+    const these = idx.map((i) => orders[i]);
+    const r = await clickDropCreate(idx.map((i) => payload[i]), clickDropKey(acct));
+    const upd = db().prepare(`UPDATE orders SET clickdrop_id = ?, shipping_account_id = ? WHERE order_ref = ? AND id IN (${these.map(() => "?").join(",")})`);
+    for (const c of r.createdOrders ?? []) upd.run(String(c.orderIdentifier), acct, c.orderReference, ...these.map((o) => o.id));
+    failed.push(...(r.failedOrders ?? []).map((f) => `${f.order.orderReference}: ${f.errors.map((e) => e.errorMessage).join(", ")}`));
+    sent += r.successCount;
+  }
+  log(null, "clickdrop", `Sent ${sent} order(s) to Click & Drop${failed.length ? `, ${failed.length} failed` : ""}`, !failed.length);
+  return { sent, failed };
 }
 
 /** Picks up tracking numbers for orders sent to Click & Drop once their labels are printed. */
 export async function clickDropFetchTracking() {
-  const rows = db().prepare(`SELECT id, clickdrop_id FROM orders WHERE clickdrop_id IS NOT NULL AND status = 'labelling'`).all() as { id: number; clickdrop_id: string }[];
+  const rows = db().prepare(`SELECT id, clickdrop_id, shipping_account_id FROM orders WHERE clickdrop_id IS NOT NULL AND status = 'labelling'`).all() as { id: number; clickdrop_id: string; shipping_account_id: number | null }[];
   if (!rows.length) return 0;
-  const st = await clickDropStatus(rows.map((r) => r.clickdrop_id));
+  const st: Awaited<ReturnType<typeof clickDropStatus>> = [];
+  for (const acct of new Set(rows.map((r) => r.shipping_account_id)))
+    st.push(...(await clickDropStatus(rows.filter((r) => r.shipping_account_id === acct).map((r) => r.clickdrop_id), clickDropKey(acct))));
   let n = 0;
   const upd = db().prepare(
     `UPDATE orders SET tracking_number = ?, carrier = 'Royal Mail', status = 'shipped', shipped_at = COALESCE(?, datetime('now')), tracking_sent = 0 WHERE clickdrop_id = ?`,

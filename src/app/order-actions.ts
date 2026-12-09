@@ -34,7 +34,7 @@ export async function orderAction(op: string, ids: number[], data: Record<string
         r = { msg: "Despatch notes opened in a new tab.", ok: true, open: `/print?type=packing&ids=${ids.join(",")}` };
         break;
       case "labels": {
-        if (!clickDropConfigured()) return { msg: "Click & Drop is not connected yet (CLICKDROP_API_KEY in Railway).", ok: false };
+        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Shipping accounts.", ok: false };
         const fresh = ids.filter((id) => (db().prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status === "new");
         if (fresh.length) createBatchFor(fresh);
         const sent = await sendOrdersToClickDrop(ids);
@@ -47,7 +47,7 @@ export async function orderAction(op: string, ids: number[], data: Record<string
         break;
       }
       case "manifest": {
-        if (!clickDropConfigured()) return { msg: "Click & Drop is not connected yet (CLICKDROP_API_KEY in Railway).", ok: false };
+        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Shipping accounts.", ok: false };
         const m = await clickDropManifest();
         r = { msg: m.manifestNumber ? `Manifest ${m.manifestNumber} made in Click & Drop.` : "Manifest sent to Click & Drop.", ok: true };
         break;

@@ -98,6 +98,13 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
             </tbody>
           </table>
           {s.business_name && <p className="muted">Thank you for your order. {s.business_name}{s.vat_number ? ` · VAT no. ${s.vat_number}` : ""}</p>}
+          {(s.returns_note || s.return_address) && (
+            <p className="muted" style={{ whiteSpace: "pre-line" }}>
+              {s.returns_note || `Returns accepted within ${s.returns_days || 30} days.`}
+              {(s.return_address || s.business_address) && `\nReturn to: ${(s.return_address || s.business_address).replace(/\n+/g, ", ")}`}
+            </p>
+          )}
+          {s.label_size === "6x4" && <style>{`@media print { @page { size: 4in 6in; margin: 0.15in; } }`}</style>}
         </section>
       ));
     }

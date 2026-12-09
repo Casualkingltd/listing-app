@@ -1,6 +1,8 @@
 "use server";
 
 import { TABLE_KEYS } from "@/lib/accountSettings";
+import { courierInfo, deleteShippingAccount, forgetShippingCreds, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
+import { idFromOrderNo } from "@/lib/orderNo";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -144,14 +146,17 @@ export async function markTrackingSentAction(f: FormData) {
 
 export async function saveSettingsAction(f: FormData) {
   await requireUser();
+  // Each settings page saves only its own boxes; tick boxes only when the page shows them.
   for (const k of SETTING_KEYS) {
-    if (k === "po_auto_send" || k === "shipping_auto") setSetting(k, f.get(k) === "on" ? "1" : "0");
-    else {
+    if (k === "po_auto_send" || k === "shipping_auto") {
+      if (f.has(`has_${k}`)) setSetting(k, f.get(k) === "on" ? "1" : "0");
+    } else {
       const v = f.get(k);
       if (typeof v === "string") setSetting(k as SettingKey, v.trim());
     }
   }
-  redirect("/settings?saved=1");
+  const back = String(f.get("back") || "/settings");
+  redirect(`${back.startsWith("/settings") ? back : "/settings"}?saved=1`);
 }
 
 // ---------- Message templates ----------
@@ -185,8 +190,11 @@ export async function saveCourierAction(f: FormData) {
   const service = String(f.get("default_service") || "").trim() || null;
   const active = f.get("active") === "on" || !id ? 1 : 0;
   const sort = Number(f.get("sort")) || 0;
-  if (id) db().prepare(`UPDATE couriers SET name = ?, default_service = ?, columns = ?, active = ?, sort = ? WHERE id = ?`).run(name, service, columns, active, sort, id);
-  else db().prepare(`INSERT INTO couriers (name, default_service, columns, sort) VALUES (?, ?, ?, ?)`).run(name, service, columns, sort);
+  const acct = Number(f.get("shipping_account_id")) || null;
+  let cid = id;
+  if (id) db().prepare(`UPDATE couriers SET name = ?, default_service = ?, columns = ?, active = ?, sort = ?, shipping_account_id = ? WHERE id = ?`).run(name, service, columns, active, sort, acct, id);
+  else cid = Number(db().prepare(`INSERT INTO couriers (name, default_service, columns, sort, shipping_account_id) VALUES (?, ?, ?, ?, ?)`).run(name, service, columns, sort, acct).lastInsertRowid);
+  if (f.get("is_default") === "on") db().prepare(`UPDATE couriers SET is_default = (id = ?)`).run(cid);
   redirect("/couriers?msg=Saved");
 }
 
@@ -374,4 +382,53 @@ export async function saveAllDefaultsAction(f: FormData) {
     db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(prev), id);
   }
   redirect(`/accounts?saved=defaults#defaults`);
+}
+
+// ---------- Shipping accounts ----------
+
+export async function saveShippingAccountAction(f: FormData) {
+  await requireUser();
+  const courier = String(f.get("courier") || "evri");
+  const name = String(f.get("name") || "").trim() || courierInfo(courier).label;
+  const creds: Record<string, string> = {};
+  for (const fd of courierInfo(courier).fields) creds[fd.key] = String(f.get(`cred_${fd.key}`) ?? "");
+  const id = saveShippingAccount({
+    id: Number(f.get("id")) || null,
+    courier,
+    name,
+    account_number: String(f.get("account_number") || "").trim(),
+    notes: String(f.get("notes") || "").trim(),
+    active: f.has("id") ? f.get("active") === "on" : true,
+    creds,
+  });
+  if (f.get("make_default") === "on") setDefaultShippingAccount(id);
+  redirect(`/settings/shipping-accounts?saved=${id}#acct-${id}`);
+}
+
+export async function shippingAccountOpAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const op = String(f.get("op"));
+  if (op === "default") setDefaultShippingAccount(id);
+  else if (op === "forget") forgetShippingCreds(id);
+  else if (op === "delete") deleteShippingAccount(id);
+  redirect(`/settings/shipping-accounts?done=${op}`);
+}
+
+// ---------- My data ----------
+
+/** Removes buyers' names, addresses, phones and emails from orders despatched or cancelled before the cut-off. */
+export async function eraseCustomerDataAction(f: FormData) {
+  await requireUser();
+  const months = Math.max(1, Number(f.get("months")) || 24);
+  const ref = String(f.get("order") || "").trim();
+  const wipe = `buyer_name = 'Erased', address1 = NULL, address2 = NULL, address3 = NULL, city = NULL, county = NULL, postcode = NULL, phone = NULL, email = NULL`;
+  let n = 0;
+  if (ref) {
+    const own = idFromOrderNo(ref);
+    n = db().prepare(`UPDATE orders SET ${wipe} WHERE (id = ? OR order_ref = ?) AND status IN ('shipped','cancelled')`).run(own ?? -1, ref).changes;
+  } else {
+    n = db().prepare(`UPDATE orders SET ${wipe} WHERE status IN ('shipped','cancelled') AND order_date < datetime('now', ?) AND buyer_name IS NOT 'Erased'`).run(`-${months} months`).changes;
+  }
+  redirect(`/settings/data?erased=${n}`);
 }
