@@ -20,7 +20,7 @@ export default async function CompanyPage({ searchParams }: { searchParams: Prom
         </div>
         <div className="grid2">
           <label>Trading address<textarea name="business_address" rows={4} defaultValue={s.business_address} /><span className="hint">Also where suppliers deliver.</span></label>
-          <label>Return address<textarea name="return_address" rows={4} defaultValue={s.return_address} placeholder="Leave empty to use the trading address" /></label>
+          <p className="hint" style={{ alignSelf: "end" }}>Your return address is set under <a href="/settings/returns">Returns</a>.</p>
         </div>
         <div><SubmitButton pending="Saving...">Save</SubmitButton></div>
       </form>

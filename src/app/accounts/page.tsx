@@ -21,7 +21,8 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const markets = [...MARKETPLACES.map((m) => ({ key: m.key as string, label: m.label as string })), ...listCustomChannels().map((c) => ({ key: c.key, label: c.label }))];
   return (
     <>
-      <h1>Selling accounts</h1>
+      <p style={{ margin: "0 0 6px" }}><a href="/settings/integrations">← Channels and integration</a></p>
+      <h1>Add and edit channels</h1>
       {error && <p className="error">{error}</p>}
       <p className="muted">Add every marketplace account you sell on, for example 3 eBay, 3 Amazon and 3 Etsy accounts. When you list a product you choose which of these it goes to. If an account is suspended, untick Live: every listing stays saved here, and when the account is back (or a new one is added) its waiting listings can go up in one go.</p>
       {accounts.length > 0 && (

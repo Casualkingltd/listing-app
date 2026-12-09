@@ -322,7 +322,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <div className="row" style={{ gap: 8 }}>
           <UndoBar {...undoState(user.id)} />
           <RefreshButton />
-          <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
+          <Link className="button secondary" href="/settings/shipping-accounts">Shipping integration</Link>
         </div>
       </div>
       {sp.msg && <p className="warn">{sp.msg}</p>}

@@ -20,7 +20,7 @@ export default async function ReturnsPage({ searchParams }: { searchParams: Prom
           </label>
           <label>Days to return<input name="returns_days" inputMode="numeric" defaultValue={s.returns_days || "30"} /></label>
         </div>
-        <p className="hint" style={{ margin: 0 }}>Each marketplace&apos;s own returns policy is set per account in Selling accounts → Default settings.</p>
+        <p className="hint" style={{ margin: 0 }}>Each marketplace&apos;s own returns policy is set per account in Channels → Default settings.</p>
         <div><SubmitButton pending="Saving...">Save</SubmitButton></div>
       </form>
     </SettingsShell>

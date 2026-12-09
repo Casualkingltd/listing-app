@@ -7,9 +7,9 @@ export const dynamic = "force-dynamic";
 type Tile = { href: string; title: string; text: string; icon: string; color: string };
 const GROUPS: { title: string; tiles: Tile[] }[] = [
   {
-    title: "Shipping",
+    title: "Shipping integration",
     tiles: [
-      { href: "/settings/shipping-accounts", title: "Couriers & accounts", text: "Your Evri, Royal Mail, DPD and other courier accounts, as many as you need, and which one is the default", icon: "⌂", color: "#0ca678" },
+      { href: "/settings/shipping-accounts", title: "Couriers", text: "Connect Evri, Royal Mail, DPD and other couriers, as many accounts as you need, and choose the default", icon: "⌂", color: "#0ca678" },
       { href: "/settings/shipping/services", title: "Shipping services", text: "The ways you send parcels (e.g. Evri 48) and the upload file each one uses", icon: "⛟", color: "#5f3dc4" },
       { href: "/settings/shipping/rules", title: "Shipping rules", text: "Rules that choose the service for each order by itself: by account, weight, value or postcode", icon: "⚑", color: "#c92a2a" },
       { href: "/settings/shipping/costs", title: "Postage costs", text: "What each Evri band and parcel size costs you, used for profit on every channel", icon: "£", color: "#1c7ed6" },
@@ -18,11 +18,10 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
     ],
   },
   {
-    title: "Business",
+    title: "Channels and business",
     tiles: [
-      { href: "/settings/integrations", title: "Integrations", text: "Your online stores and courier accounts in one list, and whether each is connected", icon: "⛓", color: "#2f9e44" },
-      { href: "/settings/company", title: "Company address", text: "Your trading and return addresses, VAT number and contact details", icon: "⌖", color: "#1971c2" },
-      { href: "/accounts#defaults", title: "Trading names", text: "Your selling accounts and the brand, policies and defaults each one trades with", icon: "▦", color: "#1098ad" },
+      { href: "/settings/integrations", title: "Channels and integration", text: "Your eBay, Amazon, Etsy and TikTok accounts, whether each is connected, and their default settings", icon: "⛓", color: "#2f9e44" },
+      { href: "/settings/company", title: "Company address", text: "Your trading address, VAT number and contact details", icon: "⌖", color: "#1971c2" },
       { href: "/people", title: "User management", text: "The people who can sign in to ListFlow", icon: "☺", color: "#e8590c" },
     ],
   },
@@ -44,7 +43,7 @@ export default async function SettingsPage() {
     <>
       <h1>Settings</h1>
       <p className="muted" style={{ marginTop: -6 }}>
-        {stores.length} selling account{stores.length === 1 ? "" : "s"} · {ship.length} shipping account{ship.length === 1 ? "" : "s"}
+        {stores.length} channel{stores.length === 1 ? "" : "s"} · {ship.length} courier account{ship.length === 1 ? "" : "s"}
         {def && <> · default courier <strong>{courierInfo(def.courier).label}{def.name !== courierInfo(def.courier).label ? ` (${def.name})` : ""}</strong></>}
       </p>
       {GROUPS.map((g) => (

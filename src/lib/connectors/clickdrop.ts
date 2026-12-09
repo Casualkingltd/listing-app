@@ -8,7 +8,7 @@ import { clickDropKeys } from "../shippingAccounts";
 
 const API = "https://api.parcel.royalmail.com/api/v1";
 
-// Keys come from Royal Mail shipping accounts (Settings → Couriers & accounts), or CLICKDROP_API_KEY.
+// Keys come from Royal Mail shipping accounts (Settings → Shipping integration), or CLICKDROP_API_KEY.
 export function clickDropConfigured() {
   return clickDropKeys().length > 0;
 }

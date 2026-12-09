@@ -1,3 +1,4 @@
+import { CourierMark } from "@/components/Brand";
 import Link from "next/link";
 import { COURIERS, courierInfo, listShippingAccounts, shippingCreds } from "@/lib/shippingAccounts";
 import { listCouriers } from "@/lib/couriers";
@@ -28,7 +29,7 @@ export default async function ShippingAccountsPage({ searchParams }: { searchPar
             <div key={a.id} id={`acct-${a.id}`} className={`card stack ship-acct ${a.is_default ? "is-default" : ""}`}>
               <div className="spread">
                 <div>
-                  <strong style={{ fontSize: 17 }}>{info.label}</strong> <span className="muted">· {a.name}</span>{" "}
+                  <CourierMark courier={a.courier} /> <strong style={{ fontSize: 17 }}>{a.name}</strong>{info.label !== a.name && !a.name.toLowerCase().startsWith(info.label.toLowerCase().split(" ")[0]) && <span className="muted"> · {info.label}</span>}{" "}
                   {a.is_default ? <span className="badge approved">Default</span> : null} {!a.active && <span className="badge">Not in use</span>}
                   <div className="hint">
                     {a.account_number ? `Account ${a.account_number} · ` : ""}

@@ -29,7 +29,7 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
     <>
       <div className="spread">
         <h1>Despatch</h1>
-        <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
+        <Link className="button secondary" href="/settings/shipping-accounts">Shipping integration</Link>
       </div>
       <p className="muted" style={{ marginTop: -6 }}>
         Daily work after the orders are picked. Labels for single orders are on <Link href="/orders">Orders</Link> (Get postage label). Couriers, services, rules and postage costs are set once in Settings.

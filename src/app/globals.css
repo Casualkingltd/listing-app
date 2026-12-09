@@ -445,3 +445,27 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .eo-info > .signs { margin: 4px 0 6px; }
 .signs-under { padding-left: 26px; }
 .signs-under .signs { margin-top: 6px; flex-direction: row; flex-wrap: wrap; }
+/* Channel and courier wordmarks */
+.mark { display: inline-flex; align-items: baseline; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; white-space: nowrap; }
+.mark-ebay { font-weight: 700; letter-spacing: -0.06em; }
+.mark-amazon { position: relative; color: #111; font-weight: 700; padding-bottom: 4px; }
+.mark-smile { position: absolute; left: 12%; right: 18%; bottom: 0; height: 5px; border-bottom: 2.5px solid #ff9900; border-radius: 0 0 60% 60%; }
+.mark-etsy { color: #f1641e; font-family: Georgia, serif; }
+.mark-tiktok { color: #111; }
+.mark-tiktok small { font-size: .6em; margin-left: 3px; font-weight: 600; }
+.mark-note { color: #111; text-shadow: -1.5px -1px 0 #25f4ee, 1.5px 1px 0 #fe2c55; margin-right: 3px; }
+.mark-manual { color: #0c8599; font-weight: 700; }
+.mark-courier { padding: 3px 9px; border-radius: 6px; font-weight: 800; }
+/* Channels and integration table */
+.chan-table { width: 100%; border-collapse: collapse; background: #fff; }
+.chan-table thead th { background: #2f3135; color: #fff; text-align: left; padding: 14px 16px; font-weight: 600; }
+.chan-table td { padding: 18px 16px; border-bottom: 1px solid #e7e9ec; vertical-align: middle; }
+.chan-table td + td { border-left: 1px dashed #e1e4e8; }
+.chan-table tbody tr:nth-child(even) td { background: #f7f8f9; }
+.chan-table tbody tr:hover td { background: #f1f7ff; }
+.chan-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.chan-cell a { font-weight: 600; }
+.conn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 4px; font-size: 13px; font-weight: 500; }
+.conn.on { background: #c8ecd3; color: #14532d; }
+.conn.off { background: #fbd5d9; color: #7f1d1d; }
+.conn.paused { background: #fde9c8; color: #7c4a03; }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 const TABS = [
-  ["/settings/shipping-accounts", "Couriers & accounts"],
+  ["/settings/shipping-accounts", "Couriers"],
   ["/settings/shipping/services", "Services"],
   ["/settings/shipping/rules", "Rules"],
   ["/settings/shipping/costs", "Postage costs"],
@@ -13,7 +13,7 @@ export function ShippingSettingsNav({ current }: { current: (typeof TABS)[number
   return (
     <>
       <p style={{ margin: "0 0 6px" }}><Link href="/settings">← Settings</Link></p>
-      <h1 style={{ marginTop: 0, marginBottom: 8 }}>Shipping settings</h1>
+      <h1 style={{ marginTop: 0, marginBottom: 8 }}>Shipping integration</h1>
       <nav className="subtabs">
         {TABS.map(([href, label]) => (
           <Link key={href} href={href} className={href === current ? "on" : ""}>{label}</Link>

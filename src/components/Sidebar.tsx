@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
 const SECTIONS: { title: string; links: [string, string, string][] }[] = [
-  { title: "Selling", links: [["/", "Products", "▦"], ["/prompts", "AI prompts", "✎"], ["/products/new", "Add product", "＋"], ["/photos", "Photo room", "▣"], ["/accounts", "Selling accounts", "◎"], ["/export", "Export", "⇩"], ["/watch", "Watch List", "◉"], ["/price-watch", "Price Watch", "⇅"]] },
+  { title: "Selling", links: [["/", "Products", "▦"], ["/prompts", "AI prompts", "✎"], ["/products/new", "Add product", "＋"], ["/photos", "Photo room", "▣"], ["/settings/integrations", "Channels", "◎"], ["/export", "Export", "⇩"], ["/watch", "Watch List", "◉"], ["/price-watch", "Price Watch", "⇅"]] },
   { title: "Orders", links: [["/orders", "Orders", "☰"], ["/shipping", "Despatch", "➤"], ["/profit", "Profit", "£"]] },
   { title: "Stock & buying", links: [["/stock", "Stock", "▤"], ["/purchasing", "Purchase orders", "✉"], ["/suppliers", "Suppliers", "⌂"]] },
   { title: "Admin", links: [["/settings", "Settings", "⚙"], ["/people", "People", "☺"]] },
