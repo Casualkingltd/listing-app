@@ -51,10 +51,9 @@ export type OrderView = {
 };
 export type Sign = { key: string; label: string; tone: "ok" | "info" | "warn" | "bad" };
 
-type ColId = "photo" | "signs" | "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
+type ColId = "photo" | "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
 const COLS: { id: ColId; label: string; width?: number }[] = [
   { id: "channel", label: "Channel & reference", width: 190 },
-  { id: "signs", label: "Status icons", width: 130 },
   { id: "value", label: "Order value", width: 90 },
   { id: "tags", label: "Tags", width: 110 },
   { id: "date", label: "Date", width: 150 },
@@ -232,6 +231,7 @@ export function OrdersGrid({
                   </Link>
                   <OrderMenu ids={[o.id]} status={o.status} couriers={couriers} groups={groups} button="⋯" />
                 </div>
+                <div className="signs-under"><OrderSigns signs={o.signs} /></div>
               </td>
               {visible.map((c) => <td key={c}>{cell(c, o, couriers)}</td>)}
               <td><span className={`ot-status s-${o.status}`}>{o.statusLabel}</span></td>
@@ -263,8 +263,6 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
         </div>
       );
     }
-    case "signs":
-      return <OrderSigns signs={o.signs} />;
     case "value":
       return o.value != null ? `£${o.value.toFixed(2)}` : <span className="muted">-</span>;
     case "tags":

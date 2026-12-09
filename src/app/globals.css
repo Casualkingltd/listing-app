@@ -442,3 +442,6 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .ot-table th.drop-after { box-shadow: inset -3px 0 0 #8fb0ff; }
 .ot-handle { opacity: .45; margin-right: 6px; font-size: 12px; }
 .ot-table th.ot-move:hover .ot-handle { opacity: 1; }
+.eo-info > .signs { margin: 4px 0 6px; }
+.signs-under { padding-left: 26px; }
+.signs-under .signs { margin-top: 6px; flex-direction: column; align-items: flex-start; }
