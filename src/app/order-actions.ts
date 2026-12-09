@@ -9,8 +9,16 @@ import { evriLabel } from "@/lib/connectors/evri";
 import { evriApiAccounts, shippingAccountForOrder } from "@/lib/shippingAccounts";
 import { sendOrdersToClickDrop } from "@/lib/connectors";
 import { db } from "@/lib/db";
+import { stepUndo, withUndo } from "@/lib/undo";
 
-export type ActionResult = { msg: string; ok: boolean; open?: string; go?: string };
+const UNDO_LABEL: Record<string, string> = {
+  postage: "Apply postage", service: "Set shipping service", batch: "Create batch", despatched: "Mark as dispatched",
+  despatched_other: "Mark as dispatched with tracking", group: "Move to group", tag: "Add tag", untag: "Remove tags",
+  cancel: "Cancel order", delete: "Delete", reset: "Reset status",
+};
+const undoLabel = (op: string, ids: number[]) => `${UNDO_LABEL[op] ?? op} (${ids.length === 1 ? "1 order" : `${ids.length} orders`})`;
+
+export type ActionResult = { msg: string; ok: boolean; open?: string; go?: string; undo?: boolean };
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -24,8 +32,8 @@ export async function orderAction(op: string, ids: number[], data: Record<string
     const evriFailed: string[] = [];
     switch (op) {
       case "batch": {
-        const b = createBatchFor(ids);
-        r = { msg: b.msg, ok: !!b.batch };
+        const b = withUndo(user.id, undoLabel(op, ids), ids, () => createBatchFor(ids));
+        r = { msg: b.msg, ok: !!b.batch, undo: !!b.batch };
         break;
       }
       case "clone": {
@@ -100,7 +108,8 @@ export async function orderAction(op: string, ids: number[], data: Record<string
         break;
       }
       default:
-        r = { msg: runSimple(op, ids, user.id, data), ok: true };
+        r = { msg: UNDO_LABEL[op] ? withUndo(user.id, undoLabel(op, ids), ids, () => runSimple(op, ids, user.id, data)) : runSimple(op, ids, user.id, data), ok: true };
+        if (UNDO_LABEL[op]) r.undo = true;
     }
     revalidatePath("/", "layout");
     return r;
@@ -161,4 +170,12 @@ export async function refreshOrdersAction(): Promise<{ msg: string; ok: boolean 
     msg: `Checked ${accts.length} account(s): ${added} new order(s).${failed.length ? ` Failed: ${failed.join(" | ")}` : ""}`,
     ok: !failed.length,
   };
+}
+
+/** Undo or Redo the last order action (buttons and Ctrl+Z / Ctrl+Y on the Orders page). */
+export async function undoAction(dir: "undo" | "redo"): Promise<ActionResult> {
+  const user = await requireUser();
+  const r = stepUndo(user.id, dir === "redo" ? "redo" : "undo");
+  revalidatePath("/", "layout");
+  return r;
 }

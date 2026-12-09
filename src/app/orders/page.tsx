@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { RefreshButton } from "./RefreshButton";
+import { UndoBar } from "./UndoBar";
+import { undoState } from "@/lib/undo";
+import { requireUser } from "@/lib/users";
 import { itemsFor, listOrders, type OrderRow } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel, shapeOf } from "@/lib/channels";
@@ -105,6 +108,7 @@ function countryCode(c: string | null) {
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string; view?: string; period?: string; by?: string; sort?: string; page?: string }> }) {
   const sp = await searchParams;
+  const user = await requireUser();
   // One set of filters for both layouts; the layout (list or table) is only how the rows look.
   const layout = sp.view === "table" ? "table" : "list";
   const status = sp.status ?? "new";
@@ -314,6 +318,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           Orders{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.label}</span>}
         </h1>
         <div className="row" style={{ gap: 8 }}>
+          <UndoBar {...undoState(user.id)} />
           <RefreshButton />
           <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
         </div>

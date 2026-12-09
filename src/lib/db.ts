@@ -406,6 +406,17 @@ const MIGRATIONS: string[] = [
   // When labels and despatch notes were last printed, for the order status icons.
   `ALTER TABLE orders ADD COLUMN label_printed_at TEXT;
    ALTER TABLE orders ADD COLUMN note_printed_at TEXT;`,
+  // Undo and Redo for order actions: the orders before and after, and the stock change.
+  `CREATE TABLE IF NOT EXISTS undo_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id INTEGER,
+     label TEXT NOT NULL,
+     before TEXT NOT NULL,
+     after TEXT NOT NULL,
+     stock TEXT NOT NULL,
+     undone INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 function migrate(db: Database.Database) {

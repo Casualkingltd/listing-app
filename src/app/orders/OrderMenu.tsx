@@ -7,18 +7,18 @@ import { orderAction, type ActionResult } from "@/app/order-actions";
 type Opt = { key: string; label: string; kind: string };
 type Ask = null | "service" | "group" | "tag" | "other";
 
-const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?: string; single?: boolean; when?: string[]; sep?: boolean }[] = [
+const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?: string; single?: boolean; when?: string[]; sep?: boolean; final?: boolean }[] = [
   { op: "postage", label: "Apply postage", when: ["new"] },
   { op: "service", label: "Set shipping service…", ask: "service", when: ["new", "labelling"] },
   { op: "batch", label: "Create batch", when: ["new"] },
   { op: "clone", label: "Clone" },
   { op: "edit", label: "Edit package contents", single: true },
   { op: "notes", label: "Generate despatch notes", sep: true },
-  { op: "labels", label: "Generate labels", when: ["new", "labelling"] },
+  { op: "labels", label: "Generate labels", when: ["new", "labelling"], final: true },
   { op: "print_labels", label: "Print labels", when: ["labelling", "shipped"] },
   { op: "manage", label: "Manage order", single: true, sep: true },
   { op: "despatched", label: "Mark as dispatched", when: ["new", "labelling"], confirm: "Mark {n} as dispatched? Tracking numbers on them go to the marketplace." },
-  { op: "manifest", label: "Manifest Royal Mail (Click & Drop)", confirm: "Manifest all Royal Mail orders waiting in Click & Drop now? This makes today's collection list for your Royal Mail driver." },
+  { op: "manifest", label: "Manifest Royal Mail (Click & Drop)", final: true, confirm: "Manifest all Royal Mail orders waiting in Click & Drop now? This makes today's collection list for your Royal Mail driver." },
   { op: "despatched_other", label: "Mark as dispatched with tracking…", ask: "other", when: ["new", "labelling"] },
   { op: "group", label: "Move to group…", ask: "group", sep: true },
   { op: "tag", label: "Add tag…", ask: "tag" },
@@ -135,6 +135,7 @@ export function OrderMenu({
                 {it.sep && <div className="om-sep" />}
                 <button type="button" className={`om-item ${it.danger ? "danger-text" : ""}`} disabled={off} title={off ? "Not available for this order's status" : undefined} onClick={() => choose(it)}>
                   {it.label}
+                  {it.final && <span className="om-final" title="This goes to the courier, so Undo can't reverse it">can't undo</span>}
                 </button>
               </div>
             );
@@ -222,6 +223,7 @@ export function OrderToast() {
     <div className={`om-toast ${result.ok ? "" : "bad"}`} role="status">
       <span>{result.msg}</span>
       {result.open && <a href={result.open} target="_blank" rel="noreferrer">Open</a>}
+      {result.undo && <button type="button" className="om-undo" onClick={() => { setResult(null); window.dispatchEvent(new Event("order-undo")); }}>Undo</button>}
       <button type="button" className="om-x" onClick={() => setResult(null)} aria-label="Close">✕</button>
     </div>
   );

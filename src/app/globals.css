@@ -414,3 +414,8 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .signs-key summary::-webkit-details-marker { display: none; }
 .signs-pop { position: absolute; right: 0; top: 28px; z-index: 30; width: 460px; background: #fff; border: 1px solid #dde1e6; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 14px; }
 .signs-pop .signs-legend > span { width: 205px; }
+.undo-bar button { background: #fff !important; color: #111 !important; border: 0 !important; padding: 8px 12px !important; font-weight: 600; }
+.undo-bar button + button { border-left: 1px solid #d0d5dd !important; }
+.undo-bar button:disabled { color: #b8b8b8 !important; }
+.om-undo { background: none !important; border: 0 !important; color: #8fb0ff !important; font-weight: 700; padding: 0 6px !important; text-decoration: underline; }
+.om-final { margin-left: 8px; font-size: 11px; color: #9a5b00; background: #fff4e0; border-radius: 4px; padding: 1px 5px; }

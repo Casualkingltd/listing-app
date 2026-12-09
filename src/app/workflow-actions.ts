@@ -226,10 +226,11 @@ export async function deleteRuleAction(f: FormData) {
 }
 
 export async function setOrderCourierAction(f: FormData) {
-  await requireUser();
+  const user = await requireUser();
   const id = Number(f.get("id"));
   const c = Number(f.get("courier_id")) || null;
-  db().prepare(`UPDATE orders SET courier_id = ?, carrier = COALESCE((SELECT name FROM couriers WHERE id = ?), carrier) WHERE id = ? AND status IN ('new', 'labelling')`).run(c, c, id);
+  const { withUndo } = await import("@/lib/undo");
+  withUndo(user.id, "Set shipping service (1 order)", [id], () => db().prepare(`UPDATE orders SET courier_id = ?, carrier = COALESCE((SELECT name FROM couriers WHERE id = ?), carrier) WHERE id = ? AND status IN ('new', 'labelling')`).run(c, c, id));
   revalidatePath("/orders");
 }
 
@@ -316,9 +317,11 @@ export async function deleteOrderAction(f: FormData) {
 // ---------- Orders table ----------
 
 export async function setOrderTagsAction(f: FormData) {
-  await requireUser();
+  const user = await requireUser();
   const tags = String(f.get("tags") || "").split(",").map((t) => t.trim()).filter(Boolean);
-  db().prepare(`UPDATE orders SET tags = ? WHERE id = ?`).run(tags.length ? [...new Set(tags)].join(", ") : null, Number(f.get("id")));
+  const { withUndo } = await import("@/lib/undo");
+  withUndo(user.id, "Edit tags (1 order)", [Number(f.get("id"))], () =>
+    db().prepare(`UPDATE orders SET tags = ? WHERE id = ?`).run(tags.length ? [...new Set(tags)].join(", ") : null, Number(f.get("id"))));
   revalidatePath("/orders");
 }
 
