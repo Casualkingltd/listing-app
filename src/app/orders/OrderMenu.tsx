@@ -14,17 +14,18 @@ const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?:
   { op: "clone", label: "Clone" },
   { op: "edit", label: "Edit package contents", single: true },
   { op: "notes", label: "Generate despatch notes", sep: true },
-  { op: "labels", label: "Generate labels (Click & Drop)", when: ["new", "labelling"] },
+  { op: "labels", label: "Generate labels", when: ["new", "labelling"] },
+  { op: "print_labels", label: "Print labels", when: ["labelling", "shipped"] },
   { op: "manage", label: "Manage order", single: true, sep: true },
-  { op: "despatched", label: "Mark as despatched", when: ["new", "labelling"], confirm: "Mark {n} as despatched? No tracking number will go to the marketplace." },
-  { op: "manifest", label: "Manifest (Click & Drop)", confirm: "Manifest all Royal Mail orders waiting in Click & Drop now?" },
-  { op: "despatched_other", label: "Mark as despatched by other courier…", ask: "other", when: ["new", "labelling"] },
+  { op: "despatched", label: "Mark as dispatched", when: ["new", "labelling"], confirm: "Mark {n} as dispatched? Tracking numbers on them go to the marketplace." },
+  { op: "manifest", label: "Manifest Royal Mail (Click & Drop)", confirm: "Manifest all Royal Mail orders waiting in Click & Drop now? This makes today's collection list for your Royal Mail driver." },
+  { op: "despatched_other", label: "Mark as dispatched with tracking…", ask: "other", when: ["new", "labelling"] },
   { op: "group", label: "Move to group…", ask: "group", sep: true },
   { op: "tag", label: "Add tag…", ask: "tag" },
   { op: "untag", label: "Remove tags" },
   { op: "cancel", label: "Cancel order", when: ["new", "labelling"], confirm: "Cancel {n}? Items go back into stock.", sep: true },
   { op: "delete", label: "Delete", danger: true, confirm: "Delete {n}? They disappear from every list. Orders not yet despatched put their items back in stock." },
-  { op: "reset", label: "Reset status", danger: true, when: ["labelling", "shipped", "cancelled"], confirm: "Put {n} back to To ship? It leaves its batch and tracking is cleared. A cancelled order takes its items off stock again." },
+  { op: "reset", label: "Reset status", danger: true, when: ["labelling", "shipped", "cancelled"], confirm: "Put {n} back to Needs postage? It leaves its batch and tracking is cleared. A cancelled order takes its items off stock again." },
 ];
 
 export function OrderMenu({
@@ -77,6 +78,10 @@ export function OrderMenu({
     setOpen(false);
     setAsk(null);
     if (op === "edit" || op === "manage") return router.push(`/orders/${ids[0]}`);
+    if (op === "print_labels") {
+      window.open(`/orders/labels?ids=${ids.join(",")}`, "_blank");
+      return;
+    }
     if (op === "notes") {
       window.open(`/print?type=packing&ids=${ids.join(",")}`, "_blank");
       return;

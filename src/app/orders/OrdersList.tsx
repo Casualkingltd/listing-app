@@ -9,12 +9,13 @@ import { ColumnChooser, DEFAULT_ORDER, loadPrefs, OrdersGrid, PREFS_KEY, type Or
 
 type Opt = { key: string; label: string; kind: string };
 
+/** The three shipping stages, in order, then the rest. */
 export const STATUS_CHOICES = [
-  ["all", "All orders"],
-  ["new", "Awaiting dispatch"],
-  ["labelling", "In shipping file"],
-  ["shipped", "Dispatched"],
+  ["new", "1. Needs postage"],
+  ["labelling", "2. Labels created"],
+  ["shipped", "3. Dispatched"],
   ["cancelled", "Cancelled"],
+  ["all", "All orders"],
 ] as const;
 export const PERIODS = [
   ["1", "Last 24 hours"],
@@ -43,6 +44,11 @@ export const SORTS = [
   ["buyer_asc", "Buyer name: A to Z"],
 ] as const;
 
+const STAGE_HINT: Record<string, string> = {
+  new: "Tick orders, check the shipping service, then Generate labels.",
+  labelling: "Tick orders to print their labels, mark them dispatched, or manifest Royal Mail.",
+};
+
 const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
 
 export function OrdersFilters({
@@ -56,13 +62,15 @@ export function OrdersFilters({
   };
   const [text, setText] = useState(q);
   return (
+    <>
+    <nav className="eo-stages" aria-label="Order stage">
+      {STATUS_CHOICES.map(([k, l]) => (
+        <button key={k} type="button" className={`${status === k ? "on" : ""}${["cancelled", "all"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={status === k ? "page" : undefined}>
+          {l} <span className="eo-count">{counts[k] ?? 0}</span>
+        </button>
+      ))}
+    </nav>
     <div className="eo-filters">
-      <label className="eo-pill">
-        <span>Status:</span>
-        <select value={status} onChange={(e) => go({ status: e.target.value, page: "" })}>
-          {STATUS_CHOICES.map(([k, l]) => <option key={k} value={k}>{l} ({counts[k] ?? 0})</option>)}
-        </select>
-      </label>
       <label className="eo-pill">
         <span>Period:</span>
         <select value={period} onChange={(e) => go({ period: e.target.value, page: "" })}>
@@ -81,6 +89,7 @@ export function OrdersFilters({
       </form>
       <button type="button" className="linklike" onClick={() => { setText(""); router.push(`/orders?status=new&period=90${view !== "list" ? `&view=${view}` : ""}`); }}>Reset</button>
     </div>
+    </>
   );
 }
 
@@ -167,20 +176,22 @@ export function OrdersList({
         <div className="row" style={{ gap: 8 }}>
           {none ? (
             <>
-              <button type="button" className="eo-btn" disabled>Postage ▾</button>
-              <button type="button" className="eo-btn" disabled>Print ▾</button>
-              <button type="button" className="eo-btn" disabled>Mark as dispatched</button>
-              <button type="button" className="eo-btn" disabled>Tags ▾</button>
+              <button type="button" className="eo-btn" disabled>Shipping service ▾</button>
+              <span className="eo-split">
+                <button type="button" className="eo-btn primary" disabled>Generate labels</button>
+                <button type="button" className="eo-btn primary" disabled aria-label="More label actions">▾</button>
+              </span>
               <button type="button" className="eo-btn" disabled>More ▾</button>
-              <span className="hint">Tick orders to use these.</span>
+              <span className="hint">{STAGE_HINT[filters.status] ?? "Tick orders to use these."}</span>
             </>
           ) : (
             <>
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Postage ▾</>} only={["postage", "service", "batch", "labels", "manifest"]} onDone={() => setSelected(new Set())} />
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Print ▾</>} only={["notes", "labels"]} />
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Mark as dispatched</>} only={["despatched", "despatched_other"]} onDone={() => setSelected(new Set())} />
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Tags ▾</>} only={["tag", "untag", "group"]} onDone={() => setSelected(new Set())} />
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Shipping service ▾</>} only={["postage", "service"]} onDone={() => setSelected(new Set())} />
+              <span className="eo-split">
+                <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<>Generate labels</>} direct="labels" onDone={() => setSelected(new Set())} />
+                <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
+              </span>
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "delete", "reset"]} onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
               <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>
             </>
@@ -244,13 +255,22 @@ export function OrdersList({
                       </label>
                       <div className="row" style={{ gap: 6, flexWrap: "nowrap", marginTop: 8 }}>
                         {open ? (
-                          <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-label" button={<>{o.tracking ? "Print postage label" : "Get postage label"}</>} direct="labels" />
+                          st === "labelling" ? (
+                            <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-label" button={<>Mark as dispatched</>} direct="despatched" />
+                          ) : (
+                            <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-label" button={<>Generate label</>} direct="labels" />
+                          )
                         ) : (
                           <Link href={`/orders/${o.id}`} className="button secondary eo-label">View order</Link>
                         )}
                         <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-dots" button="⋮" />
                       </div>
-                      {st === "labelling" && <div className="hint" style={{ marginTop: 6 }}>In shipping file</div>}
+                      {st === "labelling" && (
+                        <div className="hint" style={{ marginTop: 6 }}>
+                          Label created{o.carrier ? ` (${o.carrier})` : ""} ·{" "}
+                          <a href={`/orders/labels?ids=${o.id}`} target="_blank" rel="noreferrer">Print label</a>
+                        </div>
+                      )}
                     </div>
                   </td>
                   <td>

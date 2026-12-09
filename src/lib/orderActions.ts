@@ -82,7 +82,7 @@ export function markDespatched(ids: number[], opts: { carrier?: string; tracking
     ).run(carrier, tracking, tracking, id);
     n++;
   }
-  return n ? `Marked ${n} order(s) as despatched.` : "Only orders still to ship can be marked as despatched.";
+  return n ? `Marked ${n} order(s) as dispatched.` : "Only orders still to ship can be marked as dispatched.";
 }
 
 /** Puts orders back to "To ship". A cancelled order takes its items off stock again. */

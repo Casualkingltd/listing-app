@@ -12,7 +12,7 @@ import { orderGroups } from "@/lib/orderGroups";
 
 export const dynamic = "force-dynamic";
 
-const STATUS: Record<string, string> = { new: "New (to ship)", labelling: "In shipping file", shipped: "Despatched", cancelled: "Cancelled", deleted: "Deleted" };
+const STATUS: Record<string, string> = { new: "Needs postage", labelling: "Labels created", shipped: "Dispatched", cancelled: "Cancelled", deleted: "Deleted" };
 
 export default async function ManageOrder({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string }> }) {
   const { id } = await params;

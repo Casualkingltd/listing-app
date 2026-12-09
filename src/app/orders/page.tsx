@@ -24,7 +24,7 @@ const TABS = [
   ["all", "All"],
 ] as const;
 
-const STATUS_LABEL: Record<string, string> = { new: "New", labelling: "In shipping file", shipped: "Despatched", cancelled: "Cancelled" };
+const STATUS_LABEL: Record<string, string> = { new: "Needs postage", labelling: "Labels created", shipped: "Dispatched", cancelled: "Cancelled" };
 
 const TZ = "Europe/London";
 const dayKey = (d: Date) => d.toLocaleDateString("en-GB", { timeZone: TZ });

@@ -55,16 +55,29 @@ export async function orderAction(op: string, ids: number[], data: Record<string
             }
           } else rest.push(id);
         }
-        const toCd = rest.filter((n) => n > 0);
+        // Royal Mail orders go to Click & Drop when it is connected. Every other order
+        // (a courier with no API connected yet) goes into a shipping file batch, so it
+        // still moves to "Labels created" and its courier file is on the Despatch page.
+        const cdOn = clickDropConfigured();
+        const toCd: number[] = [];
+        const toFile: number[] = [];
+        for (const id of rest.filter((n) => n > 0)) {
+          const acct = shippingAccountForOrder(id);
+          const courier = (db().prepare(`SELECT c.name FROM orders o LEFT JOIN couriers c ON c.id = o.courier_id WHERE o.id = ?`).get(id) as { name: string | null } | undefined)?.name ?? "";
+          if (cdOn && (acct?.courier === "royalmail" || /royal\s*mail/i.test(courier))) toCd.push(id);
+          else toFile.push(id);
+        }
         let cdMsg = "";
         let cdOk = true;
+        if (toFile.length) {
+          const fresh = toFile.filter((id) => (db().prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status === "new");
+          if (fresh.length) {
+            const b = createBatchFor(fresh);
+            if (b.batch) cdMsg += `${fresh.length} order(s) moved to Labels created in shipping file batch ${b.batch}: download the courier file on the Despatch page${evriApiAccounts().length ? "" : " (connect Evri in Settings → Couriers & accounts to get labels here instead)"}. `;
+          } else cdMsg += `${toFile.length} order(s) are already in a shipping file on the Despatch page. `;
+        }
         if (toCd.length) {
-          if (!clickDropConfigured()) {
-            cdMsg = evriApiAccounts().length
-              ? `${toCd.length} order(s) are not on a connected Evri account or Click & Drop. `
-              : "Evri is not connected yet: add its API login in Settings → Couriers & accounts, or use the Evri shipping file on the Despatch page. ";
-            cdOk = false;
-          } else {
+          {
             const fresh = toCd.filter((id) => (db().prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status === "new");
             if (fresh.length) createBatchFor(fresh);
             const sent = await sendOrdersToClickDrop(toCd);
@@ -74,7 +87,7 @@ export async function orderAction(op: string, ids: number[], data: Record<string
         }
         const ready = (db().prepare(`SELECT COUNT(*) n FROM orders WHERE id IN (${ids.map(() => "?").join(",")}) AND (clickdrop_id IS NOT NULL OR label_file IS NOT NULL)`).get(...ids) as { n: number }).n;
         r = {
-          msg: `${evri.length ? `Evri labels ready for ${evri.length} order(s). ` : ""}${evriFailed.length ? `Evri failed: ${evriFailed.join(" | ")}. ` : ""}${cdMsg}${ready ? "Labels are opening in a new tab." : "No labels to print."}`,
+          msg: `${evri.length ? `Evri labels ready for ${evri.length} order(s). ` : ""}${evriFailed.length ? `Evri failed: ${evriFailed.join(" | ")}. ` : ""}${cdMsg}${ready ? "Labels are opening in a new tab." : toFile.length ? "" : "No labels to print."}`,
           ok: cdOk && !evriFailed.length,
           open: ready ? `/orders/labels?ids=${ids.join(",")}` : undefined,
         };
