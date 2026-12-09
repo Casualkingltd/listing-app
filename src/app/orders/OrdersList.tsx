@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { OrderMenu, OrderToast } from "./OrderMenu";
+import { OrderSigns, SignsKey } from "./OrderSigns";
 import { ColumnChooser, DEFAULT_ORDER, loadPrefs, OrdersGrid, PREFS_KEY, type OrderView, type Prefs } from "./OrdersTable";
 
 type Opt = { key: string; label: string; kind: string };
@@ -45,8 +46,8 @@ export const SORTS = [
 ] as const;
 
 const STAGE_HINT: Record<string, string> = {
-  new: "Tick orders, check the shipping service, then Generate labels.",
-  labelling: "Tick orders to print their labels, mark them dispatched, or manifest Royal Mail.",
+  new: "Tick orders, then Generate labels.",
+  labelling: "Tick orders to print, dispatch or manifest.",
 };
 
 const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
@@ -170,6 +171,8 @@ export function OrdersList({
           <button type="button" className="linklike" onClick={() => window.open(`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`, "_blank")}>Print</button>
           <span className="muted">|</span>
           <button type="button" className="linklike" onClick={report}>Download report</button>
+          <span className="muted">|</span>
+          <SignsKey />
         </div>
       </div>
       <div className="spread eo-bulk">
@@ -267,10 +270,17 @@ export function OrdersList({
                       </div>
                       {st === "labelling" && (
                         <div className="hint" style={{ marginTop: 6 }}>
-                          Label created{o.carrier ? ` (${o.carrier})` : ""} ·{" "}
-                          <a href={`/orders/labels?ids=${o.id}`} target="_blank" rel="noreferrer">Print label</a>
+                          {o.hasLabel ? (
+                            <>
+                              Label created{o.carrier ? ` (${o.carrier})` : ""} ·{" "}
+                              <a href={`/orders/labels?ids=${o.id}`} target="_blank" rel="noreferrer">Print label</a>
+                            </>
+                          ) : (
+                            <>In shipping file {o.batch ?? ""}: <Link href="/shipping">courier file on Despatch</Link></>
+                          )}
                         </div>
                       )}
+                      <OrderSigns signs={o.signs} />
                     </div>
                   </td>
                   <td>

@@ -399,3 +399,18 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .eo-refresh span { display: inline-block; font-size: 17px; line-height: 1; }
 .eo-refresh .spin { animation: eo-spin 0.9s linear infinite; }
 @keyframes eo-spin { to { transform: rotate(360deg); } }
+/* Order status icons */
+.signs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.sign { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; border: 1px solid; cursor: help; }
+.sign.sign-ok { color: #137a3a; background: #e8f6ee; border-color: #bfe5cc; }
+.sign.sign-info { color: #2d55c8; background: #eef2fd; border-color: #ccd8f7; }
+.sign.sign-warn { color: #9a5b00; background: #fff4e0; border-color: #f3d79f; }
+.sign.sign-bad { color: #b3261e; background: #fdecea; border-color: #f4c3be; }
+.signs-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: #555; }
+.signs-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.signs-legend .signs { margin: 0; }
+.signs-key { position: relative; }
+.signs-key summary { list-style: none; cursor: pointer; text-decoration: underline; }
+.signs-key summary::-webkit-details-marker { display: none; }
+.signs-pop { position: absolute; right: 0; top: 28px; z-index: 30; width: 460px; background: #fff; border: 1px solid #dde1e6; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 14px; }
+.signs-pop .signs-legend > span { width: 205px; }

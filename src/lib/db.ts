@@ -403,6 +403,9 @@ const MIGRATIONS: string[] = [
   // Labels made directly with a courier's API (Evri): the saved PDF and any error.
   `ALTER TABLE orders ADD COLUMN label_file TEXT;
    ALTER TABLE orders ADD COLUMN label_error TEXT;`,
+  // When labels and despatch notes were last printed, for the order status icons.
+  `ALTER TABLE orders ADD COLUMN label_printed_at TEXT;
+   ALTER TABLE orders ADD COLUMN note_printed_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

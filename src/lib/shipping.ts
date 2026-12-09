@@ -34,6 +34,12 @@ export type OrderRow = {
   channel_label?: string | null;
   group_key?: string | null;
   tracking_error?: string | null;
+  label_file?: string | null;
+  label_error?: string | null;
+  clickdrop_id?: string | null;
+  clone_of?: number | null;
+  label_printed_at?: string | null;
+  note_printed_at?: string | null;
 };
 
 export type ItemRow = {

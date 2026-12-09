@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { RefreshButton } from "./RefreshButton";
-import { itemsFor, listOrders } from "@/lib/shipping";
+import { itemsFor, listOrders, type OrderRow } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel, shapeOf } from "@/lib/channels";
 import { addOrderGroupAction, deleteOrderGroupAction, importOrdersAction } from "@/app/workflow-actions";
@@ -12,7 +12,7 @@ import { getSettings } from "@/lib/settings";
 import { getAccountSettings } from "@/lib/accountSettings";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db } from "@/lib/db";
-import type { OrderView } from "./OrdersTable";
+import type { OrderView, Sign } from "./OrdersTable";
 import { OrdersList } from "./OrdersList";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +24,38 @@ const TABS = [
   ["cancelled", "Cancelled"],
   ["all", "All"],
 ] as const;
+
+const shortDate = (s: string) => new Date(s.replace(" ", "T") + (s.includes("Z") ? "" : "Z")).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** The status icons on an order row, in a fixed order so they line up between rows. */
+function signsFor(
+  o: OrderRow,
+  its: { qty: number }[],
+  x: { late: boolean; service: boolean; unmatched: boolean },
+): Sign[] {
+  const out: Sign[] = [];
+  const open = o.status === "new" || o.status === "labelling";
+  if (x.late) out.push({ key: "late", label: "Late: past its dispatch-by date", tone: "bad" });
+  if (o.status === "new" && !x.service) out.push({ key: "service", label: "No shipping service chosen yet", tone: "warn" });
+  if (o.label_error && o.status === "new") out.push({ key: "label_error", label: `Label failed: ${o.label_error}`, tone: "bad" });
+  if (o.label_file || o.clickdrop_id || o.status === "labelling")
+    out.push({ key: "label", label: o.label_file || o.clickdrop_id ? `Label created${o.carrier ? ` (${o.carrier})` : ""}` : `In shipping file batch ${o.shipping_batch_id ?? ""}: courier file on the Despatch page`, tone: "ok" });
+  if (o.label_printed_at) out.push({ key: "printed", label: `Label printed ${shortDate(o.label_printed_at)}`, tone: "ok" });
+  if (o.note_printed_at) out.push({ key: "note", label: `Despatch note printed ${shortDate(o.note_printed_at)}`, tone: "info" });
+  if (o.tracking_error) out.push({ key: "tracking", label: `Tracking not sent to the marketplace: ${o.tracking_error}`, tone: "bad" });
+  else if (o.tracking_number && o.status === "shipped" && o.tracking_sent) out.push({ key: "tracking", label: `Tracking ${o.tracking_number} sent to the marketplace`, tone: "ok" });
+  else if (o.tracking_number) out.push({ key: "tracking", label: `Tracking ${o.tracking_number} added${o.status === "shipped" ? ", sending to the marketplace" : ""}`, tone: "info" });
+  if (o.status === "shipped") out.push({ key: "shipped", label: `Dispatched${o.shipped_at ? ` ${shortDate(o.shipped_at)}` : ""}`, tone: "ok" });
+  const qty = its.reduce((t, i) => t + i.qty, 0);
+  if (qty > 1) out.push({ key: "multi", label: `${qty} items in this order`, tone: "info" });
+  if (x.unmatched) out.push({ key: "sku", label: "A SKU is not in your Products, so stock did not change", tone: "warn" });
+  if (open && (!o.address1 || !o.postcode)) out.push({ key: "address", label: "Address incomplete: check it before posting", tone: "bad" });
+  const cc = countryCode(o.country);
+  if (cc !== "GB" && !/^(uk|northern ireland)$/i.test((o.country || "").trim())) out.push({ key: "intl", label: `International: ${o.country}. Customs details needed`, tone: "info" });
+  if (o.clone_of) out.push({ key: "clone", label: `Copy of order ${orderNo(o.clone_of)} (resend or replacement)`, tone: "info" });
+  if (o.status === "cancelled") out.push({ key: "cancelled", label: "Cancelled: items went back into stock", tone: "bad" });
+  return out;
+}
 
 const STATUS_LABEL: Record<string, string> = { new: "Needs postage", labelling: "Labels created", shipped: "Dispatched", cancelled: "Cancelled" };
 
@@ -223,6 +255,12 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       canEdit: o.status === "new" || o.status === "labelling",
       group: groupLabel.get(keys.get(o.id) ?? "misc") ?? "Miscellaneous orders",
       groupManual: !!o.group_key,
+      hasLabel: !!(o.label_file || o.clickdrop_id),
+      signs: signsFor(o, its, {
+        late: o.status === "new" && addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1).getTime() < Date.now() - 864e5,
+        service: !!(o.courier_id || o.carrier),
+        unmatched: its.some((i) => !i.product_id && !(i.sku && loose.get(i.sku))),
+      }),
     };
   });
   // List view: search by the chosen field, sort, then 200 orders a page.

@@ -65,6 +65,8 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       : batch ? listOrders({ batch }) : listOrders({ status: "new" });
     const live = orders.filter((o) => o.status !== "cancelled" && o.status !== "deleted");
     const items = itemsFor(live.map((o) => o.id));
+    if (type === "packing" && live.length)
+      db().prepare(`UPDATE orders SET note_printed_at = datetime('now') WHERE id IN (${live.map(() => "?").join(",")})`).run(...live.map((o) => o.id));
     if (type === "picklist") {
       title = `Pick list${batch ? `, shipping file ${batch}` : ", orders to ship"}`;
       const merged = new Map<string, Line>();

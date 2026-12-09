@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { setOrderCourierAction, setOrderTagsAction } from "@/app/workflow-actions";
 import { OrderMenu } from "./OrderMenu";
+import { OrderSigns } from "./OrderSigns";
 
 export type OrderView = {
   id: number;
@@ -44,12 +45,17 @@ export type OrderView = {
   dispatchBy?: string;
   dispatchLate?: boolean;
   dateFull?: string;
+  /** Small status icons shown on the order (label created, printed, late...). */
+  signs?: Sign[];
+  hasLabel?: boolean;
 };
+export type Sign = { key: string; label: string; tone: "ok" | "info" | "warn" | "bad" };
 
-type ColId = "photo" | "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
+type ColId = "photo" | "signs" | "group" | "channel" | "value" | "tags" | "date" | "batch" | "customer" | "products" | "package" | "service" | "tracking" | "enhancements" | "store_service";
 const COLS: { id: ColId; label: string; width?: number }[] = [
   { id: "photo", label: "Photo", width: 90 },
   { id: "channel", label: "Channel & reference", width: 190 },
+  { id: "signs", label: "Status", width: 130 },
   { id: "value", label: "Order value", width: 90 },
   { id: "tags", label: "Tags", width: 110 },
   { id: "date", label: "Date", width: 150 },
@@ -183,6 +189,8 @@ function cell(c: ColId, o: OrderView, couriers: { id: number; name: string }[]) 
         </div>
       );
     }
+    case "signs":
+      return <OrderSigns signs={o.signs} />;
     case "value":
       return o.value != null ? `£${o.value.toFixed(2)}` : <span className="muted">-</span>;
     case "tags":
