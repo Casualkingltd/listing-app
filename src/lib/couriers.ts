@@ -114,7 +114,7 @@ Service = service`,
   },
 ];
 
-export type Courier = { id: number; name: string; default_service: string | null; columns: string; active: number; sort: number; shipping_account_id?: number | null; is_default?: number };
+export type Courier = { id: number; name: string; default_service: string | null; columns: string; active: number; sort: number; shipping_account_id?: number | null; is_default?: number; service_code?: string | null; aliases?: string | null; favourite?: number };
 export type CourierRule = {
   id: number;
   courier_id: number;

@@ -1,15 +1,11 @@
-import { PostageForm } from "@/components/PostageForm";
-import { ShippingSettingsNav } from "@/components/ShippingSettingsNav";
+import { redirect } from "next/navigation";
+import { listShippingAccounts } from "@/lib/shippingAccounts";
 
 export const dynamic = "force-dynamic";
 
-export default async function CostsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
-  const { saved } = await searchParams;
-  return (
-    <>
-      <ShippingSettingsNav current="/settings/shipping/costs" />
-      {saved && <p className="ok">Postage costs saved.</p>}
-      <PostageForm back="settings" />
-    </>
-  );
+// Each courier now has its own costs tab, on its page under Shipping integration.
+export default async function Moved() {
+  const acc = listShippingAccounts();
+  const a = acc.find((x) => x.courier === "evri" && x.is_default) ?? acc.find((x) => x.courier === "evri") ?? acc[0];
+  redirect(a ? `/settings/shipping-accounts/${a.id}?tab=costs` : "/settings/shipping-accounts");
 }

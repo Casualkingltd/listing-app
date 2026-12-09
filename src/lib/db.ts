@@ -417,6 +417,10 @@ const MIGRATIONS: string[] = [
      undone INTEGER NOT NULL DEFAULT 0,
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  // Shipping services table per courier: service code, other names, favourite.
+  `ALTER TABLE couriers ADD COLUMN service_code TEXT;
+   ALTER TABLE couriers ADD COLUMN aliases TEXT;
+   ALTER TABLE couriers ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 function migrate(db: Database.Database) {

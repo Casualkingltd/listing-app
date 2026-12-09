@@ -9,10 +9,7 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
   {
     title: "Shipping integration",
     tiles: [
-      { href: "/settings/shipping-accounts", title: "Couriers", text: "Connect Evri, Royal Mail, DPD and other couriers, as many accounts as you need, and choose the default", icon: "⌂", color: "#0ca678" },
-      { href: "/settings/shipping/services", title: "Shipping services", text: "The ways you send parcels (e.g. Evri 48) and the upload file each one uses", icon: "⛟", color: "#5f3dc4" },
-      { href: "/settings/shipping/rules", title: "Shipping rules", text: "Rules that choose the service for each order by itself: by account, weight, value or postcode", icon: "⚑", color: "#c92a2a" },
-      { href: "/settings/shipping/costs", title: "Postage costs", text: "What each Evri band and parcel size costs you, used for profit on every channel", icon: "£", color: "#1c7ed6" },
+      { href: "/settings/shipping-accounts", title: "Shipping integration", text: "Your couriers (Evri, Royal Mail, DPD...), each with its own shipping services, rules and postage costs", icon: "⌂", color: "#0ca678" },
       { href: "/settings/labels", title: "Label format", text: "Print despatch notes on 6 × 4 inch thermal labels or A4", icon: "▤", color: "#ae3ec9" },
       { href: "/settings/customs", title: "Customs", text: "Customs details for parcels leaving the UK (EORI, IOSS, tariff code)", icon: "◍", color: "#2b7a9b" },
     ],

@@ -1,7 +1,7 @@
 import { getSettings } from "@/lib/settings";
 import { saveSettingsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { ShippingSettingsNav } from "@/components/ShippingSettingsNav";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
   );
   return (
     <>
-      <ShippingSettingsNav current="/settings/labels" />
+      <h1 style={{ margin: "0 0 8px" }}><Link href="/settings">Settings</Link> <span className="muted">/</span> Label format</h1>
       <p className="muted" style={{ marginTop: 0 }}>The size despatch notes print at from ListFlow. Couriers&apos; own labels follow the size set in their system (Click &amp; Drop: Settings → Label format; Evri labels come as 6 × 4).</p>
       {saved && <p className="ok">Saved.</p>}
       <form action={saveSettingsAction} className="stack">

@@ -71,7 +71,8 @@ export async function savePostageAction(f: FormData) {
   }
   savePostageCosts(v);
   revalidatePath("/", "layout");
-  redirect(f.get("back") === "settings" || f.get("back") === "shipping" ? `/settings/shipping/costs?saved=1` : `/profit?tab=fees&msg=Saved.`);
+  const back = String(f.get("back") || "");
+  redirect(back.startsWith("/settings/") ? `${back}${back.includes("?") ? "&" : "?"}saved=1` : back === "settings" || back === "shipping" ? `/settings/shipping/costs?saved=1` : `/profit?tab=fees&msg=Saved.`);
 }
 
 export async function publishBacklogAction(f: FormData) {
