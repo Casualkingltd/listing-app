@@ -36,7 +36,7 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
         <p className="muted">
           {s.shipping_auto === "1" && s.dispatch_cutoff
             ? `Automatic: at ${s.dispatch_cutoff} each day, every order received up to then goes into a shipping file.`
-            : "Automatic shipping files are off. Set a dispatch cut-off in Settings, or create the file here."}{" "}
+            : "Automatic shipping files are off. Set a dispatch cut-off in Settings → Miscellaneous, or create the file here."}{" "}
           Each courier gets its own file. Upload it to that courier&apos;s website (for Royal Mail, Click &amp; Drop &gt; Import orders) to print the labels.
           Choose couriers and their file layouts on the <Link href="/couriers">Couriers</Link> page.
         </p>

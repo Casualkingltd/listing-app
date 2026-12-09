@@ -24,7 +24,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       <p className="muted">
         {s.po_auto_send === "1"
           ? "Automatic: at each supplier's cut-off time, the app creates the purchase order for what you have sold beyond your stock and emails it."
-          : "Automatic sending is off. Turn it on in Settings, or create and send the orders here."}
+          : "Automatic sending is off. Turn it on in Settings → Miscellaneous, or create and send the orders here."}
         {!emailConfigured() && " Email is not set up yet, so orders are created but not emailed."}
       </p>
 
