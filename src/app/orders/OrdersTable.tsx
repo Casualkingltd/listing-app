@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { setOrderCourierAction, setOrderTagsAction } from "@/app/workflow-actions";
 import { OrderMenu } from "./OrderMenu";
@@ -128,6 +128,29 @@ export function OrdersGrid({
   /** Called when a column heading is dragged to a new place. */
   onOrder?: (order: ColId[]) => void;
 }) {
+  // Column filters: the ▾ on each heading (kept in this browser).
+  const [filters, setFilters] = useState<Record<string, Filter>>({});
+  const [openF, setOpenF] = useState<{ k: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    try { setFilters(JSON.parse(localStorage.getItem(FILTER_KEY) || "{}")); } catch {}
+  }, []);
+  const saveFilters = (f: Record<string, Filter>) => {
+    setFilters(f);
+    localStorage.setItem(FILTER_KEY, JSON.stringify(f));
+  };
+  const shown = orders.filter((o) => Object.entries(filters).every(([k, f]) => matches(colText(k, o), f)));
+  const fbtn = (k: string, label: string) => (
+    <button
+      type="button"
+      className={`ot-fbtn ${filters[k] ? "on" : ""}`}
+      title={filters[k] ? `Filtered: ${OPS[filters[k].op]} ${filters[k].val}` : `Filter by ${label}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        setOpenF(openF?.k === k ? null : { k, x: Math.min(r.left - 8, window.innerWidth - 480), y: r.bottom + 6 });
+      }}
+    >▾</button>
+  );
   const [drag, setDrag] = useState<ColId | null>(null);
   const [over, setOver] = useState<{ c: ColId; after: boolean } | null>(null);
   const drop = (target: ColId, after: boolean) => {
@@ -187,7 +210,7 @@ export function OrdersGrid({
           <tr>
             <th className="ot-sticky ot-rs">
               <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
-                <input type="checkbox" checked={allOn} onChange={onToggleAll} aria-label="Select all on this page" /> Order
+                <input type="checkbox" checked={allOn} onChange={onToggleAll} aria-label="Select all on this page" /> Order {fbtn("_order", "Order")}
               </div>
               {grip("_order")}
             </th>
@@ -210,18 +233,21 @@ export function OrdersGrid({
                   onDrop={(e) => { e.preventDefault(); drop(c, over?.c === c ? over.after : false); setDrag(null); setOver(null); }}
                   onDragEnd={() => { setDrag(null); setOver(null); }}
                 >
-                  <span className="ot-handle" aria-hidden>⠿</span>{col.label}{grip(c)}
+                  <span className="ot-handle" aria-hidden>⠿</span>{col.label} {fbtn(c, col.label)}{grip(c)}
                 </th>
               );
             })}
-            <th className="ot-rs">Status{grip("_status")}</th>
+            <th className="ot-rs">Status {fbtn("_status", "Status")}{grip("_status")}</th>
           </tr>
         </thead>
         <tbody>
+          {orders.length > 0 && shown.length === 0 && (
+            <tr><td colSpan={visible.length + 2} className="muted" style={{ padding: 24 }}>No orders match the column filters. <button type="button" className="linklike" onClick={() => saveFilters({})}>Clear filters</button></td></tr>
+          )}
           {orders.length === 0 && (
             <tr><td colSpan={visible.length + 2} className="muted" style={{ padding: 24 }}>No orders match.</td></tr>
           )}
-          {orders.map((o) => (
+          {shown.map((o) => (
             <tr key={o.id} className={selected.has(o.id) ? "sel" : ""}>
               <td className="ot-sticky">
                 <div className="row" style={{ flexWrap: "nowrap", gap: 8 }}>
@@ -239,6 +265,27 @@ export function OrdersGrid({
           ))}
         </tbody>
       </table>
+      {openF && (
+        <FilterPop
+          title={openF.k === "_order" ? "Order" : openF.k === "_status" ? "Status" : COLS.find((c) => c.id === openF.k)?.label ?? ""}
+          at={openF}
+          value={filters[openF.k]}
+          onClose={() => setOpenF(null)}
+          onApply={(f) => {
+            const n = { ...filters };
+            if (f) n[openF.k] = f;
+            else delete n[openF.k];
+            saveFilters(n);
+            setOpenF(null);
+          }}
+        />
+      )}
+      {Object.keys(filters).length > 0 && (
+        <p className="hint" style={{ margin: "8px 0 0" }}>
+          Showing {shown.length} of {orders.length} on this page, filtered by {Object.keys(filters).map((k) => (k === "_order" ? "Order" : k === "_status" ? "Status" : COLS.find((c) => c.id === k)?.label)).join(", ")}.{" "}
+          <button type="button" className="linklike" onClick={() => saveFilters({})}>Clear all filters</button>
+        </p>
+      )}
     </div>
   );
 }
@@ -413,6 +460,79 @@ export function ColumnChooser({ prefs, onChange, onClose, onReset }: { prefs: Pr
           <button type="button" className="secondary" onClick={onReset}>⟲ Reset columns</button>
         </div>
       </aside>
+    </>
+  );
+}
+
+// ---------- Column filters ----------
+
+type Filter = { op: "has" | "not" | "is" | "empty" | "filled"; val: string };
+const FILTER_KEY = "orders.table.filters";
+const OPS: Record<Filter["op"], string> = { has: "Contains", not: "Doesn't contain", is: "Is exactly", empty: "Is empty", filled: "Is not empty" };
+
+/** The text a column shows for an order, used by its filter. */
+function colText(k: string, o: OrderView): string {
+  switch (k) {
+    case "_order": return `${o.no} ${o.ref}`;
+    case "_status": return o.statusLabel;
+    case "channel": return `${o.channel} ${o.trading} ${o.ref} ${o.country}`;
+    case "value": return o.value != null ? o.value.toFixed(2) : "";
+    case "tags": return o.tags.join(", ");
+    case "date": return `${o.dateDay} ${o.dateText} ${o.despatched ?? ""}`;
+    case "batch": return o.batch ? String(o.batch) : "";
+    case "customer": return `${o.customer} ${o.email} ${o.postcode} ${o.countryName}`;
+    case "products": return o.items.map((i) => `${i.qty} ${i.title} ${i.sku}`).join(" ");
+    case "package": return `${o.packageFormat} ${o.weightG}`;
+    case "service": return o.service;
+    case "tracking": return `${o.tracking} ${o.carrier}`;
+    case "enhancements": return o.enhancements;
+    case "store_service": return o.storeService;
+    case "group": return o.group;
+    case "photo": return "";
+    default: return "";
+  }
+}
+
+function matches(text: string, f: Filter) {
+  const t = text.toLowerCase().trim();
+  const v = f.val.toLowerCase().trim();
+  if (f.op === "empty") return !t;
+  if (f.op === "filled") return !!t;
+  if (f.op === "is") return t === v || t.split(/\s+/).includes(v);
+  if (f.op === "not") return !t.includes(v);
+  return t.includes(v);
+}
+
+function FilterPop({ title, at, value, onApply, onClose }: { title: string; at: { x: number; y: number }; value?: Filter; onApply: (f: Filter | null) => void; onClose: () => void }) {
+  const [op, setOp] = useState<Filter["op"]>(value?.op ?? "has");
+  const [val, setVal] = useState(value?.val ?? "");
+  const needsVal = op !== "empty" && op !== "filled";
+  return (
+    <>
+      <div className="ot-backdrop" onClick={onClose} />
+      <form
+        className="ot-fpop"
+        style={{ left: Math.max(8, at.x), top: at.y }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onApply(needsVal && !val.trim() ? null : { op, val: val.trim() });
+        }}
+      >
+        <strong>{title}</strong>
+        <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+          <select value={op} onChange={(e) => setOp(e.target.value as Filter["op"])} style={{ width: 170 }}>
+            {Object.entries(OPS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          {needsVal && <input autoFocus value={val} onChange={(e) => setVal(e.target.value)} placeholder="Type to filter" />}
+        </div>
+        <div className="spread" style={{ borderTop: "1px solid #eef0f3", paddingTop: 10 }}>
+          <span className="hint">Filters the orders on this page.</span>
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="secondary" onClick={() => onApply(null)}>⊗ Reset</button>
+            <button type="submit">✓ Apply</button>
+          </div>
+        </div>
+      </form>
     </>
   );
 }

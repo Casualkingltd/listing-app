@@ -107,7 +107,7 @@ export async function evriLabel(a: ShippingAccount, orderId: number) {
   const c = creds(a);
   const xml = requestXml(
     c,
-    { name: String(o.buyer_name ?? ""), address1: String(o.address1 ?? ""), address2: (o.address2 as string) || null, city: String(o.city ?? ""), county: (o.county as string) || null, postcode: String(o.postcode ?? ""), country: (o.country as string) || "GB", phone: (o.phone as string) || null, email: (o.email as string) || null, ref: String(o.order_ref).slice(0, 20) },
+    { name: String(o.buyer_name ?? ""), address1: String(o.address1 ?? ""), address2: (o.address2 as string) || null, city: String(o.city ?? ""), county: (o.county as string) || null, postcode: String(o.postcode ?? ""), country: (o.country as string) || "GB", phone: (o.phone as string) || null, email: (o.email as string) || null, ref: (items.map((i) => `${i.qty}x${i.sku ?? "?"}`).join(",") || String(o.order_ref)).slice(0, 20) },
     { weightG: weight, valuePence: value * 100, description: (items[0]?.title || items[0]?.sku || "Goods").slice(0, 32), dims, items: items.reduce((t, i) => t + i.qty, 0) },
     senderLines(),
   );

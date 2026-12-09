@@ -204,6 +204,18 @@ export function deleteOrder(orderId: number, userId?: number) {
 
 export type TrackingResult = { updated: number; notFound: string[]; missing: string[] };
 
+/** Orders waiting to ship with their "units x SKU" reference, for matching courier tracking files. */
+function openUnits() {
+  const d = db();
+  const orders = d.prepare(`SELECT id, order_ref, postcode FROM orders WHERE status IN ('new','labelling')`).all() as { id: number; order_ref: string; postcode: string | null }[];
+  const items = d.prepare(`SELECT order_id, qty, sku FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('new','labelling')) ORDER BY id`).all() as { order_id: number; qty: number; sku: string | null }[];
+  return orders.map((o) => ({
+    order_ref: o.order_ref,
+    postcode: (o.postcode ?? "").replace(/\s/g, "").toUpperCase(),
+    units: items.filter((i) => i.order_id === o.id).map((i) => `${i.qty}x${i.sku ?? "?"}`).join(",").replace(/\s/g, "").toLowerCase(),
+  }));
+}
+
 export function importTracking(text: string): TrackingResult {
   const rows = readCsv(text);
   const res: TrackingResult = { updated: 0, notFound: [], missing: [] };
@@ -223,7 +235,14 @@ export function importTracking(text: string): TrackingResult {
       const tn = (r[col.tracking!] ?? "").trim();
       if (!ref || !tn) continue;
       const carrier = col.carrier ? (r[col.carrier] ?? "").trim() || null : null;
-      const n = upd.run(tn, carrier, ref).changes;
+      let n = upd.run(tn, carrier, ref).changes;
+      // Labels now carry "units x SKU" (e.g. 1xCK16-BLK-XL) as the reference: match an order
+      // waiting to ship with exactly those items (and the same postcode when the file has one).
+      if (!n) {
+        const pc = col.postcode ? (r[col.postcode] ?? "").replace(/\s/g, "").toUpperCase() : "";
+        const hits = openUnits().filter((o) => o.units === ref.replace(/\s/g, "").toLowerCase() && (!pc || o.postcode === pc));
+        if (hits.length === 1) n = upd.run(tn, carrier, hits[0].order_ref).changes;
+      }
       if (n) res.updated += n;
       else res.notFound.push(ref);
     }

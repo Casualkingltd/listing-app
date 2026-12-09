@@ -423,6 +423,9 @@ const MIGRATIONS: string[] = [
    ALTER TABLE couriers ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;`,
   // Each courier's own upload file / label layout (Header = field), used by all its services.
   `ALTER TABLE shipping_accounts ADD COLUMN columns TEXT;`,
+  // Courier labels: the reference shows units x SKU (e.g. 1xCK16-BLK-XL) instead of the order number.
+  `UPDATE couriers SET columns = replace(replace(replace(columns, 'Order reference = order_ref', 'Order reference = units_sku'), 'Customer Reference = order_ref', 'Customer Reference = units_sku'), 'Reference = order_ref', 'Reference = units_sku');
+   UPDATE shipping_accounts SET columns = replace(replace(replace(columns, 'Order reference = order_ref', 'Order reference = units_sku'), 'Customer Reference = order_ref', 'Customer Reference = units_sku'), 'Reference = order_ref', 'Reference = units_sku') WHERE columns IS NOT NULL;`,
 ];
 
 function migrate(db: Database.Database) {

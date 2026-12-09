@@ -185,6 +185,7 @@ export function courierCsv(batchId: number, courierId: number) {
       package: s.default_package || "",
       description: its.map((i) => i.product_title || i.title || i.sku).join("; ").slice(0, 200),
       skus: its.map((i) => `${i.sku ?? "?"} x${i.qty}`).join("; "),
+      units_sku: its.map((i) => `${i.qty}x${i.sku ?? "?"}`).join(", "),
       units: its.reduce((a, i) => a + i.qty, 0),
       rows: [...new Set(its.map((i) => i.stock_location).filter(Boolean))].join(", "),
       channel: o.account_name ?? "",

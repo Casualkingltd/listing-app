@@ -480,3 +480,9 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .back-btn { background: none !important; border: 0 !important; color: #1d4ed8 !important; padding: 2px 0 !important; font-weight: 600; font-size: 14px; }
 .back-btn:hover { text-decoration: underline; }
 @media print { .back-bar { display: none; } }
+/* Column filter dropdown on Orders table headings */
+.ot-fbtn { background: none !important; border: 0 !important; color: #9fb4d8 !important; padding: 0 4px !important; font-size: 13px; cursor: pointer; }
+.ot-fbtn:hover, .ot-fbtn.on { color: #4fc3f7 !important; }
+.ot-fbtn.on { font-weight: 800; }
+.ot-fpop { position: fixed; z-index: 50; width: 460px; background: #fff; color: #111; border: 1px solid #dde1e6; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 14px; display: flex; flex-direction: column; gap: 12px; font-weight: 400; }
+.ot-fpop strong { font-size: 15px; }
