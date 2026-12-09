@@ -139,7 +139,7 @@ export function OrdersGrid({
   const visible = prefs.order.filter((c) => !prefs.hidden.includes(c));
   const [live, setLive] = useState<Record<string, number> | null>(null);
   const widths = live ?? prefs.widths ?? {};
-  const DEF: Record<string, number> = { _order: 190, _status: 120, ...Object.fromEntries(COLS.map((c) => [c.id, c.width ?? 120])) };
+  const DEF: Record<string, number> = { _order: 250, _status: 120, ...Object.fromEntries(COLS.map((c) => [c.id, c.width ?? 120])) };
   const w = (k: string) => widths[k] ?? DEF[k] ?? 120;
   const total = w("_order") + w("_status") + visible.reduce((t, c) => t + w(c), 0);
   // Drag a column's right edge to make it wider or narrower; double-click puts it back.
