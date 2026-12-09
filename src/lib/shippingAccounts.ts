@@ -49,6 +49,7 @@ export const courierInfo = (key: string) => COURIERS.find((c) => c.key === key) 
 
 export type ShippingAccount = {
   id: number;
+  columns?: string | null;
   courier: string;
   name: string;
   account_number: string | null;

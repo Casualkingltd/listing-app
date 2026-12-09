@@ -189,6 +189,17 @@ const shipBack = (f: FormData, extra = "") => {
   return extra ? `${base}${base.includes("?") ? "&" : "?"}${extra}` : base;
 };
 
+/** A courier's upload file / label columns: saved on the courier and copied to all its services. */
+export async function saveCourierColumnsAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("account_id"));
+  const columns = String(f.get("columns") || "").trim();
+  if (!id || !columns) redirect(shipBack(f, "msg=" + encodeURIComponent("Add at least one column.")));
+  db().prepare(`UPDATE shipping_accounts SET columns = ? WHERE id = ?`).run(columns, id);
+  db().prepare(`UPDATE couriers SET columns = ? WHERE shipping_account_id = ?`).run(columns, id);
+  redirect(shipBack(f, "msg=Columns%20saved"));
+}
+
 /** Favourite star and Hide tick on the shipping services table. */
 export async function courierFlagAction(f: FormData) {
   await requireUser();
@@ -205,7 +216,14 @@ export async function saveCourierAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id")) || null;
   const name = String(f.get("name") || "").trim();
-  const columns = String(f.get("columns") || "").trim();
+  const acct0 = Number(f.get("shipping_account_id")) || null;
+  let columns = String(f.get("columns") || "").trim();
+  if (!columns && acct0) {
+    const { getShippingAccount } = await import("@/lib/shippingAccounts");
+    const { courierColumns } = await import("@/lib/couriers");
+    const sa = getShippingAccount(acct0);
+    if (sa) columns = courierColumns(sa);
+  }
   if (!name || !columns) redirect(shipBack(f, "msg=" + encodeURIComponent("A service needs a name and at least one column.")));
   const service = String(f.get("default_service") || "").trim() || null;
   const active = f.get("active") === "on" || !id ? 1 : 0;

@@ -421,6 +421,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE couriers ADD COLUMN service_code TEXT;
    ALTER TABLE couriers ADD COLUMN aliases TEXT;
    ALTER TABLE couriers ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0;`,
+  // Each courier's own upload file / label layout (Header = field), used by all its services.
+  `ALTER TABLE shipping_accounts ADD COLUMN columns TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

@@ -187,3 +187,14 @@ export function chooseCourier(o: { account_id: number | null; postcode: string |
   // No rule matched: the default service (Evri unless you change it), else the first in the list.
   return couriers.find((c) => c.is_default)?.id ?? couriers[0]?.id ?? null;
 }
+
+const GENERIC = "Reference = order_ref\nName = name\nAddress 1 = address1\nAddress 2 = address2\nTown = town\nPostcode = postcode\nCountry = country\nEmail = email\nPhone = phone\nWeight (kg) = weight_kg\nContents = description\nValue = value";
+const PRESET_FOR: Record<string, string> = { evri: "Evri", royalmail: "Royal Mail Click & Drop", dpd: "DPD", parcelforce: "Parcelforce" };
+
+/** A courier's column layout: its own saved one, else its services', else the starting layout for that courier. */
+export function courierColumns(a: { id: number; courier: string; columns?: string | null }): string {
+  if (a.columns?.trim()) return a.columns;
+  const svc = db().prepare(`SELECT columns FROM couriers WHERE shipping_account_id = ? ORDER BY sort, id LIMIT 1`).get(a.id) as { columns: string } | undefined;
+  if (svc?.columns) return svc.columns;
+  return PRESETS.find((p) => p.name === PRESET_FOR[a.courier])?.columns ?? GENERIC;
+}

@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FIELDS, listCouriers, listRules } from "@/lib/couriers";
+import { courierColumns, FIELDS, listCouriers, listRules } from "@/lib/couriers";
 import { courierInfo, getShippingAccount } from "@/lib/shippingAccounts";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
-import { courierFlagAction, deleteCourierAction, deleteRuleAction, saveCourierAction, saveRuleAction } from "@/app/workflow-actions";
+import { courierFlagAction, deleteCourierAction, deleteRuleAction, saveCourierAction, saveCourierColumnsAction, saveRuleAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { PostageForm } from "@/components/PostageForm";
 import { CourierMark } from "@/components/Brand";
@@ -14,10 +14,9 @@ export const dynamic = "force-dynamic";
 const TABS = [
   ["services", "Shipping services"],
   ["rules", "Shipping rules"],
+  ["columns", "Label columns"],
   ["costs", "Postage costs"],
 ] as const;
-
-const NEW_COLUMNS = "Reference = order_ref\nName = name\nAddress 1 = address1\nAddress 2 = address2\nTown = town\nPostcode = postcode\nCountry = country\nEmail = email\nPhone = phone\nWeight (kg) = weight_kg\nContents = description\nValue = value";
 
 /** One courier account: its shipping services, the rules that pick them, and postage costs. */
 export default async function CourierPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; edit?: string; msg?: string; saved?: string }> }) {
@@ -101,7 +100,7 @@ export default async function CourierPage({ params, searchParams }: { params: Pr
                             <label>Aliases<input name="aliases" defaultValue={c.aliases ?? ""} placeholder="Other names marketplaces use, comma separated" /></label>
                             <label>Service on the upload file<input name="default_service" defaultValue={c.default_service ?? ""} /></label>
                           </div>
-                          <label>Upload file columns (Header = field)<textarea name="columns" rows={8} defaultValue={c.columns} style={{ fontFamily: "monospace", fontSize: 13 }} /><span className="hint">Fields: {Object.keys(FIELDS).join(", ")}. Fixed text in quotes, e.g. Parcels = &quot;1&quot;.</span></label>
+                          <input type="hidden" name="columns" value={c.columns} />
                           <div className="row">
                             <SubmitButton pending="Saving...">Save</SubmitButton>
                             <button className="danger-outline" formAction={deleteCourierAction}>Delete service</button>
@@ -136,9 +135,7 @@ export default async function CourierPage({ params, searchParams }: { params: Pr
               <label>Aliases<input name="aliases" placeholder="Other names, comma separated" /></label>
               <label>Service on the upload file<input name="default_service" /></label>
             </div>
-            <details><summary style={{ cursor: "pointer" }}>Upload file columns</summary>
-              <textarea name="columns" rows={8} defaultValue={mine[0]?.columns ?? NEW_COLUMNS} style={{ fontFamily: "monospace", fontSize: 13, marginTop: 8 }} />
-            </details>
+            <p className="hint" style={{ margin: 0 }}>It uses {a.name}&apos;s label columns (see the Label columns tab).</p>
             <div><SubmitButton pending="Adding...">Add service</SubmitButton></div>
           </form>
         </>
@@ -187,6 +184,23 @@ export default async function CourierPage({ params, searchParams }: { params: Pr
             </form>
           )}
         </div>
+      )}
+
+      {tab === "columns" && (
+        <form action={saveCourierColumnsAction} className="card stack">
+          <input type="hidden" name="account_id" value={a.id} />
+          {hidden()}
+          <h2 style={{ margin: 0 }}>{a.name}: label and upload file columns</h2>
+          <p className="hint" style={{ margin: 0 }}>
+            The columns of the file you upload to {info.label}&apos;s website, in the order and with the names its template uses. One line each: <code>Header = field</code>. Fixed text goes in quotes, e.g. <code>Parcels = &quot;1&quot;</code>. Every shipping service of {a.name} uses these columns.
+          </p>
+          <textarea name="columns" rows={16} defaultValue={courierColumns(a)} style={{ fontFamily: "monospace", fontSize: 13 }} />
+          <details>
+            <summary style={{ cursor: "pointer" }}>Fields you can use</summary>
+            <table style={{ marginTop: 8 }}><tbody>{Object.entries(FIELDS).map(([k, l]) => <tr key={k}><td><code>{k}</code></td><td>{l}</td></tr>)}</tbody></table>
+          </details>
+          <div><SubmitButton pending="Saving...">Save columns</SubmitButton></div>
+        </form>
       )}
 
       {tab === "costs" && (a.courier === "evri" ? (
