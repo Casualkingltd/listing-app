@@ -419,3 +419,6 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .undo-bar button:disabled { color: #b8b8b8 !important; }
 .om-undo { background: none !important; border: 0 !important; color: #8fb0ff !important; font-weight: 700; padding: 0 6px !important; text-decoration: underline; }
 .om-final { margin-left: 8px; font-size: 11px; color: #9a5b00; background: #fff4e0; border-radius: 4px; padding: 1px 5px; }
+.eo-info > .signs { margin: 4px 0 6px; }
+.signs-under { padding-left: 24px; }
+.signs-under .signs { margin-top: 4px; max-width: 150px; }
