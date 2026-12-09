@@ -72,7 +72,7 @@ const COLS: { id: ColId; label: string; width?: number }[] = [
 const DEFAULT_ORDER = COLS.map((c) => c.id);
 
 // Filterable fields. "is" fields get a pick list, "text" fields a Contains box.
-type Prefs = { order: ColId[]; hidden: ColId[]; perPage: number };
+type Prefs = { order: ColId[]; hidden: ColId[]; perPage: number; widths?: Record<string, number> };
 const PREFS_KEY = "orders.table.v1";
 
 function loadPrefs(): Prefs {
@@ -85,7 +85,7 @@ function loadPrefs(): Prefs {
     DEFAULT_ORDER.forEach((c, i) => {
       if (!order.includes(c)) order.splice(Math.min(i, order.length), 0, c);
     });
-    return { order, hidden: (p.hidden ?? []).filter((c) => DEFAULT_ORDER.includes(c)), perPage: p.perPage || 50 };
+    return { order, hidden: (p.hidden ?? []).filter((c) => DEFAULT_ORDER.includes(c)), perPage: p.perPage || 50, widths: p.widths ?? {} };
   } catch {
     return base;
   }
@@ -115,6 +115,7 @@ export function OrdersGrid({
   selected,
   onToggle,
   onToggleAll,
+  onWidths,
 }: {
   orders: OrderView[];
   couriers: { id: number; name: string }[];
@@ -123,24 +124,69 @@ export function OrdersGrid({
   selected: Set<number>;
   onToggle: (id: number) => void;
   onToggleAll: () => void;
+  /** Called when a column edge is dragged (widths in px, kept in this browser). */
+  onWidths?: (w: Record<string, number>) => void;
 }) {
   const visible = prefs.order.filter((c) => !prefs.hidden.includes(c));
+  const [live, setLive] = useState<Record<string, number> | null>(null);
+  const widths = live ?? prefs.widths ?? {};
+  const DEF: Record<string, number> = { _order: 190, _status: 120, ...Object.fromEntries(COLS.map((c) => [c.id, c.width ?? 120])) };
+  const w = (k: string) => widths[k] ?? DEF[k] ?? 120;
+  const total = w("_order") + w("_status") + visible.reduce((t, c) => t + w(c), 0);
+  // Drag a column's right edge to make it wider or narrower; double-click puts it back.
+  const grip = (k: string) => (
+    <span
+      className="ot-grip"
+      title="Drag to resize. Double-click to reset."
+      onDoubleClick={() => {
+        const n = { ...widths };
+        delete n[k];
+        onWidths?.(n);
+      }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        const x0 = e.clientX;
+        const w0 = w(k);
+        let cur = { ...widths };
+        const move = (ev: PointerEvent) => {
+          cur = { ...widths, [k]: Math.max(50, Math.min(900, Math.round(w0 + ev.clientX - x0))) };
+          setLive(cur);
+        };
+        const up = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          document.body.classList.remove("col-resizing");
+          setLive(null);
+          onWidths?.(cur);
+        };
+        document.body.classList.add("col-resizing");
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+      }}
+    />
+  );
   const allOn = orders.length > 0 && orders.every((o) => selected.has(o.id));
   return (
     <div className="ot-scroll">
-      <table className="ot-table">
+      <table className="ot-table ot-fixed" style={{ width: total }}>
+        <colgroup>
+          <col style={{ width: w("_order") }} />
+          {visible.map((c) => <col key={c} style={{ width: w(c) }} />)}
+          <col style={{ width: w("_status") }} />
+        </colgroup>
         <thead>
           <tr>
-            <th style={{ width: 190 }} className="ot-sticky">
+            <th className="ot-sticky ot-rs">
               <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
                 <input type="checkbox" checked={allOn} onChange={onToggleAll} aria-label="Select all on this page" /> Order
               </div>
+              {grip("_order")}
             </th>
             {visible.map((c) => {
               const col = COLS.find((x) => x.id === c)!;
-              return <th key={c} style={{ width: col.width }}>{col.label}</th>;
+              return <th key={c} className="ot-rs">{col.label}{grip(c)}</th>;
             })}
-            <th style={{ width: 120 }}>Status</th>
+            <th className="ot-rs">Status{grip("_status")}</th>
           </tr>
         </thead>
         <tbody>

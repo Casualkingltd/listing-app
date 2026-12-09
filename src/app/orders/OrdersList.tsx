@@ -217,6 +217,7 @@ export function OrdersList({
           selected={selected}
           onToggle={toggle}
           onToggleAll={() => setSelected(allOn ? new Set() : new Set(orders.map((o) => o.id)))}
+          onWidths={(widths) => setPrefs((p) => ({ ...p, widths }))}
         />
       ) : (
       <div className="table-scroll">
