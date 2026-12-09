@@ -167,6 +167,7 @@ export function OrdersList({
             <Link href={pageHref({ view: "table" })} className={layout === "table" ? "on" : ""}>▦ Table</Link>
           </div>
           {layout === "table" && <button type="button" className="secondary" onClick={() => setShowCols(true)}>Columns</button>}
+          {layout === "table" && <button type="button" className="linklike" title="Put the columns back in their normal order and width" onClick={() => setPrefs({ ...prefs, order: DEFAULT_ORDER, hidden: [], widths: {} })}>Reset columns</button>}
           <span className="muted">|</span>
           <button type="button" className="linklike" onClick={() => window.open(`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`, "_blank")}>Print</button>
           <span className="muted">|</span>
@@ -218,6 +219,7 @@ export function OrdersList({
           onToggle={toggle}
           onToggleAll={() => setSelected(allOn ? new Set() : new Set(orders.map((o) => o.id)))}
           onWidths={(widths) => setPrefs((p) => ({ ...p, widths }))}
+          onOrder={(order) => setPrefs((p) => ({ ...p, order }))}
         />
       ) : (
       <div className="table-scroll">
@@ -338,7 +340,7 @@ export function OrdersList({
       </div>
       )}
       {showCols && (
-        <ColumnChooser prefs={prefs} onChange={setPrefs} onClose={() => setShowCols(false)} onReset={() => setPrefs({ ...prefs, order: DEFAULT_ORDER, hidden: [] })} />
+        <ColumnChooser prefs={prefs} onChange={setPrefs} onClose={() => setShowCols(false)} onReset={() => setPrefs({ ...prefs, order: DEFAULT_ORDER, hidden: [], widths: {} })} />
       )}
       {pages > 1 && (
         <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>

@@ -55,7 +55,7 @@ type ColId = "photo" | "signs" | "group" | "channel" | "value" | "tags" | "date"
 const COLS: { id: ColId; label: string; width?: number }[] = [
   { id: "photo", label: "Photo", width: 90 },
   { id: "channel", label: "Channel & reference", width: 190 },
-  { id: "signs", label: "Status", width: 130 },
+  { id: "signs", label: "Status icons", width: 130 },
   { id: "value", label: "Order value", width: 90 },
   { id: "tags", label: "Tags", width: 110 },
   { id: "date", label: "Date", width: 150 },
@@ -116,6 +116,7 @@ export function OrdersGrid({
   onToggle,
   onToggleAll,
   onWidths,
+  onOrder,
 }: {
   orders: OrderView[];
   couriers: { id: number; name: string }[];
@@ -126,7 +127,17 @@ export function OrdersGrid({
   onToggleAll: () => void;
   /** Called when a column edge is dragged (widths in px, kept in this browser). */
   onWidths?: (w: Record<string, number>) => void;
+  /** Called when a column heading is dragged to a new place. */
+  onOrder?: (order: ColId[]) => void;
 }) {
+  const [drag, setDrag] = useState<ColId | null>(null);
+  const [over, setOver] = useState<{ c: ColId; after: boolean } | null>(null);
+  const drop = (target: ColId, after: boolean) => {
+    if (!drag || drag === target) return;
+    const order = prefs.order.filter((c) => c !== drag);
+    order.splice(order.indexOf(target) + (after ? 1 : 0), 0, drag);
+    onOrder?.(order);
+  };
   const visible = prefs.order.filter((c) => !prefs.hidden.includes(c));
   const [live, setLive] = useState<Record<string, number> | null>(null);
   const widths = live ?? prefs.widths ?? {};
@@ -184,7 +195,26 @@ export function OrdersGrid({
             </th>
             {visible.map((c) => {
               const col = COLS.find((x) => x.id === c)!;
-              return <th key={c} className="ot-rs">{col.label}{grip(c)}</th>;
+              return (
+                <th
+                  key={c}
+                  className={`ot-rs ot-move${drag === c ? " dragging" : ""}${over?.c === c ? (over.after ? " drop-after" : " drop-before") : ""}`}
+                  draggable
+                  title="Drag to move this column"
+                  onDragStart={(e) => { setDrag(c); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c); }}
+                  onDragOver={(e) => {
+                    if (!drag) return;
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setOver({ c, after: e.clientX > r.left + r.width / 2 });
+                  }}
+                  onDragLeave={() => setOver((o) => (o?.c === c ? null : o))}
+                  onDrop={(e) => { e.preventDefault(); drop(c, over?.c === c ? over.after : false); setDrag(null); setOver(null); }}
+                  onDragEnd={() => { setDrag(null); setOver(null); }}
+                >
+                  <span className="ot-handle" aria-hidden>⠿</span>{col.label}{grip(c)}
+                </th>
+              );
             })}
             <th className="ot-rs">Status{grip("_status")}</th>
           </tr>

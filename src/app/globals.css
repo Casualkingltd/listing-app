@@ -435,3 +435,10 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .ot-grip:hover::after, .col-resizing .ot-grip::after { background: #8fb0ff; width: 3px; left: 3px; }
 body.col-resizing { cursor: col-resize; user-select: none; }
 .ot-table.ot-fixed td img { max-width: 100%; height: auto; }
+/* Drag a heading to move a column */
+.ot-table th.ot-move { cursor: grab; }
+.ot-table th.ot-move.dragging { opacity: .45; }
+.ot-table th.drop-before { box-shadow: inset 3px 0 0 #8fb0ff; }
+.ot-table th.drop-after { box-shadow: inset -3px 0 0 #8fb0ff; }
+.ot-handle { opacity: .45; margin-right: 6px; font-size: 12px; }
+.ot-table th.ot-move:hover .ot-handle { opacity: 1; }
