@@ -11,8 +11,8 @@ import { getSettings } from "@/lib/settings";
 import { getAccountSettings } from "@/lib/accountSettings";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db } from "@/lib/db";
-import { OrdersTable, type OrderView } from "./OrdersTable";
-import { OrdersFilters, OrdersList } from "./OrdersList";
+import type { OrderView } from "./OrdersTable";
+import { OrdersList } from "./OrdersList";
 
 export const dynamic = "force-dynamic";
 
@@ -72,14 +72,15 @@ function countryCode(c: string | null) {
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string; view?: string; period?: string; by?: string; sort?: string; page?: string }> }) {
   const sp = await searchParams;
-  const listView = sp.view !== "table";
-  const status = sp.status ?? (listView ? "all" : "new");
+  // One set of filters for both layouts; the layout (list or table) is only how the rows look.
+  const layout = sp.view === "table" ? "table" : "list";
+  const status = sp.status ?? "new";
   const period = sp.period ?? "90";
   const by = sp.by ?? "any";
   const sort = sp.sort ?? "paid_desc";
   // The list view searches by the chosen field itself (below); the table view uses the plain search.
-  let allOrders = listOrders({ status: status === "all" ? undefined : status, q: listView ? undefined : sp.q, limit: 20000 });
-  if (listView && period !== "all") {
+  let allOrders = listOrders({ status: status === "all" ? undefined : status, limit: 20000 });
+  if (period !== "all") {
     const since = Date.now() - Number(period) * 864e5;
     allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);
   }
@@ -248,7 +249,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     total_asc: (a, b) => (a.value ?? 0) - (b.value ?? 0),
     buyer_asc: (a, b) => a.customer.localeCompare(b.customer),
   };
-  const found = listView ? view.filter(hit).sort(sorters[sort] ?? sorters.paid_desc) : view;
+  const found = view.filter(hit).sort(sorters[sort] ?? sorters.paid_desc);
   const PER = 200;
   const pages = Math.max(1, Math.ceil(found.length / PER));
   const pageNo = Math.min(pages, Math.max(1, Number(sp.page) || 1));
@@ -260,7 +261,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     counts.all += r.n;
   }
   const query: Record<string, string> = Object.fromEntries(
-    Object.entries({ status, period, by, q: sp.q ?? "", sort, group: current?.key ?? "" }).filter(([, v]) => v),
+    Object.entries({ status, period, by, q: sp.q ?? "", sort, group: current?.key ?? "", view: layout === "table" ? "table" : "" }).filter(([, v]) => v),
   );
   const viewHref = (v: string) => {
     const u = new URLSearchParams(v === "table" ? { view: "table", ...(current ? { group: current.key } : {}) } : query);
@@ -273,19 +274,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <h1>
           Orders{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.label}</span>}
         </h1>
-        <div className="row" style={{ gap: 6 }}>
-          <Link href={viewHref("list")} className={`button ${listView ? "" : "secondary"}`}>List view</Link>
-          <Link href={viewHref("table")} className={`button ${listView ? "secondary" : ""}`}>Table view</Link>
-          {!listView && (
-            <form className="row">
-              <input type="hidden" name="view" value="table" />
-              <input type="hidden" name="status" value={status} />
-              {current && <input type="hidden" name="group" value={current.key} />}
-              <input name="q" defaultValue={sp.q} placeholder="Order, buyer, postcode, tracking" style={{ width: 240 }} />
-              <button className="secondary">Search</button>
-            </form>
-          )}
-        </div>
+        <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
       </div>
       {sp.msg && <p className="warn">{sp.msg}</p>}
 
@@ -310,15 +299,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         </form>
       </details>
 
-      {listView ? (
-        <OrdersFilters status={status} period={period} by={by} q={sp.q ?? ""} sort={sort} counts={counts} view="list" group={current?.key} />
-      ) : (
-        <div className="tabs">
-          {TABS.map(([k, label]) => (
-            <Link key={k} href={qs({ status: k, view: "table" })} className={`button ${status === k ? "" : "secondary"}`} style={{ marginRight: 4 }}>{label}</Link>
-          ))}
-        </div>
-      )}
       {current && (
         <p className="hint">
           {current.kind === "supplier"
@@ -329,28 +309,21 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           Tick orders and use “Move to group” to change where they go.
         </p>
       )}
-      {listView ? (
-        <OrdersList
-          orders={pageRows}
-          total={found.length}
-          sum={sum}
-          from={(pageNo - 1) * PER + 1}
-          to={Math.min(pageNo * PER, found.length)}
-          page={pageNo}
-          pages={pages}
-          sort={sort}
-          couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
-          groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
-          query={query}
-        />
-      ) : (
-        <OrdersTable
-          orders={view}
-          couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
-          groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
-          backHref={qs({ view: "table" })}
-        />
-      )}
+      <OrdersList
+        layout={layout}
+        filters={{ status, period, by, q: sp.q ?? "", counts, group: current?.key }}
+        orders={pageRows}
+        total={found.length}
+        sum={sum}
+        from={(pageNo - 1) * PER + 1}
+        to={Math.min(pageNo * PER, found.length)}
+        page={pageNo}
+        pages={pages}
+        sort={sort}
+        couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
+        groups={groups.map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
+        query={query}
+      />
       <div className="card" style={{ marginTop: 16 }}>
         <h2 style={{ marginTop: 0 }}>Order groups</h2>
         <p className="hint">Each supplier gets its own group under Orders in the left menu. Add your own groups here, for example “Gifts” or “Wholesale”.</p>

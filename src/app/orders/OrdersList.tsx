@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { OrderMenu, OrderToast } from "./OrderMenu";
-import type { OrderView } from "./OrdersTable";
+import { ColumnChooser, DEFAULT_ORDER, loadPrefs, OrdersGrid, PREFS_KEY, type OrderView, type Prefs } from "./OrdersTable";
 
 type Opt = { key: string; label: string; kind: string };
 
@@ -55,7 +56,7 @@ export function OrdersFilters({
   };
   const [text, setText] = useState(q);
   return (
-    <div className="eo-filters card">
+    <div className="eo-filters">
       <label className="eo-pill">
         <span>Status:</span>
         <select value={status} onChange={(e) => go({ status: e.target.value, page: "" })}>
@@ -78,14 +79,16 @@ export function OrdersFilters({
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search..." aria-label="Search orders" />
         <button className="eo-go" aria-label="Search">⌕</button>
       </form>
-      <button type="button" className="linklike" onClick={() => { setText(""); router.push(`/orders?status=all&period=90${view !== "list" ? `&view=${view}` : ""}`); }}>Reset</button>
+      <button type="button" className="linklike" onClick={() => { setText(""); router.push(`/orders?status=new&period=90${view !== "list" ? `&view=${view}` : ""}`); }}>Reset</button>
     </div>
   );
 }
 
 export function OrdersList({
-  orders, total, sum, from, to, page, pages, sort, couriers, groups, query,
+  layout, filters, orders, total, sum, from, to, page, pages, sort, couriers, groups, query,
 }: {
+  layout: "list" | "table";
+  filters: { status: string; period: string; by: string; q: string; counts: Record<string, number>; group?: string };
   orders: OrderView[];
   total: number;
   sum: number;
@@ -108,6 +111,17 @@ export function OrdersList({
   const ids = [...selected];
   const none = ids.length === 0;
   const allOn = orders.length > 0 && orders.every((o) => selected.has(o.id));
+  // Table layout: which columns show, and in what order (kept in this browser).
+  const [prefs, setPrefs] = useState<Prefs>({ order: DEFAULT_ORDER, hidden: [], perPage: 200 });
+  const [ready, setReady] = useState(false);
+  const [showCols, setShowCols] = useState(false);
+  useEffect(() => {
+    setPrefs(loadPrefs());
+    setReady(true);
+  }, []);
+  useEffect(() => {
+    if (ready) localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  }, [prefs, ready]);
   const toggle = (id: number) => {
     const s = new Set(selected);
     s.has(id) ? s.delete(id) : s.add(id);
@@ -131,12 +145,19 @@ export function OrdersList({
   return (
     <div className="card eo">
       <OrderToast />
-      <div className="spread">
+      <OrdersFilters status={filters.status} period={filters.period} by={filters.by} q={filters.q} sort={sort} counts={filters.counts} view={layout} group={filters.group} />
+      <div className="spread eo-head">
         <div className="eo-results">
           <b>Results: {total ? `${from}-${to}` : 0} of {total}</b>
           <span>Total: <b className="eo-sum">£{sum.toFixed(2)}</b></span>
         </div>
         <div className="row" style={{ gap: 6 }}>
+          <div className="seg" role="group" aria-label="Layout">
+            <Link href={pageHref({ view: "" })} className={layout === "list" ? "on" : ""}>☰ List</Link>
+            <Link href={pageHref({ view: "table" })} className={layout === "table" ? "on" : ""}>▦ Table</Link>
+          </div>
+          {layout === "table" && <button type="button" className="secondary" onClick={() => setShowCols(true)}>Columns</button>}
+          <span className="muted">|</span>
           <button type="button" className="linklike" onClick={() => window.open(`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`, "_blank")}>Print</button>
           <span className="muted">|</span>
           <button type="button" className="linklike" onClick={report}>Download report</button>
@@ -173,6 +194,17 @@ export function OrdersList({
         </label>
       </div>
 
+      {layout === "table" ? (
+        <OrdersGrid
+          orders={orders}
+          couriers={couriers}
+          groups={groups}
+          prefs={prefs}
+          selected={selected}
+          onToggle={toggle}
+          onToggleAll={() => setSelected(allOn ? new Set() : new Set(orders.map((o) => o.id)))}
+        />
+      ) : (
       <div className="table-scroll">
         <table className="eo-table">
           <thead>
@@ -273,6 +305,10 @@ export function OrdersList({
           </tbody>
         </table>
       </div>
+      )}
+      {showCols && (
+        <ColumnChooser prefs={prefs} onChange={setPrefs} onClose={() => setShowCols(false)} onReset={() => setPrefs({ ...prefs, order: DEFAULT_ORDER, hidden: [] })} />
+      )}
       {pages > 1 && (
         <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
           {page > 1 && <Link className="button secondary" href={pageHref({ page: String(page - 1) })}>Previous</Link>}
