@@ -34,7 +34,7 @@ body.with-sidebar { padding-left: 232px; }
   .nav-title { display: none; }
 }
 
-main { max-width: 1180px; margin: 0 auto; padding: 28px 28px 60px; }
+main { max-width: none; margin: 0; padding: 22px 22px 60px; min-width: 0; }
 h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; margin: 0 0 18px; }
 h2 { font-size: 17px; font-weight: 650; margin: 28px 0 12px; }
 h3 { font-size: 15px; font-weight: 650; margin: 16px 0 6px; }
