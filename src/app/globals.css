@@ -396,3 +396,6 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .eo-split .om:last-child .eo-btn, .eo-split > .eo-btn:last-child { border-radius: 0 999px 999px 0 !important; border-left: 1px solid rgba(255,255,255,.5) !important; padding: 8px 12px !important; }
 .eo-btn.primary { background: #3665f3 !important; color: #fff !important; border-color: #3665f3 !important; }
 .eo-btn.primary:disabled { background: #c9d4f8 !important; color: #fff !important; border-color: #c9d4f8 !important; }
+.eo-refresh span { display: inline-block; font-size: 17px; line-height: 1; }
+.eo-refresh .spin { animation: eo-spin 0.9s linear infinite; }
+@keyframes eo-spin { to { transform: rotate(360deg); } }

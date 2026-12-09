@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { RefreshButton } from "./RefreshButton";
 import { itemsFor, listOrders } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel, shapeOf } from "@/lib/channels";
@@ -274,7 +275,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <h1>
           Orders{current && <span className="muted" style={{ fontWeight: 500 }}> · {current.label}</span>}
         </h1>
-        <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
+        <div className="row" style={{ gap: 8 }}>
+          <RefreshButton />
+          <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
+        </div>
       </div>
       {sp.msg && <p className="warn">{sp.msg}</p>}
 
