@@ -22,7 +22,7 @@ const tag = (name: string, v: unknown, max?: number) => {
 
 function creds(a: ShippingAccount): Required<Pick<Creds, "username" | "password" | "client_id" | "client_name">> & { api: string } {
   const c = shippingCreds(a) as Creds;
-  if (!c.username || !c.password || !c.client_id || !c.client_name) throw new Error(`The Evri account “${a.name}” needs its API username, password, client ID and client name (Settings → Shipping accounts).`);
+  if (!c.username || !c.password || !c.client_id || !c.client_name) throw new Error(`The Evri account “${a.name}” needs its API username, password, client ID and client name (Settings → Couriers & accounts).`);
   return { username: c.username, password: c.password, client_id: c.client_id, client_name: c.client_name, api: (c.api_url || DEFAULT_API).replace(/\/+$/, "") };
 }
 

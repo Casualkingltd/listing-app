@@ -33,7 +33,7 @@ export function createBatchFor(ids: number[]): { batch: number | null; msg: stri
        WHERE id IN (${ph(open)})`,
     ).run(batch, ...open);
   })();
-  return { batch, msg: `Batch ${batch} made with ${open.length} order(s). Find its courier files on the Shipping page.` };
+  return { batch, msg: `Batch ${batch} made with ${open.length} order(s). Find its courier files on the Despatch page.` };
 }
 
 /** Copies an order (for a replacement or resend). The copy takes its items off stock. */

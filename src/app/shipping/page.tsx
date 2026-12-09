@@ -6,14 +6,13 @@ import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
 import { createBatchAction, importTrackingAction, markTrackingSentAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { PostageForm } from "@/components/PostageForm";
 import { clickDropConfigured } from "@/lib/connectors/clickdrop";
 import { clickDropTrackingAction, sendToClickDropAction } from "@/app/connector-actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function ShippingPage({ searchParams }: { searchParams: Promise<{ msg?: string; saved?: string }> }) {
-  const { msg, saved } = await searchParams;
+  const { msg } = await searchParams;
   const s = getSettings();
   const waiting = (db().prepare(`SELECT COUNT(*) n FROM orders WHERE status = 'new'`).get() as { n: number }).n;
   const batches = listBatches();
@@ -28,7 +27,13 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
   const autoTracking = pendingTracking.filter((p) => accounts.find((a) => a.id === p.account_id)?.connected).reduce((t, p) => t + p.n, 0);
   return (
     <>
-      <h1>Shipping</h1>
+      <div className="spread">
+        <h1>Despatch</h1>
+        <Link className="button secondary" href="/settings/shipping-accounts">Shipping settings</Link>
+      </div>
+      <p className="muted" style={{ marginTop: -6 }}>
+        Daily work after the orders are picked. Labels for single orders are on <Link href="/orders">Orders</Link> (Get postage label). Couriers, services, rules and postage costs are set once in Settings.
+      </p>
       {msg && <p className="warn">{msg}</p>}
 
       <div className="card stack">
@@ -116,8 +121,6 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
           </table>
         )}
       </div>
-      {saved === "postage" && <p className="ok">Postage costs saved.</p>}
-      <PostageForm back="shipping" />
     </>
   );
 }

@@ -184,7 +184,7 @@ export function OrderMenu({
                     <input value={form.tracking ?? ""} onChange={(e) => setForm({ ...form, tracking: e.target.value })} />
                   </label>
                 ) : (
-                  <p className="hint">To send tracking numbers for several orders, use “Import tracking” on the Shipping page.</p>
+                  <p className="hint">To send tracking numbers for several orders, use “Import tracking” on the Despatch page.</p>
                 )}
               </>
             )}

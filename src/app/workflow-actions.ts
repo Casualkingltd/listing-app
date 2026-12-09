@@ -187,7 +187,7 @@ export async function saveCourierAction(f: FormData) {
   const id = Number(f.get("id")) || null;
   const name = String(f.get("name") || "").trim();
   const columns = String(f.get("columns") || "").trim();
-  if (!name || !columns) redirect("/couriers?msg=" + encodeURIComponent("A courier needs a name and at least one column."));
+  if (!name || !columns) redirect("/settings/shipping/services?msg=" + encodeURIComponent("A service needs a name and at least one column."));
   const service = String(f.get("default_service") || "").trim() || null;
   const active = f.get("active") === "on" || !id ? 1 : 0;
   const sort = Number(f.get("sort")) || 0;
@@ -196,13 +196,13 @@ export async function saveCourierAction(f: FormData) {
   if (id) db().prepare(`UPDATE couriers SET name = ?, default_service = ?, columns = ?, active = ?, sort = ?, shipping_account_id = ? WHERE id = ?`).run(name, service, columns, active, sort, acct, id);
   else cid = Number(db().prepare(`INSERT INTO couriers (name, default_service, columns, sort, shipping_account_id) VALUES (?, ?, ?, ?, ?)`).run(name, service, columns, sort, acct).lastInsertRowid);
   if (f.get("is_default") === "on") db().prepare(`UPDATE couriers SET is_default = (id = ?)`).run(cid);
-  redirect("/couriers?msg=Saved");
+  redirect("/settings/shipping/services?msg=Saved");
 }
 
 export async function deleteCourierAction(f: FormData) {
   await requireUser();
   db().prepare(`DELETE FROM couriers WHERE id = ?`).run(Number(f.get("id")));
-  redirect("/couriers");
+  redirect("/settings/shipping/services");
 }
 
 export async function saveRuleAction(f: FormData) {
@@ -212,17 +212,17 @@ export async function saveRuleAction(f: FormData) {
     return v === "" ? null : Number(v);
   };
   const courier = Number(f.get("courier_id"));
-  if (!courier) redirect("/couriers");
+  if (!courier) redirect("/settings/shipping/rules");
   db()
     .prepare(`INSERT INTO courier_rules (courier_id, account_id, min_weight_g, max_weight_g, min_value, max_value, postcode_prefix, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(courier, n("account_id"), n("min_weight_g"), n("max_weight_g"), n("min_value"), n("max_value"), String(f.get("postcode_prefix") || "").trim() || null, n("sort") ?? 0);
-  redirect("/couriers?msg=Rule added");
+  redirect("/settings/shipping/rules?msg=Rule%20added");
 }
 
 export async function deleteRuleAction(f: FormData) {
   await requireUser();
   db().prepare(`DELETE FROM courier_rules WHERE id = ?`).run(Number(f.get("id")));
-  redirect("/couriers");
+  redirect("/settings/shipping/rules");
 }
 
 export async function setOrderCourierAction(f: FormData) {

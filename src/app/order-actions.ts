@@ -62,7 +62,7 @@ export async function orderAction(op: string, ids: number[], data: Record<string
           if (!clickDropConfigured()) {
             cdMsg = evriApiAccounts().length
               ? `${toCd.length} order(s) are not on a connected Evri account or Click & Drop. `
-              : "Evri is not connected yet: add its API login in Settings → Shipping accounts, or use the Evri shipping file on the Shipping page. ";
+              : "Evri is not connected yet: add its API login in Settings → Couriers & accounts, or use the Evri shipping file on the Despatch page. ";
             cdOk = false;
           } else {
             const fresh = toCd.filter((id) => (db().prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status === "new");
@@ -81,7 +81,7 @@ export async function orderAction(op: string, ids: number[], data: Record<string
         break;
       }
       case "manifest": {
-        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Shipping accounts. Evri parcels need no manifest.", ok: false };
+        if (!clickDropConfigured()) return { msg: "Royal Mail Click & Drop is not connected yet: add its API key in Settings → Couriers & accounts. Evri parcels need no manifest.", ok: false };
         const m = await clickDropManifest();
         r = { msg: m.manifestNumber ? `Manifest ${m.manifestNumber} made in Click & Drop.` : "Manifest sent to Click & Drop.", ok: true };
         break;

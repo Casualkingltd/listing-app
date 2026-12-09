@@ -370,3 +370,8 @@ label.eo-check input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex
 .radio-card { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 12px 14px; font-weight: 400; cursor: pointer; }
 .radio-card input { width: auto; margin-top: 4px; }
 .radio-card:has(input:checked) { border-color: #2563eb; background: #f3f7ff; }
+.subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border, #e5e7eb); margin: 0 0 18px; flex-wrap: wrap; }
+.subtabs a { padding: 10px 14px; color: #475467; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 600; }
+.subtabs a:hover { color: #111; }
+.subtabs a.on { color: #1d4ed8; border-bottom-color: #1d4ed8; }
+.settings-group { margin: 26px 0 10px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: #667085; }

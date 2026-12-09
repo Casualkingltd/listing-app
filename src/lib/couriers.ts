@@ -3,7 +3,7 @@ import { db } from "./db";
 // Each courier has a column layout: one line per CSV column, "Header = field".
 // A field in quotes is fixed text, e.g. Parcels = "1".
 // The presets are starting layouts: match the headers to each courier's own
-// bulk-upload template once, in the Couriers page, and they are kept.
+// bulk-upload template once, in Settings → Shipping services, and they are kept.
 
 export const FIELDS: Record<string, string> = {
   order_ref: "Order number",

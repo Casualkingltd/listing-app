@@ -3,7 +3,7 @@ import { COURIERS, courierInfo, listShippingAccounts, shippingCreds } from "@/li
 import { listCouriers } from "@/lib/couriers";
 import { saveShippingAccountAction, shippingAccountOpAction } from "@/app/workflow-actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { SettingsShell } from "@/components/SettingsShell";
+import { ShippingSettingsNav } from "@/components/ShippingSettingsNav";
 import { AccountForm } from "./AccountForm";
 
 export const dynamic = "force-dynamic";
@@ -13,10 +13,9 @@ export default async function ShippingAccountsPage({ searchParams }: { searchPar
   const accounts = listShippingAccounts();
   const services = listCouriers();
   return (
-    <SettingsShell
-      title="Shipping accounts"
-      intro="Your accounts with each courier. Add as many as you need, including several with the same courier. The default one is used for every order that no shipping rule sends elsewhere."
-    >
+    <>
+      <ShippingSettingsNav current="/settings/shipping-accounts" />
+      <p className="muted" style={{ marginTop: 0 }}>Your accounts with each courier. Add as many as you need, including several with the same courier. The default one is used for every order that no shipping rule sends elsewhere.</p>
       {test && <p className={test.startsWith("Test failed") ? "warn" : "ok"}>{test}</p>}
       {(saved || done) && <p className="ok">{done === "delete" ? "Removed." : done === "forget" ? "Login removed." : done === "default" ? "Default courier changed." : "Saved."}</p>}
       <div className="stack">
@@ -65,8 +64,8 @@ export default async function ShippingAccountsPage({ searchParams }: { searchPar
         <AccountForm couriers={COURIERS} action={saveShippingAccountAction} />
       </div>
       <p className="hint">
-        Link each shipping service (and its upload file) to an account in <Link href="/couriers">Shipping services</Link>, and send orders to the right one with <Link href="/couriers#rules">Shipping rules</Link>.
+        Link each shipping service (and its upload file) to an account in <Link href="/settings/shipping/services">Services</Link>, and send orders to the right one with <Link href="/settings/shipping/rules">Rules</Link>.
       </p>
-    </SettingsShell>
+    </>
   );
 }

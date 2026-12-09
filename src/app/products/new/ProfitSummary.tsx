@@ -41,7 +41,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   return (
     <div className="stack">
       <div className="hint">
-        Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/shipping#postage">Postage costs</a>
+        Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
       </div>
       <div className="table-scroll">
         <table className="profit-table">

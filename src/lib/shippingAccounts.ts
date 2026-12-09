@@ -14,7 +14,7 @@ export const COURIERS: CourierInfo[] = [
     key: "evri",
     label: "Evri",
     api: "live",
-    how: "Ask your Evri account manager for API access (the Evri routing and labelling web service). They send a username, password, client ID and client name. Type them here, press Test connection, and labels then print straight from Orders with the tracking number filled in. Until then, orders go out as an Evri bulk-upload file from Shipping.",
+    how: "Ask your Evri account manager for API access (the Evri routing and labelling web service). They send a username, password, client ID and client name. Type them here, press Test connection, and labels then print straight from Orders with the tracking number filled in. Until then, orders go out as an Evri bulk-upload file from the Despatch page.",
     fields: [
       { key: "username", label: "API username" },
       { key: "password", label: "API password", secret: true },

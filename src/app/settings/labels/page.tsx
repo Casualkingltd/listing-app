@@ -1,7 +1,7 @@
 import { getSettings } from "@/lib/settings";
 import { saveSettingsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { SettingsShell } from "@/components/SettingsShell";
+import { ShippingSettingsNav } from "@/components/ShippingSettingsNav";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,10 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
     </label>
   );
   return (
-    <SettingsShell title="Label format" intro="The size despatch notes print at from ListFlow. Couriers' own labels follow the size set in their system (Click & Drop: Settings → Label format)." saved={!!saved}>
+    <>
+      <ShippingSettingsNav current="/settings/labels" />
+      <p className="muted" style={{ marginTop: 0 }}>The size despatch notes print at from ListFlow. Couriers&apos; own labels follow the size set in their system (Click &amp; Drop: Settings → Label format; Evri labels come as 6 × 4).</p>
+      {saved && <p className="ok">Saved.</p>}
       <form action={saveSettingsAction} className="stack">
         <input type="hidden" name="back" value="/settings/labels" />
         <div className="card stack">
@@ -28,6 +31,6 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
         </div>
         <div><SubmitButton pending="Saving...">Save</SubmitButton></div>
       </form>
-    </SettingsShell>
+    </>
   );
 }

@@ -214,7 +214,7 @@ function Costs() {
 function FeesTab({ accounts }: { accounts: ReturnType<typeof activeAccounts> }) {
   return (
     <>
-      <p className="card hint" style={{ marginTop: 12 }}>Postage costs (Evri bands and parcel sizes) are set on the <a href="/shipping#postage">Shipping page</a>.</p>
+      <p className="card hint" style={{ marginTop: 12 }}>Postage costs (Evri bands and parcel sizes) are set in <a href="/settings/shipping/costs">Settings → Shipping settings → Postage costs</a>.</p>
       <h2>Marketplace fees</h2>
       <p className="hint">Each account has its own fees. Typical values are used until you set yours: click an account to change them.</p>
       <table className="profit-table">
