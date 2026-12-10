@@ -17,6 +17,7 @@ import { productProfit } from "@/lib/profit";
 import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
+import { ProductTabs } from "./ProductTabs";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
 import { listingKeyFor } from "@/lib/channels";
@@ -80,6 +81,12 @@ export default async function ProductPage({
       {p.ai_error && <p className="warn">{p.ai_error}</p>}
 
       {isParent && (
+        <ProductTabs
+          storageKey={`lf.product.${p.id}.tab`}
+          tabs={[
+            { key: "listing", label: "Listing", badge: listingKeys.length ? `${approvedCount}/${listingKeys.length}` : undefined, content: (
+              <>
+      {isParent && (
         <ol className="steps">
           <li className={skuOk ? "done" : "now"}><a href="#skus">1. Approve SKUs</a></li>
           <li className={step === 2 ? "now" : step > 2 ? "done" : ""}><a href="#preview">2. Check every channel&apos;s listing ({approvedCount} of {listingKeys.length} approved)</a></li>
@@ -121,7 +128,167 @@ export default async function ProductPage({
         </div>
       )}
 
-      <div className="card">
+      <div className="card" id="edit">
+        <h2 style={{ marginTop: 0 }}>Channel listings</h2>
+        <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={requiredFor(choice)} />
+      </div>
+
+      <form action={setTargets} className="card stack">
+        <h2 style={{ marginTop: 0 }}>Where to list it</h2>
+        <input type="hidden" name="id" value={p.id} />
+        <AccountPicker key={Object.keys(targets).join(",")} accounts={accounts} selected={Object.keys(targets).map(Number)} />
+        {Object.keys(targets).length > 0 && (
+          <div className="row">
+            <span className="hint">Change settings for one account (price, brand, title...):</span>
+            {accounts.filter((a) => targets[a.id]).map((a) => (
+              <a key={a.id} className="button secondary" style={{ padding: "4px 10px" }} href={`/products/${p.id}/account/${a.id}`}>{a.name}</a>
+            ))}
+          </div>
+        )}
+        <p className="hint">Each account uses the listing for its marketplace above, plus that account&apos;s default settings. Save, then publish below.</p>
+        <div><SubmitButton className="secondary" pending="Saving...">Save accounts</SubmitButton></div>
+      </form>
+
+      {Object.keys(targets).length > 0 && (
+        <div className="card stack" id="where">
+          <h2 style={{ marginTop: 0 }}>{isParent ? "Step 3: Start listing" : "Publish"}</h2>
+          {!skuOk && <p className="warn">Approve the SKUs in step 1 first. Nothing is listed until then.</p>}
+          {msg && <p className={bad ? "warn" : "ok"}>{msg}</p>}
+          <table>
+            <thead><tr><th>Account</th><th>Status</th><th>Details</th><th></th></tr></thead>
+            <tbody>
+              {accounts.filter((a) => targets[a.id]).map((a) => {
+                const t = targets[a.id];
+                const info = accountInfo[a.id];
+                const direct = isConnectable(a.channel);
+                const link =
+                  t.status === "listed" && t.external_id
+                    ? a.channel === "ebay" ? `https://www.ebay.co.uk/itm/${t.external_id}`
+                    : a.channel === "etsy" ? `https://www.etsy.com/listing/${t.external_id}`
+                    : `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`
+                    : null;
+                return (
+                  <tr key={a.id}>
+                    <td>{a.channelLabel}: {a.name}</td>
+                    <td><span className={`badge ${t.status}`}>{t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
+                    <td className={t.status === "error" ? "error" : "muted"}>
+                      {t.status === "error" && t.error}
+                      {t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}</>}
+                      {t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
+                    </td>
+                    <td>
+                      {direct && !!info?.connected && (
+                        <form action={publishOneAction}>
+                          <input type="hidden" name="product_id" value={p.id} />
+                          <input type="hidden" name="account_id" value={a.id} />
+                          <SubmitButton className="secondary" pending="Publishing...">{t.status === "listed" ? "Update" : "Publish"}</SubmitButton>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <form action={publishAllAction} className="row">
+            <input type="hidden" name="product_id" value={p.id} />
+            <SubmitButton pending="Listing...">List on the ticked accounts</SubmitButton>
+            <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
+          </form>
+        </div>
+      )}
+
+      <form action={regenerate} className="card stack">
+        <h2 style={{ marginTop: 0 }}>Rewrite with AI</h2>
+        <input type="hidden" name="id" value={p.id} />
+        <label>
+          Notes and instructions
+          <textarea name="notes" rows={5} defaultValue={p.notes ?? ""} />
+          <span className="hint">Change these, then rewrite. This replaces the channel listings, including your edits.</span>
+        </label>
+        <h3>AI instructions</h3>
+        <PromptPicker {...pickerProps(choice)} />
+        <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>
+      </form>
+
+              </>
+            ) },
+            { key: "details", label: "Details & stock", content: (
+              <>
+      <form action={updateProduct} className="card stack" id="details">
+        <h2 style={{ marginTop: 0 }}>Product details</h2>
+        {basics && (
+          <p className="hint" style={{ margin: 0 }}>
+            Basics: {[basics.condition, basics.material, basics.size && `${[basics.size.l, basics.size.w, basics.size.h].filter(Boolean).join(" × ")} ${basics.size.unit}`, basics.item_weight && `${basics.item_weight.value} ${basics.item_weight.unit}`, basics.target, basics.origin && `Made in ${basics.origin}`, basics.handling_days && `Dispatch ${basics.handling_days} day(s)`].filter(Boolean).join(" · ")}
+          </p>
+        )}
+        <input type="hidden" name="id" value={p.id} />
+        <div className="grid2">
+          <label>SKU<input name="sku" defaultValue={p.sku} required /></label>
+          <label>Title (your own reference)<input name="title" defaultValue={p.title ?? ""} /></label>
+          <label>
+            Supplier
+            <select name="supplier_id" defaultValue={p.supplier_id ?? ""}>
+              <option value="">None</option>
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>
+          <label>Supplier's code<input name="supplier_sku" defaultValue={p.supplier_sku ?? ""} /></label>
+          <label>Cost price (£)<input name="cost_price" defaultValue={p.cost_price ?? ""} /></label>
+          <label>Selling price (£)<input name="sell_price" defaultValue={p.sell_price ?? ""} /></label>
+          <label>Stock in hand<input name="stock_qty" defaultValue={p.stock_qty} /></label>
+          <label>Stockroom row<input name="stock_location" defaultValue={p.stock_location ?? ""} placeholder="e.g. Row 4" /></label>
+          <label>Weight with packaging (g)<input name="weight_g" defaultValue={p.weight_g ?? ""} /></label>
+          <label>Shipping cost (£) <span className="hint">optional: leave empty to use the Evri band for its weight</span><input name="ship_cost" defaultValue={p.ship_cost ?? ""} /></label>
+        </div>
+        <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
+      </form>
+
+      {m && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Master product record</h2>
+          {m.needs_checking.length > 0 && (
+            <div className="warn" style={{ marginBottom: 12 }}>
+              <strong>Check before publishing:</strong>
+              <ul className="plain">{m.needs_checking.map((n, i) => <li key={i}>{n}</li>)}</ul>
+            </div>
+          )}
+          <p>{m.summary}</p>
+          <div className="grid2">
+            <div>
+              <h3>Key features</h3>
+              <ul className="plain">{m.key_features.map((f, i) => <li key={i}>{f}</li>)}</ul>
+              {m.package_contents.length > 0 && (
+                <>
+                  <h3>In the box</h3>
+                  <ul className="plain">{m.package_contents.map((f, i) => <li key={i}>{f}</li>)}</ul>
+                </>
+              )}
+            </div>
+            <div>
+              <h3>Specifications</h3>
+              <table>
+                <tbody>
+                  {[["Brand", m.brand], ["MPN", m.mpn], ["Barcode", m.gtin], ["Condition", m.condition], ...m.specifications.map((s) => [s.name, s.value])]
+                    .filter(([, v]) => v)
+                    .map(([k, v], i) => <tr key={i}><th>{k}</th><td>{v}</td></tr>)}
+                </tbody>
+              </table>
+              {m.suggested_price_gbp != null && <p className="muted">AI price idea: £{m.suggested_price_gbp.toFixed(2)}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <form action={deleteProduct}>
+        <input type="hidden" name="id" value={p.id} />
+        <button className="danger" type="submit">Delete product</button>
+      </form>
+              </>
+            ) },
+            { key: "photos", label: "Photos", badge: p.images.length || undefined, content: (
+              <>
+      <div className="card" id="photos">
         <h2 style={{ marginTop: 0 }}>Photos</h2>
         <div className="photos">
           {p.images.map((img) => (
@@ -205,7 +372,173 @@ export default async function ProductPage({
         )}
       </div>
 
-      <form action={updateProduct} className="card stack">
+              </>
+            ) },
+            { key: "variations", label: "Variations", badge: variants.length || undefined, content: (
+              <>
+      {!p.parent_id && (
+        <div className="card stack" id="variations">
+          <h2 style={{ marginTop: 0 }}>Variations {variants.length > 0 && <span className="muted">({variants.length})</span>}</h2>
+          {msg && !bad && <p className="ok">{msg}</p>}
+          {variants.length > 0 && (
+            <form action={saveVariantsAction} className="stack">
+              <input type="hidden" name="id" value={p.id} />
+              <p className="hint" style={{ margin: 0 }}>SKU, EAN, photo, quantity and price are set in <a href="#skus">SKUs, stock and prices</a> on the Listing tab.</p>
+              <table>
+                <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Cost (£)</th><th>Row</th><th></th></tr></thead>
+                <tbody>
+                  {variants.map((v) => (
+                    <tr key={v.id}>
+                      <td><strong>{variantLabel(v.options)}</strong></td>
+                      <td className="muted">{v.sku}</td>
+                      <td><input name={`supplier_sku_${v.id}`} defaultValue={v.supplier_sku ?? ""} /></td>
+                      <td><input name={`cost_${v.id}`} defaultValue={v.cost_price ?? ""} style={{ width: 80 }} /></td>
+                      <td><input name={`row_${v.id}`} defaultValue={v.stock_location ?? ""} style={{ width: 90 }} /></td>
+                      <td><button formAction={deleteVariantAction} name="variant_id" value={v.id} className="danger-outline" title="Delete this variation">×</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div><SubmitButton className="secondary" pending="Saving...">Save supplier codes and costs</SubmitButton></div>
+            </form>
+          )}
+          <form action={createVariantsAction} className="stack">
+            <input type="hidden" name="id" value={p.id} />
+            <p className="hint">{variants.length ? "Add more options or values. Existing variations are kept." : "Sold in sizes, colours or other options? Add them here and the app makes one variation for each combination."}</p>
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="grid2">
+                <label>Option {i}<input name={`opt_name_${i}`} placeholder={i === 1 ? "e.g. Size" : i === 2 ? "e.g. Colour" : "optional"} /></label>
+                <label>Values<input name={`opt_values_${i}`} placeholder={i === 1 ? "e.g. S, M, L, XL" : i === 2 ? "e.g. Black, Grey" : ""} /></label>
+              </div>
+            ))}
+            <div><SubmitButton className="secondary" pending="Adding...">Add variations</SubmitButton></div>
+          </form>
+        </div>
+      )}
+
+              </>
+            ) },
+            { key: "profit", label: "Profit", content: (
+              <>
+      <div className="card stack" id="profit">
+        <div className="spread">
+          <h2 style={{ margin: 0 }}>Profit on each account</h2>
+          <a href="/profit?tab=fees" className="hint">Fees and postage costs</a>
+        </div>
+        {p.cost_price == null && <p className="warn" style={{ margin: 0 }}>Add the cost price on the Details tab to see profit.</p>}
+        {p.sell_price == null && <p className="warn" style={{ margin: 0 }}>Add a selling price on the Details tab to see profit.</p>}
+        <table className="profit-table">
+          <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th></tr></thead>
+          <tbody>
+            {productProfit(p).map(({ account, label, price, line }) => (
+              <tr key={account.id} className={account.active ? "" : "muted"}>
+                <td>{label}{!account.active && " (not in use)"}</td>
+                <td>{price == null ? "-" : `£${price.toFixed(2)}`}{line && line.revenue !== price ? <span className="muted"> +£{(line.revenue - (price ?? 0)).toFixed(2)} post</span> : null}</td>
+                <td>{line ? `£${line.fees.toFixed(2)}` : "-"}</td>
+                <td>{line && line.vat ? `£${line.vat.toFixed(2)}` : "-"}</td>
+                <td>{line?.cost != null ? `£${line.cost.toFixed(2)}` : "-"}</td>
+                <td>{line ? `£${(line.postage + line.packaging).toFixed(2)}` : "-"}</td>
+                <td className={line?.profit != null && line.profit < 0 ? "error" : ""}><b>{line?.profit != null ? `£${line.profit.toFixed(2)}` : "-"}</b></td>
+                <td className={line?.margin != null && line.margin < 0 ? "error" : ""}>{line?.margin != null ? `${line.margin}%` : "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
+      </div>
+
+              </>
+            ) },
+          ]}
+        />
+      )}
+      {!isParent && (
+        <>
+      <div className="card" id="photos">
+        <h2 style={{ marginTop: 0 }}>Photos</h2>
+        <div className="photos">
+          {p.images.map((img) => (
+            <form key={img} action={removePhoto} style={{ position: "relative" }}>
+              <input type="hidden" name="id" value={p.id} />
+              <input type="hidden" name="name" value={img} />
+              <a href={`/files/${img}`} target="_blank"><img src={`/files/${img}`} alt="" /></a>
+              <button className="secondary" style={{ position: "absolute", top: 4, right: 4, padding: "0 7px" }} title="Remove photo">×</button>
+            </form>
+          ))}
+          {!p.images.length && <p className="muted">No photos.</p>}
+        </div>
+        <form action={addPhotos} className="row" style={{ marginTop: 10 }}>
+          <input type="hidden" name="id" value={p.id} />
+          <input type="file" name="photos" accept="image/*" multiple style={{ width: "auto" }} />
+          <SubmitButton className="secondary" pending="Uploading...">Add photos</SubmitButton>
+        </form>
+        {draftImgs.length > 0 && (
+        <div id="drafts" className="stack" style={{ marginTop: 14 }}>
+          <h3 style={{ margin: 0 }}>AI photo drafts</h3>
+          {msg && !bad && /draft/.test(msg) && <p className="ok" style={{ margin: 0 }}>{msg}</p>}
+          {draftImgs.length > 0 ? (
+            <>
+              <div className="draft-row">
+                {draftImgs.map((img) => (
+                  <div key={img} className="draft-thumb">
+                    <a href={`/files/${img}`} target="_blank"><img src={`/files/${img}`} alt="" /></a>
+                    <div className="row" style={{ gap: 4 }}>
+                      <form action={keepDraftAction}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="name" value={img} /><button className="secondary" style={{ padding: "2px 8px" }}>Keep</button></form>
+                      <form action={dropDraftAction}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="name" value={img} /><button className="danger-outline" style={{ padding: "2px 8px" }}>×</button></form>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="row">
+                <form action={keepDraftAction}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="name" value="*" /><SubmitButton className="secondary" pending="Adding...">Keep all</SubmitButton></form>
+                <form action={dropDraftAction}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="name" value="*" /><SubmitButton className="danger-outline" pending="Removing...">Remove all drafts</SubmitButton></form>
+                <span className="hint">Kept drafts join your photos and go to the channels.</span>
+              </div>
+            </>
+          ) : <p className="hint" style={{ margin: 0 }}>No drafts waiting.</p>}
+        </div>
+        )}
+        {p.images.length > 0 && (
+          <>
+            <div className="spread">
+              <h3>Photos for each channel <a className="hint" href="/settings/photos">(default settings)</a></h3>
+              <form action={setPhotoModeAction} className="row">
+                <input type="hidden" name="id" value={p.id} />
+                <select name="photo_mode" defaultValue={p.photo_mode} style={{ width: 330 }}>
+                  <option value="auto">Make channel-ready versions</option>
+                  <option value="original">Keep my original photos as they are</option>
+                </select>
+                <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
+              </form>
+            </div>
+            <form action={setChannelMainAction} className="stack">
+            <input type="hidden" name="id" value={p.id} />
+            {photoRows.map((c) => (
+              <div key={c.key} className="row" style={{ marginBottom: 8 }}>
+                <span style={{ width: 150, fontWeight: 600 }}>{c.label}</span>
+                <select name={`main_${c.key}`} defaultValue={mains[c.key] ?? ""} style={{ width: 150 }} title="Main photo for this channel">
+                  <option value="">Main: photo 1</option>
+                  {p.images.map((img, i) => <option key={img} value={img}>Main: photo {i + 1}</option>)}
+                </select>
+                <div className="photos">
+                  {imagesForChannel(p, c.key).map((img) => (
+                    <a key={img} href={`/files/${c.key}/${img}`} target="_blank" download={`${p.sku}-${c.key}-${p.images.indexOf(img) + 1}.jpg`}>
+                      <img src={`/files/${c.key}/${img}?m=${p.photo_mode}`} alt="" loading="lazy" style={{ width: 80, height: 80, objectFit: "contain", background: "#fff" }} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="row">
+              <SubmitButton className="secondary" pending="Saving">Save main photos</SubmitButton>
+              <span className="hint">Choose the first (main) photo per channel, e.g. a hero image for eBay and a white-background photo for Amazon. Click a photo to download it.</span>
+            </div>
+            </form>
+          </>
+        )}
+      </div>
+
+      <form action={updateProduct} className="card stack" id="details">
         <h2 style={{ marginTop: 0 }}>Product details</h2>
         {basics && (
           <p className="hint" style={{ margin: 0 }}>
@@ -239,8 +572,8 @@ export default async function ProductPage({
           <h2 style={{ margin: 0 }}>Profit on each account</h2>
           <a href="/profit?tab=fees" className="hint">Fees and postage costs</a>
         </div>
-        {p.cost_price == null && <p className="warn" style={{ margin: 0 }}>Add the cost price above to see profit.</p>}
-        {p.sell_price == null && <p className="warn" style={{ margin: 0 }}>Add a selling price above to see profit.</p>}
+        {p.cost_price == null && <p className="warn" style={{ margin: 0 }}>Add the cost price on the Details tab to see profit.</p>}
+        {p.sell_price == null && <p className="warn" style={{ margin: 0 }}>Add a selling price on the Details tab to see profit.</p>}
         <table className="profit-table">
           <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th></tr></thead>
           <tbody>
@@ -260,46 +593,6 @@ export default async function ProductPage({
         </table>
         <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>
-
-      {!p.parent_id && (
-        <div className="card stack" id="variations">
-          <h2 style={{ marginTop: 0 }}>Variations {variants.length > 0 && <span className="muted">({variants.length})</span>}</h2>
-          {msg && !bad && <p className="ok">{msg}</p>}
-          {variants.length > 0 && (
-            <form action={saveVariantsAction} className="stack">
-              <input type="hidden" name="id" value={p.id} />
-              <p className="hint" style={{ margin: 0 }}>SKU, EAN, photo, quantity and price are set in <a href="#skus">SKUs, stock and prices</a> above.</p>
-              <table>
-                <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Cost (£)</th><th>Row</th><th></th></tr></thead>
-                <tbody>
-                  {variants.map((v) => (
-                    <tr key={v.id}>
-                      <td><strong>{variantLabel(v.options)}</strong></td>
-                      <td className="muted">{v.sku}</td>
-                      <td><input name={`supplier_sku_${v.id}`} defaultValue={v.supplier_sku ?? ""} /></td>
-                      <td><input name={`cost_${v.id}`} defaultValue={v.cost_price ?? ""} style={{ width: 80 }} /></td>
-                      <td><input name={`row_${v.id}`} defaultValue={v.stock_location ?? ""} style={{ width: 90 }} /></td>
-                      <td><button formAction={deleteVariantAction} name="variant_id" value={v.id} className="danger-outline" title="Delete this variation">×</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div><SubmitButton className="secondary" pending="Saving...">Save supplier codes and costs</SubmitButton></div>
-            </form>
-          )}
-          <form action={createVariantsAction} className="stack">
-            <input type="hidden" name="id" value={p.id} />
-            <p className="hint">{variants.length ? "Add more options or values. Existing variations are kept." : "Sold in sizes, colours or other options? Add them here and the app makes one variation for each combination."}</p>
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="grid2">
-                <label>Option {i}<input name={`opt_name_${i}`} placeholder={i === 1 ? "e.g. Size" : i === 2 ? "e.g. Colour" : "optional"} /></label>
-                <label>Values<input name={`opt_values_${i}`} placeholder={i === 1 ? "e.g. S, M, L, XL" : i === 2 ? "e.g. Black, Grey" : ""} /></label>
-              </div>
-            ))}
-            <div><SubmitButton className="secondary" pending="Adding...">Add variations</SubmitButton></div>
-          </form>
-        </div>
-      )}
 
       {m && (
         <div className="card">
@@ -413,7 +706,7 @@ export default async function ProductPage({
         <label>
           Notes and instructions
           <textarea name="notes" rows={5} defaultValue={p.notes ?? ""} />
-          <span className="hint">Change these, then rewrite. This replaces the channel listings above, including your edits.</span>
+          <span className="hint">Change these, then rewrite. This replaces the channel listings, including your edits.</span>
         </label>
         <h3>AI instructions</h3>
         <PromptPicker {...pickerProps(choice)} />
@@ -424,6 +717,8 @@ export default async function ProductPage({
         <input type="hidden" name="id" value={p.id} />
         <button className="danger" type="submit">Delete product</button>
       </form>
+        </>
+      )}
     </>
   );
 }
