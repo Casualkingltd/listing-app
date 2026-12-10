@@ -55,7 +55,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                 <form action={adjustStockAction} className="row">
                   <input type="hidden" name="id" value={r.id} />
                   <input name="stock_location" defaultValue={r.stock_location ?? ""} placeholder="Row" style={{ width: 90 }} />
-                  <select name="mode" defaultValue="add" style={{ width: 110 }}>
+                  <select name="mode" defaultValue="add" style={{ width: 140 }}>
                     <option value="add">Add/remove</option>
                     <option value="set">Set count to</option>
                   </select>

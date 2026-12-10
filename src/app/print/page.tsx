@@ -1,4 +1,6 @@
 import { orderNo } from "@/lib/orderNo";
+
+const units = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { itemsFor, listOrders } from "@/lib/shipping";
@@ -33,7 +35,7 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
         const ls = groups.get(k)!.sort((a, b) => nat(a.row, b.row) || nat(a.sku, b.sku));
         return (
           <section key={k} className="print-group">
-            <h2>{GROUPS[group]}: {k} <span className="muted">({ls.reduce((a, l) => a + l.qty, 0)} units)</span></h2>
+            <h2>{GROUPS[group]}: {k} <span className="muted">({units(ls.reduce((a, l) => a + l.qty, 0))})</span></h2>
             <table style={{ tableLayout: "fixed" }}>
               <thead><tr><th style={{ width: 30 }}>✓</th><th>{qtyLabel}</th><th>SKU</th><th>Item</th><th>Row</th><th>Supplier</th><th>Notes</th></tr></thead>
               <tbody>
@@ -75,9 +77,9 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
         const m = merged.get(k);
         if (m) {
           m.qty += i.qty;
-          m.extra += `, ${i.order_ref}`;
+          m.extra += `, ${orderNo(i.order_id)}`;
         } else
-          merged.set(k, { sku: i.sku ?? "", title: i.product_title || i.title || "", row: i.stock_location ?? "", supplier: i.supplier_name ?? "", qty: i.qty, extra: i.order_ref });
+          merged.set(k, { sku: i.sku ?? "", title: i.product_title || i.title || "", row: i.stock_location ?? "", supplier: i.supplier_name ?? "", qty: i.qty, extra: orderNo(i.order_id) });
       }
       body = <Grouped lines={[...merged.values()]} group={group} qtyLabel="Pick" />;
     } else {

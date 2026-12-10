@@ -43,7 +43,7 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
             ? `Automatic: at ${s.dispatch_cutoff} each day, every order received up to then goes into a shipping file.`
             : "Automatic shipping files are off. Set a dispatch cut-off in Settings → Miscellaneous, or create the file here."}{" "}
           Each courier gets its own file. Upload it to that courier&apos;s website (for Royal Mail, Click &amp; Drop &gt; Import orders) to print the labels.
-          Choose couriers and their file layouts on the <Link href="/couriers">Couriers</Link> page.
+          Choose couriers and their file layouts on the <Link href="/settings/shipping-accounts">Shipping integration</Link> page.
         </p>
         {cd && <p className="muted">Royal Mail orders go straight into your Click &amp; Drop account with the Send button. Print the labels there; tracking numbers come back here by themselves within a few minutes.</p>}
         <form action={createBatchAction} className="row">
