@@ -9,7 +9,8 @@ export function SupplierForm({ s }: { s?: Supplier }) {
     <form action={saveSupplier} className="card stack">
       {s && <input type="hidden" name="id" value={s.id} />}
       <div className="grid2">
-        <label>Supplier name<input name="name" defaultValue={s?.name} required /></label>
+        <label>Supplier name<input name="name" defaultValue={s?.name} required /><span className="hint">The name you know them by, e.g. Socks World.</span></label>
+        <label>Business name<input name="business_name" defaultValue={s?.business_name ?? ""} placeholder="e.g. Socks World Trading Ltd" /><span className="hint">Their registered company name, shown on purchase orders.</span></label>
         <label className="required">
           Shop code for SKUs
           <input name="short_code" defaultValue={s?.short_code ?? ""} placeholder="e.g. SW for Socks World" maxLength={8} style={{ textTransform: "uppercase" }} />
@@ -48,15 +49,7 @@ export function SupplierForm({ s }: { s?: Supplier }) {
         </label>
         <label>
           Daily order cut-off time
-          <input type="time" name="cutoff_time" defaultValue={s?.cutoff_time ?? ""} />
-          <span className="hint">The daily purchase order goes to this supplier at this time (UK time).</span>
-        </label>
-        <label>
-          When to send orders
-          <select name="order_mode" defaultValue={s?.order_mode ?? "cutoff"}>
-            <option value="cutoff">Once a day at the cut-off time</option>
-            <option value="instant">Straight away, as soon as orders come in (local supplier)</option>
-          </select>
+          <span className="hint" style={{ marginTop: 6 }}>Set for all suppliers in one place on <a href="/purchasing#cutoffs">Purchase orders → Cut-off times</a>.</span>
         </label>
         <label>
           Default message
@@ -69,7 +62,7 @@ export function SupplierForm({ s }: { s?: Supplier }) {
       </div>
       <label>Address<textarea name="address" rows={3} defaultValue={s?.address ?? ""} /></label>
       <label>Notes<textarea name="notes" rows={3} defaultValue={s?.notes ?? ""} /></label>
-      <div><SubmitButton pending="Saving...">{s ? "Save supplier" : "Add supplier"}</SubmitButton></div>
+      <div><SubmitButton pending="Saving...">{s ? "Save supplier" : "Save new supplier"}</SubmitButton></div>
     </form>
   );
 }

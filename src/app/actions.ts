@@ -307,19 +307,22 @@ export async function saveSupplier(f: FormData) {
   const id = num(f, "id");
   const name = str(f, "name");
   if (!name) return;
-  const mode = f.get("order_mode") === "instant" ? "instant" : "cutoff";
+  // Cut-off time and when-to-send are set on the Purchase orders page; keep them when the form leaves them out.
+  const old = id ? (db().prepare(`SELECT cutoff_time, order_mode FROM suppliers WHERE id = ?`).get(id) as { cutoff_time: string | null; order_mode: string } | undefined) : undefined;
+  const mode = f.has("order_mode") ? (f.get("order_mode") === "instant" ? "instant" : "cutoff") : old?.order_mode ?? "cutoff";
+  const cutoff = f.has("cutoff_time") ? str(f, "cutoff_time") : old?.cutoff_time ?? null;
   const via = ["email", "whatsapp", "both", "webstore"].includes(String(f.get("send_via"))) ? String(f.get("send_via")) : "email";
   const ful = f.get("fulfilment") === "delivery" ? "delivery" : "collection";
   const code = (str(f, "short_code") || initials(name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || null;
-  const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), str(f, "cutoff_time"), str(f, "notes"), num(f, "template_id"), mode,
-    code, str(f, "whatsapp"), via, str(f, "webstore_url"), ful];
+  const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), cutoff, str(f, "notes"), num(f, "template_id"), mode,
+    code, str(f, "whatsapp"), via, str(f, "webstore_url"), ful, str(f, "business_name")];
   if (id) {
     db()
-      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=?, short_code=?, whatsapp=?, send_via=?, webstore_url=?, fulfilment=? WHERE id=?`)
+      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=?, short_code=?, whatsapp=?, send_via=?, webstore_url=?, fulfilment=?, business_name=? WHERE id=?`)
       .run(...vals, id);
   } else {
     db()
-      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode, short_code, whatsapp, send_via, webstore_url, fulfilment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode, short_code, whatsapp, send_via, webstore_url, fulfilment, business_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(...vals);
   }
   redirect("/suppliers");

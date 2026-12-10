@@ -1,16 +1,23 @@
 import Link from "next/link";
 import { allShortfalls, listPOs } from "@/lib/purchasing";
-import { getSettings } from "@/lib/settings";
+import { getSettings, ukNow, ukToUtc } from "@/lib/settings";
+import { listSuppliers } from "@/lib/products";
+import { initials } from "@/lib/skus";
 import { emailConfigured } from "@/lib/email";
-import { createAllPOsAction, createPOAction } from "@/app/workflow-actions";
+import { createAllPOsAction, createPOAction, saveCutoffsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Queues } from "./Queues";
 
 export const dynamic = "force-dynamic";
 
-export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
-  const { msg } = await searchParams;
-  const groups = allShortfalls();
+export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; d?: string; t?: string }> }) {
+  const { msg, d, t } = await searchParams;
+  const now = ukNow();
+  const upTo = d && t ? ukToUtc(d, t) : null;
+  const groups = allShortfalls(upTo);
+  const suppliers = listSuppliers();
+  const code = (x: { short_code: string | null; name: string }) => (x.short_code?.trim() || initials(x.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  const upToText = upTo ? `${d!.split("-").reverse().join("/")} ${t}` : "";
   const needed = groups.filter((g) => g.lines.length);
   const pos = listPOs();
   const s = getSettings();
@@ -28,12 +35,46 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         {!emailConfigured() && " Email is not set up yet, so orders are created but not emailed."}
       </p>
 
+      <h2 id="cutoffs">Daily order cut-off times</h2>
+      <p className="hint">One place for every supplier. At each cut-off time (UK time) the app gathers what you have sold and makes that supplier&apos;s purchase order.</p>
+      {suppliers.length === 0 ? <p className="muted">No suppliers yet. <a href="/suppliers?add=1">Add a supplier</a>.</p> : (
+        <form action={saveCutoffsAction} className="card">
+          <table className="po-cut">
+            <thead><tr><th>Code</th><th>Supplier</th><th>When to send</th><th>Daily cut-off</th><th>Sends by</th></tr></thead>
+            <tbody>
+              {suppliers.map((x) => (
+                <tr key={x.id}>
+                  <td><span className="sup-code">{code(x)}</span><input type="hidden" name="sid" value={x.id} /></td>
+                  <td><a href={`/suppliers/${x.id}`}>{x.name}</a></td>
+                  <td>
+                    <select name={`mode_${x.id}`} defaultValue={x.order_mode}>
+                      <option value="cutoff">Once a day at the cut-off</option>
+                      <option value="instant">Straight away (local supplier)</option>
+                    </select>
+                  </td>
+                  <td><input type="time" name={`cut_${x.id}`} defaultValue={x.cutoff_time ?? ""} /></td>
+                  <td className="muted">{({ whatsapp: "WhatsApp", both: "Email + WhatsApp", webstore: "Their website" } as Record<string, string>)[x.send_via] ?? "Email"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ marginTop: 10 }}><SubmitButton pending="Saving...">Save cut-off times</SubmitButton></div>
+        </form>
+      )}
+
       <h2>Ready to send</h2>
       <Queues />
 
-      <h2>To order now</h2>
+      <h2 id="toorder">To order now</h2>
+      <form method="get" action="/purchasing#toorder" className="po-upto card">
+        <label>Count customer orders up to<input type="date" name="d" defaultValue={d ?? now.date} /></label>
+        <label>Time (UK)<input type="time" name="t" defaultValue={t ?? now.time} /></label>
+        <button type="submit" className="secondary">Show what to order</button>
+        {upTo ? <a href="/purchasing#toorder">Show all orders up to now</a> : <span className="hint">Showing all orders up to now.</span>}
+      </form>
+      {upTo && <p className="hint">Only customer orders placed up to <strong>{upToText}</strong> are counted below. Purchase orders you create here use the same time.</p>}
       {needed.length === 0 ? (
-        <p className="muted">Nothing to order. Every sold item is covered by stock or an open purchase order.</p>
+        <p className="muted">Nothing to order{upTo ? ` for orders up to ${upToText}` : ""}. Every sold item is covered by stock or an open purchase order.</p>
       ) : (
         <>
           {needed.map(({ supplier, lines }) => (
@@ -44,6 +85,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 </h3>
                 <form action={createPOAction} className="row">
                   <input type="hidden" name="supplier_id" value={supplier.id} />
+                  {upTo && <input type="hidden" name="upto" value={upTo} />}
                   <button className="secondary" name="send" value="0">Create PO</button>
                   <SubmitButton pending="Sending...">{supplier.send_via === "whatsapp" || supplier.send_via === "webstore" ? "Create and get ready" : "Create and send"}</SubmitButton>
                   <input type="hidden" name="send" value="1" />
@@ -64,6 +106,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
           ))}
           <form action={createAllPOsAction} className="row">
             <input type="hidden" name="send" value="1" />
+            {upTo && <input type="hidden" name="upto" value={upTo} />}
             <SubmitButton pending="Creating and sending...">Create all (email ones are sent)</SubmitButton>
           </form>
         </>

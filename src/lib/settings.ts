@@ -52,3 +52,12 @@ export function ukNow(d = new Date()) {
   const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return { date: `${g("year")}-${g("month")}-${g("day")}`, time: `${g("hour")}:${g("minute")}` };
 }
+
+/** "YYYY-MM-DD" + "HH:MM" in UK time -> UTC ISO string. */
+export function ukToUtc(date: string, time: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return null;
+  const guess = new Date(`${date}T${time}:00Z`);
+  const shown = ukNow(guess);
+  const diff = new Date(`${shown.date}T${shown.time}:00Z`).getTime() - guess.getTime();
+  return new Date(guess.getTime() - diff).toISOString();
+}

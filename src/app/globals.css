@@ -500,6 +500,11 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .sup-addr { white-space: pre-line; min-width: 180px; font-size: 13px; }
 .sup-code { display: inline-block; font-family: ui-monospace, monospace; font-weight: 700; background: #eef2ff; color: #3730a3; border-radius: 6px; padding: 2px 7px; }
 .sup-table td:nth-child(4), .sup-table td:nth-child(5), .sup-table td:nth-child(2) { white-space: nowrap; }
-.sup-add > summary { list-style: none; display: inline-block; cursor: pointer; margin-bottom: 12px; }
-.sup-add > summary::-webkit-details-marker { display: none; }
-.sup-add[open] > summary { margin-bottom: 12px; }
+.sup-add { margin: 10px 0 18px; }
+.sup-add .card { margin-top: 10px; }
+/* Purchase orders: cut-off times and order-up-to */
+.po-upto { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.po-upto label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.po-cut td { vertical-align: middle; }
+.po-cut input[type=time] { width: 150px; }
+.po-cut select { max-width: 280px; }

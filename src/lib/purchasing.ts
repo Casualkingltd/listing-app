@@ -21,29 +21,35 @@ export type ShortfallLine = {
  * stock in hand (negative stock), minus anything already on an open PO.
  * Bulk stock on the shelf absorbs sales, so it is never re-ordered.
  */
-export function shortfall(supplierId: number): ShortfallLine[] {
+/** What to order from a supplier. With upTo (UTC ISO time), only customer orders placed up to then count:
+ *  units sold after it are added back to stock first. */
+export function shortfall(supplierId: number, upTo?: string | null): ShortfallLine[] {
+  const later = upTo
+    ? `COALESCE((SELECT SUM(i.qty) FROM order_items i JOIN orders o ON o.id = i.order_id
+                 WHERE i.product_id = p.id AND o.status != 'cancelled' AND replace(o.order_date, ' ', 'T') > @upTo), 0)`
+    : "0";
   const rows = db()
     .prepare(
-      `SELECT p.id AS product_id, p.sku, p.supplier_sku, p.title, p.stock_location, p.stock_qty, p.cost_price,
+      `SELECT * FROM (SELECT p.id AS product_id, p.sku, p.supplier_sku, p.title, p.stock_location, p.stock_qty + ${later} AS stock_qty, p.cost_price,
          COALESCE((SELECT SUM(l.qty - l.received_qty) FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
                    WHERE l.product_id = p.id AND po.status = 'open'), 0) AS on_order
-       FROM products p WHERE p.supplier_id = ? AND p.stock_qty < 0`,
+       FROM products p WHERE p.supplier_id = @sid AND p.stock_qty < 0) WHERE stock_qty < 0`,
     )
-    .all(supplierId) as Omit<ShortfallLine, "need">[];
+    .all(upTo ? { sid: supplierId, upTo } : { sid: supplierId }) as Omit<ShortfallLine, "need">[];
   return rows
     .map((r) => ({ ...r, need: -r.stock_qty - r.on_order }))
     .filter((r) => r.need > 0)
     .sort((a, b) => a.sku.localeCompare(b.sku));
 }
 
-export function allShortfalls() {
+export function allShortfalls(upTo?: string | null) {
   const suppliers = db().prepare(`SELECT * FROM suppliers ORDER BY name`).all() as Supplier[];
-  return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id) }));
+  return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id, upTo) }));
 }
 
 /** Creates a PO for the current shortfall. Returns the PO id, or null if nothing is needed. */
-export function createPurchaseOrder(supplierId: number): number | null {
-  const lines = shortfall(supplierId);
+export function createPurchaseOrder(supplierId: number, upTo?: string | null): number | null {
+  const lines = shortfall(supplierId, upTo);
   if (!lines.length) return null;
   const d = db();
   const { date } = ukNow();

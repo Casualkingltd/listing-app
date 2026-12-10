@@ -429,6 +429,8 @@ const MIGRATIONS: string[] = [
   // Reference 1 = ListFlow order number, Reference 2 = units x SKU.
   `UPDATE couriers SET columns = replace(columns, ' = units_sku', ' = lf_no' || char(10) || 'Reference 2 = units_sku') WHERE columns LIKE '%= units_sku%' AND columns NOT LIKE '%Reference 2 =%';
    UPDATE shipping_accounts SET columns = replace(columns, ' = units_sku', ' = lf_no' || char(10) || 'Reference 2 = units_sku') WHERE columns LIKE '%= units_sku%' AND columns NOT LIKE '%Reference 2 =%';`,
+  // Supplier's registered business name (separate from the short trading name).
+  `ALTER TABLE suppliers ADD COLUMN business_name TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -462,6 +464,7 @@ export type Supplier = {
   template_id: number | null;
   order_mode: string;
   short_code: string | null;
+  business_name: string | null;
   whatsapp: string | null;
   send_via: string; // email | whatsapp | both | webstore
   webstore_url: string | null;

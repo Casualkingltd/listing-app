@@ -67,7 +67,7 @@ export async function adjustStockAction(f: FormData) {
 export async function createPOAction(f: FormData) {
   await requireUser();
   const supplierId = Number(f.get("supplier_id"));
-  const id = createPurchaseOrder(supplierId);
+  const id = createPurchaseOrder(supplierId, String(f.get("upto") ?? "") || null);
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
   if (f.get("send") === "1") await autoSend(id);
   redirect(`/purchasing/${id}`);
@@ -76,7 +76,7 @@ export async function createPOAction(f: FormData) {
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
   const send = f.get("send") === "1";
-  const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id)).filter((x): x is number => !!x);
+  const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id, String(f.get("upto") ?? "") || null)).filter((x): x is number => !!x);
   let failed = 0;
   let emailed = 0;
   if (send) {
@@ -484,4 +484,18 @@ export async function eraseCustomerDataAction(f: FormData) {
     n = db().prepare(`UPDATE orders SET ${wipe} WHERE status IN ('shipped','cancelled') AND order_date < datetime('now', ?) AND buyer_name IS NOT 'Erased'`).run(`-${months} months`).changes;
   }
   redirect(`/settings/data?erased=${n}`);
+}
+
+/** Cut-off time and when-to-send for every supplier, from the Purchase orders page. */
+export async function saveCutoffsAction(f: FormData) {
+  await requireUser();
+  const d = db();
+  const up = d.prepare(`UPDATE suppliers SET cutoff_time = ?, order_mode = ? WHERE id = ?`);
+  d.transaction(() => {
+    for (const id of f.getAll("sid").map(Number).filter(Boolean)) {
+      const t = String(f.get(`cut_${id}`) ?? "").trim();
+      up.run(/^\d{2}:\d{2}$/.test(t) ? t : null, f.get(`mode_${id}`) === "instant" ? "instant" : "cutoff", id);
+    }
+  })();
+  redirect("/purchasing" + q({ msg: "Cut-off times saved." }) + "#cutoffs");
 }

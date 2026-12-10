@@ -14,7 +14,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   const q = (sp.q ?? "").trim().toLowerCase();
   const all = listSuppliers();
   const suppliers = q
-    ? all.filter((s) => [code(s), s.name, s.contact_name, s.email, s.phone, s.whatsapp, s.address, s.webstore_url].some((v) => (v ?? "").toLowerCase().includes(q)))
+    ? all.filter((s) => [code(s), s.name, s.business_name, s.contact_name, s.email, s.phone, s.whatsapp, s.address, s.webstore_url].some((v) => (v ?? "").toLowerCase().includes(q)))
     : all;
   const counts = Object.fromEntries(
     (db().prepare(`SELECT supplier_id, COUNT(*) n FROM products WHERE supplier_id IS NOT NULL GROUP BY supplier_id`).all() as { supplier_id: number; n: number }[]).map((r) => [r.supplier_id, r.n]),
@@ -24,10 +24,16 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
       <div className="spread">
         <h1>Suppliers</h1>
         <div className="row" style={{ gap: 8 }}>
-          <a className="button" href="/suppliers?add=1#add">+ Add a supplier</a>
+          {!sp.add && <a className="button" href="/suppliers?add=1">+ Add a supplier</a>}
           <a className="button secondary" href="/suppliers/messages">Supplier messages</a>
         </div>
       </div>
+      {sp.add && (
+        <div className="sup-add">
+          <div className="spread"><h2 style={{ margin: 0 }}>New supplier</h2><a href="/suppliers">Cancel</a></div>
+          <SupplierForm />
+        </div>
+      )}
       <form className="sup-search" method="get">
         <input name="q" defaultValue={q} placeholder="Search suppliers…" />
         <button type="submit" className="secondary">Search</button>
@@ -44,7 +50,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
               {suppliers.map((s) => (
                 <tr key={s.id}>
                   <td><span className="sup-code" title={s.short_code ? "Shop code" : "No code saved: initials used"}>{code(s)}</span></td>
-                  <td><Link href={`/suppliers/${s.id}`}><strong>{s.name}</strong></Link></td>
+                  <td><Link href={`/suppliers/${s.id}`}><strong>{s.name}</strong></Link>{s.business_name && <div className="hint">{s.business_name}</div>}</td>
                   <td>{s.contact_name || <span className="muted">-</span>}</td>
                   <td>{s.phone ? <a href={`tel:${s.phone.replace(/\s/g, "")}`}>{s.phone}</a> : <span className="muted">-</span>}</td>
                   <td>{s.whatsapp ? <a href={`https://wa.me/${s.whatsapp.replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer">{s.whatsapp}</a> : <span className="muted">-</span>}</td>
@@ -59,12 +65,8 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
           </table>
         </div>
       ) : (
-        <p className="hint">{q ? "No suppliers match that search." : "No suppliers yet. Add one below."}</p>
+        <p className="hint">{q ? "No suppliers match that search." : "No suppliers yet. Use + Add a supplier."}</p>
       )}
-      <details className="sup-add" id="add" open={!!sp.add || all.length === 0}>
-        <summary className="button">+ Add a supplier</summary>
-        <SupplierForm />
-      </details>
     </>
   );
 }
