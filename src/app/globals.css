@@ -486,3 +486,7 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .ot-fbtn.on { font-weight: 800; }
 .ot-fpop { position: fixed; z-index: 50; width: 460px; background: #fff; color: #111; border: 1px solid #dde1e6; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 14px; display: flex; flex-direction: column; gap: 12px; font-weight: 400; }
 .ot-fpop strong { font-size: 15px; }
+.ot-fpart { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid #eef0f3; }
+.ot-sort { display: inline-flex; gap: 10px; align-items: center; font-size: 13px; color: #555; font-weight: 600; }
+.ot-sort label { display: inline-flex; gap: 4px; align-items: center; font-weight: 400; flex-direction: row; }
+.ot-sort input { width: auto; margin: 0; }

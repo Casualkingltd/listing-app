@@ -30,6 +30,8 @@ export type OrderView = {
   packageFormat: string;
   weightG: number;
   courierId: number | null;
+  carrierName?: string;
+  serviceCode?: string;
   service: string;
   storeService: string;
   tracking: string;
@@ -116,6 +118,7 @@ export function OrdersGrid({
   onToggleAll,
   onWidths,
   onOrder,
+  onHide,
 }: {
   orders: OrderView[];
   couriers: ServiceOpt[];
@@ -128,6 +131,8 @@ export function OrdersGrid({
   onWidths?: (w: Record<string, number>) => void;
   /** Called when a column heading is dragged to a new place. */
   onOrder?: (order: ColId[]) => void;
+  /** The eye button in a column's filter: hide that column. */
+  onHide?: (c: ColId) => void;
 }) {
   // Column filters: the ▾ on each heading (kept in this browser).
   const [filters, setFilters] = useState<Record<string, Filter>>({});
@@ -139,12 +144,22 @@ export function OrdersGrid({
     setFilters(f);
     localStorage.setItem(FILTER_KEY, JSON.stringify(f));
   };
-  const shown = orders.filter((o) => Object.entries(filters).every(([k, f]) => matches(colText(k, o), f)));
+  const [sort, setSort] = useState<{ k: string; dir: 1 | -1 } | null>(null);
+  useEffect(() => {
+    try { setSort(JSON.parse(localStorage.getItem(SORT_KEY) || "null")); } catch {}
+  }, []);
+  const saveSort = (s: { k: string; dir: 1 | -1 } | null) => {
+    setSort(s);
+    localStorage.setItem(SORT_KEY, JSON.stringify(s));
+  };
+  const filtered = orders.filter((o) => Object.entries(filters).every(([k, f]) => matches(colText(k, o), f)));
+  const shown = sort ? [...filtered].sort((a, b) => sort.dir * colText(sort.k, a).localeCompare(colText(sort.k, b), "en", { numeric: true })) : filtered;
+  const isOn = (k: string) => Object.keys(filters).some((x) => x === k || x.startsWith(k + ".")) || sort?.k === k || sort?.k.startsWith(k + ".");
   const fbtn = (k: string, label: string) => (
     <button
       type="button"
-      className={`ot-fbtn ${filters[k] ? "on" : ""}`}
-      title={filters[k] ? `Filtered: ${OPS[filters[k].op]} ${filters[k].val}` : `Filter by ${label}`}
+      className={`ot-fbtn ${isOn(k) ? "on" : ""}`}
+      title={isOn(k) ? `${label}: filtered or sorted` : `Filter or sort by ${label}`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
@@ -268,23 +283,29 @@ export function OrdersGrid({
       </table>
       {openF && (
         <FilterPop
-          title={openF.k === "_order" ? "Order" : openF.k === "_status" ? "Status" : COLS.find((c) => c.id === openF.k)?.label ?? ""}
+          parts={openF.k === "service"
+            ? [
+                { k: "service.carrier", title: "Carrier", choices: [...new Set(couriers.map((c) => c.group || "Other services"))] },
+                { k: "service.name", title: "Shipping service" },
+                { k: "service.code", title: "Shipping service code" },
+              ]
+            : [{ k: openF.k, title: openF.k === "_order" ? "Order" : openF.k === "_status" ? "Status" : COLS.find((c) => c.id === openF.k)?.label ?? "" }]}
           at={openF}
-          value={filters[openF.k]}
+          filters={filters}
+          sort={sort}
+          onHide={openF.k.startsWith("_") ? undefined : () => { onHide?.(openF.k as ColId); setOpenF(null); }}
           onClose={() => setOpenF(null)}
-          onApply={(f) => {
-            const n = { ...filters };
-            if (f) n[openF.k] = f;
-            else delete n[openF.k];
+          onApply={(n, s) => {
             saveFilters(n);
+            saveSort(s);
             setOpenF(null);
           }}
         />
       )}
-      {Object.keys(filters).length > 0 && (
+      {(Object.keys(filters).length > 0 || sort) && (
         <p className="hint" style={{ margin: "8px 0 0" }}>
-          Showing {shown.length} of {orders.length} on this page, filtered by {Object.keys(filters).map((k) => (k === "_order" ? "Order" : k === "_status" ? "Status" : COLS.find((c) => c.id === k)?.label)).join(", ")}.{" "}
-          <button type="button" className="linklike" onClick={() => saveFilters({})}>Clear all filters</button>
+          Showing {shown.length} of {orders.length} on this page, {Object.keys(filters).length ? `filtered by ${Object.keys(filters).map(partName).join(", ")}` : "all shown"}{sort ? `, sorted by ${partName(sort.k)} ${sort.dir === 1 ? "A–Z" : "Z–A"}` : ""}.{" "}
+          <button type="button" className="linklike" onClick={() => { saveFilters({}); saveSort(null); }}>Clear filters and sorting</button>
         </p>
       )}
     </div>
@@ -467,9 +488,12 @@ export function ColumnChooser({ prefs, onChange, onClose, onReset }: { prefs: Pr
 
 // ---------- Column filters ----------
 
-type Filter = { op: "has" | "not" | "is" | "empty" | "filled"; val: string };
+type Filter = { op: "has" | "not" | "is" | "isnt" | "empty" | "filled"; val: string };
 const FILTER_KEY = "orders.table.filters";
-const OPS: Record<Filter["op"], string> = { has: "Contains", not: "Doesn't contain", is: "Is exactly", empty: "Is empty", filled: "Is not empty" };
+const SORT_KEY = "orders.table.sort";
+const OPS: Record<Filter["op"], string> = { has: "Contains", not: "Doesn't contain", is: "Is", isnt: "Is not", empty: "Is empty", filled: "Is not empty" };
+const PART_NAMES: Record<string, string> = { _order: "Order", _status: "Status", "service.carrier": "Carrier", "service.name": "Shipping service", "service.code": "Service code" };
+const partName = (k: string) => PART_NAMES[k] ?? COLS.find((c) => c.id === k)?.label ?? k;
 
 /** The text a column shows for an order, used by its filter. */
 function colText(k: string, o: OrderView): string {
@@ -485,6 +509,9 @@ function colText(k: string, o: OrderView): string {
     case "products": return o.items.map((i) => `${i.qty} ${i.title} ${i.sku}`).join(" ");
     case "package": return `${o.packageFormat} ${o.weightG}`;
     case "service": return o.service;
+    case "service.carrier": return o.carrierName ?? "";
+    case "service.name": return o.service;
+    case "service.code": return o.serviceCode ?? "";
     case "tracking": return `${o.tracking} ${o.carrier}`;
     case "enhancements": return o.enhancements;
     case "store_service": return o.storeService;
@@ -500,14 +527,26 @@ function matches(text: string, f: Filter) {
   if (f.op === "empty") return !t;
   if (f.op === "filled") return !!t;
   if (f.op === "is") return t === v || t.split(/\s+/).includes(v);
+  if (f.op === "isnt") return !(t === v || t.split(/\s+/).includes(v));
   if (f.op === "not") return !t.includes(v);
   return t.includes(v);
 }
 
-function FilterPop({ title, at, value, onApply, onClose }: { title: string; at: { x: number; y: number }; value?: Filter; onApply: (f: Filter | null) => void; onClose: () => void }) {
-  const [op, setOp] = useState<Filter["op"]>(value?.op ?? "has");
-  const [val, setVal] = useState(value?.val ?? "");
-  const needsVal = op !== "empty" && op !== "filled";
+type Part = { k: string; title: string; choices?: string[] };
+
+/** The ▾ on a heading: one or more parts (e.g. Carrier, Service, Code), each with a filter and A–Z / Z–A sort. */
+function FilterPop({ parts, at, filters, sort, onApply, onClose, onHide }: {
+  parts: Part[];
+  at: { x: number; y: number };
+  filters: Record<string, Filter>;
+  sort: { k: string; dir: 1 | -1 } | null;
+  onApply: (f: Record<string, Filter>, s: { k: string; dir: 1 | -1 } | null) => void;
+  onClose: () => void;
+  onHide?: () => void;
+}) {
+  const [vals, setVals] = useState<Record<string, Filter>>(() => Object.fromEntries(parts.map((p) => [p.k, filters[p.k] ?? { op: p.choices ? "is" : "has", val: "" }])));
+  const [srt, setSrt] = useState(sort && parts.some((p) => p.k === sort.k) ? sort : null);
+  const set = (k: string, patch: Partial<Filter>) => setVals({ ...vals, [k]: { ...vals[k], ...patch } });
   return (
     <>
       <div className="ot-backdrop" onClick={onClose} />
@@ -516,23 +555,61 @@ function FilterPop({ title, at, value, onApply, onClose }: { title: string; at: 
         style={{ left: Math.max(8, at.x), top: at.y }}
         onSubmit={(e) => {
           e.preventDefault();
-          onApply(needsVal && !val.trim() ? null : { op, val: val.trim() });
+          const n = { ...filters };
+          for (const p of parts) {
+            const f = vals[p.k];
+            const need = f.op !== "empty" && f.op !== "filled";
+            if (need && !f.val.trim()) delete n[p.k];
+            else n[p.k] = { op: f.op, val: f.val.trim() };
+          }
+          onApply(n, srt ?? (sort && parts.some((p) => p.k === sort.k) ? null : sort));
         }}
       >
-        <strong>{title}</strong>
-        <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
-          <select value={op} onChange={(e) => setOp(e.target.value as Filter["op"])} style={{ width: 170 }}>
-            {Object.entries(OPS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
-          {needsVal && <input autoFocus value={val} onChange={(e) => setVal(e.target.value)} placeholder="Type to filter" />}
-        </div>
-        <div className="spread" style={{ borderTop: "1px solid #eef0f3", paddingTop: 10 }}>
-          <span className="hint">Filters the orders on this page.</span>
+        {parts.map((p) => {
+          const f = vals[p.k];
+          const need = f.op !== "empty" && f.op !== "filled";
+          return (
+            <div key={p.k} className="ot-fpart">
+              <div className="spread">
+                <strong>{p.title}</strong>
+                <span className="ot-sort">
+                  Sort:
+                  <label><input type="radio" name={`s-${p.k}`} checked={srt?.k === p.k && srt.dir === 1} onChange={() => setSrt({ k: p.k, dir: 1 })} /> A–Z</label>
+                  <label><input type="radio" name={`s-${p.k}`} checked={srt?.k === p.k && srt.dir === -1} onChange={() => setSrt({ k: p.k, dir: -1 })} /> Z–A</label>
+                </span>
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+                <select value={f.op} onChange={(e) => set(p.k, { op: e.target.value as Filter["op"] })} style={{ width: 170 }}>
+                  {(p.choices ? (["is", "isnt", "empty", "filled"] as const) : (["has", "not", "is", "empty", "filled"] as const)).map((k) => <option key={k} value={k}>{OPS[k]}</option>)}
+                </select>
+                {need && (p.choices ? (
+                  <select value={f.val} onChange={(e) => set(p.k, { val: e.target.value })}>
+                    <option value="">Please select</option>
+                    {p.choices.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                ) : (
+                  <input value={f.val} onChange={(e) => set(p.k, { val: e.target.value })} placeholder="Type to filter" />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        <div className="spread" style={{ paddingTop: 4 }}>
+          {onHide ? <button type="button" className="secondary" title="Hide this column" onClick={onHide}>⊘ Hide column</button> : <span />}
           <div className="row" style={{ gap: 6 }}>
-            <button type="button" className="secondary" onClick={() => onApply(null)}>⊗ Reset</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                const n = { ...filters };
+                for (const p of parts) delete n[p.k];
+                onApply(n, sort && parts.some((p) => p.k === sort.k) ? null : sort);
+              }}
+            >⊗ Reset</button>
             <button type="submit">✓ Apply</button>
           </div>
         </div>
+        <span className="hint">Filters and sorts the orders on this page. Tick the ones you want, then use Shipping service ▾ to change them all.</span>
       </form>
     </>
   );

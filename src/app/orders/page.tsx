@@ -148,6 +148,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     .sort((a, b) => a.ord - b.ord || Number(b.fav) - Number(a.fav) || a.name.localeCompare(b.name))
     .map(({ ord: _o, ...s }) => s);
   const courierName = new Map(listCouriers(false).map((c) => [c.id, c.name]));
+  // Carrier (courier account) and service code of every service, hidden ones too.
+  const svcInfo = new Map(listCouriers(false).map((c) => [c.id, { carrier: shipAccts.find((a) => a.id === c.shipping_account_id)?.name ?? "", code: c.service_code ?? "" }]));
   const defW = Number(getSettings().default_weight_g) || 100;
   // First photo of each product (or its parent, for variations).
   const pids = [...new Set(items.map((i) => i.product_id).filter((x): x is number => !!x))];
@@ -261,6 +263,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       packageFormat: packageFormat(weight),
       weightG: Math.round(weight),
       courierId: o.courier_id,
+      carrierName: (o.courier_id && svcInfo.get(o.courier_id)?.carrier) || "",
+      serviceCode: (o.courier_id && svcInfo.get(o.courier_id)?.code) || "",
       service: service || o.carrier || "",
       storeService: o.shipping_service ?? "",
       tracking: o.tracking_number ?? "",
