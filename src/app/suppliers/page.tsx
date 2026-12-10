@@ -9,8 +9,9 @@ export const dynamic = "force-dynamic";
 const code = (s: { short_code: string | null; name: string }) =>
   (s.short_code?.trim() || initials(s.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
 
-export default async function SuppliersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const q = ((await searchParams).q ?? "").trim().toLowerCase();
+export default async function SuppliersPage({ searchParams }: { searchParams: Promise<{ q?: string; add?: string }> }) {
+  const sp = await searchParams;
+  const q = (sp.q ?? "").trim().toLowerCase();
   const all = listSuppliers();
   const suppliers = q
     ? all.filter((s) => [code(s), s.name, s.contact_name, s.email, s.phone, s.whatsapp, s.address, s.webstore_url].some((v) => (v ?? "").toLowerCase().includes(q)))
@@ -22,10 +23,13 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
     <>
       <div className="spread">
         <h1>Suppliers</h1>
-        <a className="button secondary" href="/suppliers/messages">Supplier messages</a>
+        <div className="row" style={{ gap: 8 }}>
+          <a className="button" href="/suppliers?add=1#add">+ Add a supplier</a>
+          <a className="button secondary" href="/suppliers/messages">Supplier messages</a>
+        </div>
       </div>
       <form className="sup-search" method="get">
-        <input name="q" defaultValue={q} placeholder="Search code, name, phone, email…" />
+        <input name="q" defaultValue={q} placeholder="Search suppliers…" />
         <button type="submit" className="secondary">Search</button>
         {q && <a href="/suppliers">Clear</a>}
         <span className="hint">{suppliers.length} of {all.length} suppliers</span>
@@ -57,8 +61,10 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
       ) : (
         <p className="hint">{q ? "No suppliers match that search." : "No suppliers yet. Add one below."}</p>
       )}
-      <h2>Add a supplier</h2>
-      <SupplierForm />
+      <details className="sup-add" id="add" open={!!sp.add || all.length === 0}>
+        <summary className="button">+ Add a supplier</summary>
+        <SupplierForm />
+      </details>
     </>
   );
 }
