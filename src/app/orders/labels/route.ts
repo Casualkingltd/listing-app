@@ -6,6 +6,7 @@ import { currentUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { clickDropKey, clickDropLabels } from "@/lib/connectors/clickdrop";
 import { LABEL_DIR } from "@/lib/connectors/evri";
+import { listflowLabels } from "@/lib/labelPdf";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +20,12 @@ export async function GET(req: NextRequest) {
     : [];
   const files = rows.filter((r) => r.label_file).map((r) => path.join(LABEL_DIR, path.basename(r.label_file!))).filter((f) => fs.existsSync(f));
   const cdRows = rows.filter((r) => !r.label_file && r.clickdrop_id);
-  if (!files.length && !cdRows.length) return back("These orders have no labels yet. Use Get postage label first.");
+  // Orders with no courier label (shipping-file couriers): ListFlow's own 6 x 4 label.
+  const own = rows.filter((r) => !r.clickdrop_id && !(r.label_file && fs.existsSync(path.join(LABEL_DIR, path.basename(r.label_file))))).map((r) => r.id);
+  if (!files.length && !cdRows.length && !own.length) return back("These orders have no labels yet. Use Generate labels first.");
   const pdfs: Uint8Array[] = files.map((f) => new Uint8Array(fs.readFileSync(f)));
+  const mine = await listflowLabels(ids.filter((i) => own.includes(i)));
+  if (mine) pdfs.push(mine);
   try {
     for (const acct of new Set(cdRows.map((r) => r.shipping_account_id)))
       pdfs.push(new Uint8Array(await clickDropLabels(cdRows.filter((r) => r.shipping_account_id === acct).map((r) => r.clickdrop_id!), clickDropKey(acct))));
@@ -38,7 +43,7 @@ export async function GET(req: NextRequest) {
     }
     out = await all.save();
   }
-  const printed = [...files.length ? rows.filter((r) => r.label_file).map((r) => r.id) : [], ...cdRows.map((r) => r.id)];
+  const printed = [...files.length ? rows.filter((r) => r.label_file).map((r) => r.id) : [], ...cdRows.map((r) => r.id), ...own];
   if (printed.length) db().prepare(`UPDATE orders SET label_printed_at = datetime('now') WHERE id IN (${printed.map(() => "?").join(",")})`).run(...printed);
   return new Response(new Uint8Array(out), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="labels.pdf"` } });
 }
