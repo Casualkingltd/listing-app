@@ -21,7 +21,6 @@ export default async function ProductAccountPage({ params }: { params: Promise<{
   const preview = l ? listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed }) : null;
   return (
     <>
-      <p><Link href={`/products/${p.id}`}>← {p.title || p.sku}</Link></p>
       <h1>{p.sku} on {marketplaceLabel(a.channel)}: {a.name}</h1>
       <p className="muted">Change settings for this product on this account only. Empty boxes use the <Link href={`/accounts/${a.id}`}>account defaults</Link>.</p>
       {preview && (

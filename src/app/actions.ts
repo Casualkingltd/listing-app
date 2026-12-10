@@ -294,7 +294,7 @@ export async function saveListing(productId: number, channel: string, data: unkn
 export async function deleteProduct(f: FormData) {
   await requireUser();
   db().prepare(`DELETE FROM products WHERE id = ?`).run(Number(f.get("id")));
-  redirect("/");
+  redirect("/products");
 }
 
 /** "Socks World" -> "SW" */

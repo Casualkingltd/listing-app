@@ -30,7 +30,6 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
   return (
     <>
       <OrderToast />
-      <p><Link href="/orders">← Orders</Link></p>
       <div className="spread">
         <h1>
           Order {orderNo(Number(o.id))} <span className="muted" style={{ fontWeight: 500 }}>· {v("order_ref")}</span>

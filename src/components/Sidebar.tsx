@@ -3,10 +3,12 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
 const SECTIONS: { title: string; links: [string, string, string][] }[] = [
-  { title: "Selling", links: [["/", "Products", "▦"], ["/prompts", "AI prompts", "✎"], ["/products/new", "Add product", "＋"], ["/photos", "Photo room", "▣"], ["/settings/integrations", "Channels", "◎"], ["/export", "Export", "⇩"], ["/watch", "Watch List", "◉"], ["/price-watch", "Price Watch", "⇅"]] },
+  { title: "", links: [["/", "Home", "⌂"]] },
+  { title: "Listings", links: [["/products", "Products", "▦"], ["/products/new", "Add product", "＋"], ["/photos", "Photo room", "▣"], ["/prompts", "AI prompts", "✎"], ["/export", "Export", "⇩"]] },
   { title: "Orders", links: [["/orders", "Orders", "☰"], ["/shipping", "Despatch", "➤"], ["/profit", "Profit", "£"]] },
-  { title: "Stock & buying", links: [["/stock", "Stock", "▤"], ["/purchasing", "Purchase orders", "✉"], ["/suppliers", "Suppliers", "⌂"]] },
-  { title: "Admin", links: [["/settings", "Settings", "⚙"], ["/people", "People", "☺"]] },
+  { title: "Stock & buying", links: [["/stock", "Stock", "▤"], ["/purchasing", "Purchase orders", "✉"], ["/suppliers", "Suppliers", "⚑"]] },
+  { title: "Market watch", links: [["/watch", "Watch list", "◉"], ["/price-watch", "Price watch", "⇅"]] },
+  { title: "", links: [["/settings", "Settings", "⚙"]] },
 ];
 
 type Group = { key: string; label: string; kind: string; count: number };
@@ -15,14 +17,19 @@ export function Sidebar({ userName, logout, groups = [] }: { userName: string; l
   const path = usePathname();
   const sp = useSearchParams();
   const group = path === "/orders" ? sp.get("group") : null;
-  const active = (href: string) => (href === "/" ? path === "/" || (path.startsWith("/products/") && path !== "/products/new") : path === href || path.startsWith(href + "/"));
+  // Settings also covers People and the account pages; Products covers each product's page.
+  const active = (href: string) =>
+    href === "/" ? path === "/"
+    : href === "/products" ? path === "/products" || (path.startsWith("/products/") && path !== "/products/new")
+    : href === "/settings" ? path.startsWith("/settings") || path.startsWith("/people") || path.startsWith("/accounts")
+    : path === href || path.startsWith(href + "/");
   return (
     <aside className="sidebar">
       <Link href="/" className="brand"><span className="logo">LF</span> ListFlow</Link>
       <nav>
         {SECTIONS.map((s) => (
-          <div key={s.title} className="nav-section">
-            <div className="nav-title">{s.title}</div>
+          <div key={s.title || s.links[0][0]} className="nav-section">
+            {s.title && <div className="nav-title">{s.title}</div>}
             {s.links.map(([href, label, icon]) => (
               <div key={href}>
                 <Link href={href} className={active(href) && !(href === "/orders" && group) ? "active" : ""}>
