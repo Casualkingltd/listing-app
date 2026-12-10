@@ -490,3 +490,13 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .ot-sort { display: inline-flex; gap: 10px; align-items: center; font-size: 13px; color: #555; font-weight: 600; }
 .ot-sort label { display: inline-flex; gap: 4px; align-items: center; font-weight: 400; flex-direction: row; }
 .ot-sort input { width: auto; margin: 0; }
+
+/* Suppliers directory */
+.sup-search { display: flex; gap: 8px; align-items: center; margin: 10px 0 12px; }
+.sup-search input { max-width: 320px; }
+.sup-wrap { overflow-x: auto; margin-bottom: 22px; }
+.sup-table { width: 100%; }
+.sup-table td { vertical-align: top; }
+.sup-addr { white-space: pre-line; min-width: 180px; font-size: 13px; }
+.sup-code { display: inline-block; font-family: ui-monospace, monospace; font-weight: 700; background: #eef2ff; color: #3730a3; border-radius: 6px; padding: 2px 7px; }
+.sup-table td:nth-child(4), .sup-table td:nth-child(5), .sup-table td:nth-child(2) { white-space: nowrap; }
