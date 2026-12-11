@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { bandFor, calcProfit, markupPrice, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
+import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
 
 export type SummaryAccount = { id: number; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
 
@@ -13,17 +13,7 @@ const grams = (v: number | null, unit: string) => (v == null ? null : v * (unit 
 type Target = { pct: string; gbp: string; last: "pct" | "gbp" };
 const TKEY = "lf.targets";
 
-/** The item price that gives this profit on one account: profit = R x k - C, where R = price + postage charged. */
-function priceFor(target: { pct?: number; gbp?: number }, a: SummaryAccount, cost: number, post: number, pack: number) {
-  const f = (a.fees.fee_pct + a.fees.payment_pct + a.fees.ads_pct) / 100;
-  const k = (a.fees.vat > 0 ? 1 / (1 + a.fees.vat / 100) : 1) - f;
-  const C = a.fees.fee_fixed + cost + post + pack;
-  let R: number | null = null;
-  if (target.pct != null) R = k - target.pct / 100 > 0 ? C / (k - target.pct / 100) : null;
-  else if (target.gbp != null) R = k > 0 ? (target.gbp + C) / k : null;
-  if (R == null) return null;
-  return Math.ceil((R - a.fees.postage_charge) * 100) / 100;
-}
+const priceFor = (target: { pct?: number; gbp?: number }, a: SummaryAccount, cost: number, post: number, pack: number) => priceForTarget(target, a.fees, cost, post + pack);
 
 /** The base selling price that, after this account's markup, gives at least `want`. */
 function baseFor(want: number, m: SummaryAccount["markup"]) {
@@ -117,39 +107,51 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
     return w == null ? null : baseFor(w, a.markup);
   }).filter((x): x is number => x != null);
   const highest = bases.length ? Math.max(...bases) : null;
+  // A target typed for all channels sets the selling price straight away (the price every channel reaches its target at).
+  const allKey = `${all.last}:${all.pct}:${all.gbp}`;
+  useEffect(() => {
+    if ((all.pct || all.gbp) && highest != null && highest !== v.price) usePrice(highest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allKey, v.cost, band.key]);
+  // Each channel's price and target, saved with the product.
+  const saved: Record<number, { price: number; pct?: string; gbp?: string }> = {};
+  for (const a of accounts) {
+    const { t, want } = wantFor(a);
+    if (want != null) saved[a.id] = { price: want, ...(t.last === "pct" ? { pct: t.pct } : { gbp: t.gbp }) };
+  }
   return (
     <div className="stack">
-      {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price to see the profit on every channel, or set a target margin and press Use. Weight and size below set the postage band.</p>}
+      <input type="hidden" name="target_prices" value={JSON.stringify(saved)} />
+      {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price, or a target margin: the price fills in by itself. Weight and size below set the postage band.</p>}
       <div className="hint">
         Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
       </div>
       <div className="table-scroll">
         <table className="profit-table">
-          <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th><th>Price for target</th></tr></thead>
+          <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th></tr></thead>
           <tbody>
             <tr className="tgt-all">
-              <td colSpan={8}><strong>All channels</strong> <span className="hint">Type a target here to set it for every channel. You can still change any channel below.</span></td>
+              <td colSpan={8}><strong>All channels</strong> <span className="hint">Type a target here to set it and the prices for every channel. You can still change any channel below.</span></td>
               <td><input className="tgt" inputMode="decimal" aria-label="Target margin % for all channels" value={all.last === "pct" ? all.pct : ""} placeholder="%" onChange={(e) => setAll({ pct: e.target.value, gbp: "", last: "pct" })} /></td>
               <td><input className="tgt" inputMode="decimal" aria-label="Target margin £ for all channels" value={all.last === "gbp" ? all.gbp : ""} placeholder="£" onChange={(e) => setAll({ pct: "", gbp: e.target.value, last: "gbp" })} /></td>
-              <td>
-                {highest != null && (
-                  <button type="button" className="secondary tgt-use" title="Set the selling price so every channel reaches at least its target" onClick={() => usePrice(highest)}>Use for all</button>
-                )}
-              </td>
             </tr>
             {accounts.map((a) => {
-              const price = v.price == null ? null : markupPrice(v.price, a.markup);
+              const { t, want, hasTarget } = wantFor(a);
+              // With a target the channel's price comes from it; otherwise the selling price plus the account's markup.
+              const price = want != null ? want : v.price == null ? null : markupPrice(v.price, a.markup);
               const l = price == null ? null : calcProfit({ price, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
               const tag = l?.margin == null ? "" : l.margin >= 20 ? "good" : l.margin >= 10 ? "ok" : "thin";
-              const { t, want, hasTarget } = wantFor(a);
               // The other box shows what that price gives.
-              const at = want == null || v.cost == null ? null : calcProfit({ price: want, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
+              const at = want == null ? null : l;
               const pctShown = t.last === "pct" ? t.pct : at?.margin != null ? String(at.margin) : "";
               const gbpShown = t.last === "gbp" ? t.gbp : at?.profit != null ? at.profit.toFixed(2) : "";
               return (
                 <tr key={a.id}>
                   <td>{a.label}</td>
-                  <td>{price == null ? "-" : `£${price.toFixed(2)}`}</td>
+                  <td>
+                    {price == null ? "-" : <strong>£{price.toFixed(2)}</strong>}
+                    {hasTarget && (v.cost == null ? <div className="hint">add the cost</div> : want == null ? <div className="hint error">target too high</div> : <div className="hint">from target</div>)}
+                  </td>
                   <td>{l ? `£${l.fees.toFixed(2)}` : "-"}</td>
                   <td>{l?.vat ? `£${l.vat.toFixed(2)}` : "-"}</td>
                   <td>{v.cost == null ? "-" : `£${v.cost.toFixed(2)}`}</td>
@@ -161,14 +163,6 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
                   </td>
                   <td>
                     <input className="tgt" inputMode="decimal" aria-label={`Target margin £ for ${a.label}`} value={gbpShown} placeholder="£" onChange={(e) => setT(a.id, { pct: "", gbp: e.target.value, last: "gbp" })} />
-                  </td>
-                  <td>
-                    {!hasTarget ? <span className="muted">-</span> : v.cost == null ? <span className="muted">Add cost</span> : want == null ? <span className="error">Too high</span> : (
-                      <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                        <strong>£{want.toFixed(2)}</strong>
-                        <button type="button" className="secondary tgt-use" title="Set the selling price so this channel reaches the target" onClick={() => usePrice(baseFor(want, a.markup))}>Use</button>
-                      </span>
-                    )}
                   </td>
                 </tr>
               );

@@ -2,7 +2,7 @@ import { db, type Account } from "./db";
 import { applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
 import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
-import { bandFor, calcProfit, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
+import { bandFor, calcProfit, priceForTarget, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
 export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS } from "./profitCalc";
 import { FEE_KEYS, PARCEL_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type ParcelKey, type PostageKey, type PostageTable } from "./profitCalc";
 export type { Fees, FeeKey, PostageKey, ParcelKey, PostageTable } from "./profitCalc";
@@ -211,4 +211,17 @@ export function productsMissingCost(limit = 200) {
        ORDER BY sold DESC, p.id DESC LIMIT ?`,
     )
     .all(limit) as { id: number; sku: string; title: string | null; sell_price: number | null; images: string; supplier_id: number | null; sold: number }[];
+}
+
+/** A channel's price for one SKU from the product's target margin on that channel (saved from Add product).
+ *  Uses that SKU's own cost, so each variation gets its own price. Null when no target or no cost. */
+export function targetPriceFor(productId: number, account: { id: number; channel: string }, sku: { cost_price: number | null; weight_g: number | null; package?: string | null; ship_cost?: number | null }): number | null {
+  const o = getTargetOverrides(productId, account.id) as { target_pct?: string; target_gbp?: string };
+  const pct = o.target_pct ? Number(o.target_pct) : null;
+  const gbp = o.target_gbp ? Number(o.target_gbp) : null;
+  if ((pct == null && gbp == null) || sku.cost_price == null) return null;
+  const postage = postageCosts();
+  const w = sku.weight_g ?? (Number(getSettings().default_weight_g) || 100);
+  const post = sku.ship_cost ?? postage[bandFor(w, packageCm(sku.package), postage).key];
+  return priceForTarget(pct != null ? { pct } : { gbp }, feesFor(account), sku.cost_price, post + postage.packaging_cost);
 }

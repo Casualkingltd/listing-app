@@ -135,3 +135,21 @@ export function markupPrice(base: number, m: { pct?: number; add?: number; endin
   }
   return Math.round(p * 100) / 100;
 }
+
+/** The item price that gives a target profit (pct of what the buyer pays, or pounds) on one account.
+ *  profit = R x k - C, where R = price + postage charged, k = what is left of each pound after VAT and % fees. */
+export function priceForTarget(
+  target: { pct?: number | null; gbp?: number | null },
+  fees: Fees & { vat: number },
+  cost: number,
+  postAndPack: number,
+): number | null {
+  const f = (fees.fee_pct + fees.payment_pct + fees.ads_pct) / 100;
+  const k = (fees.vat > 0 ? 1 / (1 + fees.vat / 100) : 1) - f;
+  const C = fees.fee_fixed + cost + postAndPack;
+  let R: number | null = null;
+  if (target.pct != null && Number.isFinite(target.pct)) R = k - target.pct / 100 > 0 ? C / (k - target.pct / 100) : null;
+  else if (target.gbp != null && Number.isFinite(target.gbp)) R = k > 0 ? (target.gbp + C) / k : null;
+  if (R == null) return null;
+  return Math.ceil((R - fees.postage_charge) * 100) / 100;
+}

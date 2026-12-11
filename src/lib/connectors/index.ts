@@ -1,3 +1,4 @@
+import { targetPriceFor } from "../profit";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
 import { getListings, getProduct, imagesForChannel } from "../products";
@@ -59,7 +60,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     weightG: p.weight_g,
     ean: p.ean ?? null,
     variants: kids.map((k) => ({
-      sku: accountSku(k.sku, prefix), quantity: bufferedQty(k.stock_qty, accSettings), price: applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
+      sku: accountSku(k.sku, prefix), quantity: bufferedQty(k.stock_qty, accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
       imageUrl: k.image ? `${base}/files/${listingKeyFor(a.channel)}/${k.image}` : null,
     })),
   };

@@ -183,6 +183,22 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   for (const a of targets) ins.run(id, a);
+  // Target margins from "Price and profit on each channel": the channel's price and its target, kept per channel.
+  try {
+    const tp = JSON.parse(String(f.get("target_prices") || "{}")) as Record<string, { price?: number; pct?: string; gbp?: string }>;
+    const upd = db().prepare(`INSERT INTO listing_targets (product_id, account_id, overrides) VALUES (?, ?, ?)
+      ON CONFLICT(product_id, account_id) DO UPDATE SET overrides = excluded.overrides`);
+    const cur = db().prepare(`SELECT overrides FROM listing_targets WHERE product_id = ? AND account_id = ?`);
+    for (const [acc, t] of Object.entries(tp)) {
+      const aid = Number(acc);
+      if (!aid || !targets.includes(aid) || !(t.price && t.price > 0)) continue;
+      const old = (cur.get(id, aid) as { overrides: string | null } | undefined)?.overrides;
+      const o = { ...(old ? JSON.parse(old) : {}), price: t.price.toFixed(2), ...(t.pct ? { target_pct: String(t.pct) } : {}), ...(t.gbp ? { target_gbp: String(t.gbp) } : {}) };
+      upd.run(id, aid, JSON.stringify(o));
+    }
+  } catch {
+    /* no targets */
+  }
   linkUnmatchedItems(id, sku);
   await runAi(id);
   if (!typedSku) {
