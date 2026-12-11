@@ -9,7 +9,7 @@ export function SupplierForm({ s }: { s?: Supplier }) {
     <form action={saveSupplier} className="card stack">
       {s && <input type="hidden" name="id" value={s.id} />}
       <div className="grid2">
-        <label>Business name<input name="name" defaultValue={s?.name} required placeholder="e.g. Socks World Trading Ltd" /><span className="hint">Their company name, as shown on purchase orders and messages.</span></label>
+        <label>Business name<input name="name" defaultValue={s?.name} required autoFocus={!s} placeholder="e.g. Socks World Trading Ltd" /><span className="hint">Their company name, as shown on purchase orders and messages.</span></label>
         <label className="required">
           Shop code for SKUs
           <input name="short_code" defaultValue={s?.short_code ?? ""} placeholder="e.g. SW for Socks World" maxLength={8} style={{ textTransform: "uppercase" }} />
