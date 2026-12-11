@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
+import { ebayKeys } from "@/lib/ebayKeys";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +14,9 @@ const endpoint = (req: NextRequest) =>
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("challenge_code");
-  const token = process.env.EBAY_VERIFICATION_TOKEN;
+  const token = ebayKeys().verify_token;
   if (!code) return NextResponse.json({ ok: true, ready: !!token });
-  if (!token) return NextResponse.json({ error: "EBAY_VERIFICATION_TOKEN is not set" }, { status: 500 });
+  if (!token) return NextResponse.json({ error: "Verification token is not set. Open Settings, eBay keys." }, { status: 500 });
   const challengeResponse = crypto.createHash("sha256").update(code + token + endpoint(req)).digest("hex");
   return NextResponse.json({ challengeResponse });
 }

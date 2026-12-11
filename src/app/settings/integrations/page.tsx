@@ -39,6 +39,7 @@ export default async function ChannelsPage() {
       <div className="spread">
         <h1 style={{ margin: 0 }}><Link href="/settings">Settings</Link> <span className="muted">/</span> Channels and integration</h1>
         <div className="row" style={{ gap: 8 }}>
+          <Link className="button secondary" href="/settings/integrations/ebay">eBay keys</Link>
           <Link className="button secondary" href="/accounts#defaults">Default settings</Link>
           <Link className="button" href="/accounts">＋ Add a new channel</Link>
         </div>

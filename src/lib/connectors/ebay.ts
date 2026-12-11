@@ -3,9 +3,10 @@ import { api, ApiError, carrierFor, readCreds, saveCreds, type PublishInput, typ
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
+import { ebayKeys } from "../ebayKeys";
 
 // eBay Sell APIs (Inventory, Fulfillment, Account, Taxonomy), eBay UK.
-// App keys come from hosting settings: EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RUNAME.
+// App keys: Settings → Channels and integration → eBay keys (stored encrypted), or Railway Variables.
 // Each eBay account signs in once (OAuth); its refresh token is stored encrypted.
 
 const SANDBOX = process.env.EBAY_ENV === "sandbox";
@@ -20,15 +21,16 @@ const SCOPES = [
 ];
 
 export function ebayConfigured() {
-  return !!(process.env.EBAY_CLIENT_ID && process.env.EBAY_CLIENT_SECRET && process.env.EBAY_RUNAME);
+  const k = ebayKeys();
+  return !!(k.client_id && k.client_secret && k.runame);
 }
 
-const basic = () => "Basic " + Buffer.from(`${process.env.EBAY_CLIENT_ID}:${process.env.EBAY_CLIENT_SECRET}`).toString("base64");
+const basic = () => "Basic " + Buffer.from(`${ebayKeys().client_id}:${ebayKeys().client_secret}`).toString("base64");
 
 export function ebayAuthUrl(state: string) {
   const q = new URLSearchParams({
-    client_id: process.env.EBAY_CLIENT_ID!,
-    redirect_uri: process.env.EBAY_RUNAME!,
+    client_id: ebayKeys().client_id,
+    redirect_uri: ebayKeys().runame,
     response_type: "code",
     scope: SCOPES.join(" "),
     state,
@@ -42,7 +44,7 @@ export async function ebayFinishAuth(accountId: number, code: string) {
     {
       method: "POST",
       headers: { authorization: basic(), "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: process.env.EBAY_RUNAME! }).toString(),
+      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: ebayKeys().runame }).toString(),
     },
   );
   saveCreds(accountId, {
@@ -431,4 +433,16 @@ export async function ebayFillOrderImages(accountId: number, max = 40) {
     if (url) n++;
   }
   return n;
+}
+
+/** Checks the App ID and Cert ID with eBay (an application token; no seller sign-in needed). */
+export async function ebayTestKeys(): Promise<string> {
+  const k = ebayKeys();
+  if (!k.client_id || !k.client_secret) throw new Error("Enter the App ID and Cert ID first.");
+  await api<{ access_token: string }>(`${API}/identity/v1/oauth2/token`, {
+    method: "POST",
+    headers: { authorization: basic(), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "client_credentials", scope: "https://api.ebay.com/oauth/api_scope" }).toString(),
+  });
+  return SANDBOX ? "Sandbox keys work." : "Production keys work.";
 }

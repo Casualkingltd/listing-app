@@ -17,7 +17,7 @@ import { shapeOf } from "@/lib/channels";
 export const dynamic = "force-dynamic";
 
 const KEY_NAMES: Record<string, string> = {
-  ebay: "EBAY_CLIENT_ID, EBAY_CLIENT_SECRET and EBAY_RUNAME",
+  ebay: "the eBay keys (Settings → Channels and integration → eBay keys)",
   etsy: "ETSY_API_KEY and ETSY_SHARED_SECRET",
   amazon: "AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET and AMAZON_APP_ID",
   tiktok: "TIKTOK_APP_KEY, TIKTOK_APP_SECRET and TIKTOK_SERVICE_ID",
@@ -52,7 +52,11 @@ export default async function AccountSettingsPage({
         {!direct && <p className="muted">There is no direct connection for {marketplaceLabel(a.channel)} yet. Use Export to download a file for it, and import its orders on the Orders page.</p>}
         {direct && !keys && (
           <p className="muted">
-            The app keys for {marketplaceLabel(a.channel)} are not set up yet. Add {KEY_NAMES[a.channel]} in your hosting settings, restart the app, and a Connect button will show here.
+            {a.channel === "ebay" ? (
+              <>The eBay keys are not set up yet. Enter them on <a href="/settings/integrations/ebay">eBay keys</a> and a Connect button will show here.</>
+            ) : (
+              <>The app keys for {marketplaceLabel(a.channel)} are not set up yet. Add {KEY_NAMES[a.channel]} in your hosting settings, restart the app, and a Connect button will show here.</>
+            )}
           </p>
         )}
         {direct && keys && (
