@@ -2,19 +2,21 @@ import type { Supplier } from "@/lib/db";
 import { saveSupplier } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { listTemplates } from "@/lib/purchasing";
+import { db } from "@/lib/db";
+import { initials } from "@/lib/skus";
+import { NameAndCode } from "./NameAndCode";
 
 export function SupplierForm({ s }: { s?: Supplier }) {
   const templates = listTemplates();
+  // Codes other suppliers use (saved code, or their initials), so a new one does not repeat them.
+  const taken = (db().prepare(`SELECT id, name, short_code FROM suppliers`).all() as { id: number; name: string; short_code: string | null }[])
+    .filter((x) => x.id !== s?.id)
+    .map((x) => (x.short_code?.trim() || initials(x.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8));
   return (
     <form action={saveSupplier} className="card stack">
       {s && <input type="hidden" name="id" value={s.id} />}
       <div className="grid2">
-        <label>Business name<input name="name" defaultValue={s?.name} required autoFocus={!s} placeholder="e.g. Socks World Trading Ltd" /><span className="hint">Their company name, as shown on purchase orders and messages.</span></label>
-        <label className="required">
-          Shop code for SKUs
-          <input name="short_code" defaultValue={s?.short_code ?? ""} placeholder="e.g. SW for Socks World" maxLength={8} style={{ textTransform: "uppercase" }} />
-          <span className="hint">Every SKU for this supplier starts with it, e.g. SOCKS WORLDS → SW, so SW-Hoodie-BLK-S. Left empty, the name&apos;s initials are used. Existing products keep their SKUs.</span>
-        </label>
+        <NameAndCode name={s?.name} code={s?.short_code ?? ""} isNew={!s} taken={taken} />
         <label>Contact person<input name="contact_name" defaultValue={s?.contact_name ?? ""} /></label>
         <label>Email for purchase orders<input type="email" name="email" defaultValue={s?.email ?? ""} /></label>
         <label>Phone<input name="phone" defaultValue={s?.phone ?? ""} /></label>
