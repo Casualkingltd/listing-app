@@ -14,7 +14,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   const q = (sp.q ?? "").trim().toLowerCase();
   const all = listSuppliers();
   const suppliers = q
-    ? all.filter((s) => [code(s), s.name, s.business_name, s.contact_name, s.email, s.phone, s.whatsapp, s.address, s.webstore_url].some((v) => (v ?? "").toLowerCase().includes(q)))
+    ? all.filter((s) => [code(s), s.name, s.contact_name, s.email, s.phone, s.whatsapp, s.address, s.webstore_url].some((v) => (v ?? "").toLowerCase().includes(q)))
     : all;
   const counts = Object.fromEntries(
     (db().prepare(`SELECT supplier_id, COUNT(*) n FROM products WHERE supplier_id IS NOT NULL GROUP BY supplier_id`).all() as { supplier_id: number; n: number }[]).map((r) => [r.supplier_id, r.n]),
@@ -44,13 +44,13 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
         <div className="sup-wrap">
           <table className="sup-table">
             <thead>
-              <tr><th>Code</th><th>Supplier</th><th>Contact person</th><th>Phone</th><th>WhatsApp</th><th>Email</th><th>Address</th><th>Website</th><th>Sends orders</th><th>Products</th></tr>
+              <tr><th>Code</th><th>Business name</th><th>Contact person</th><th>Phone</th><th>WhatsApp</th><th>Email</th><th>Address</th><th>Website</th><th>Sends orders</th><th>Products</th></tr>
             </thead>
             <tbody>
               {suppliers.map((s) => (
                 <tr key={s.id}>
                   <td><span className="sup-code" title={s.short_code ? "Shop code" : "No code saved: initials used"}>{code(s)}</span></td>
-                  <td><Link href={`/suppliers/${s.id}`}><strong>{s.name}</strong></Link>{s.business_name && <div className="hint">{s.business_name}</div>}</td>
+                  <td><Link href={`/suppliers/${s.id}`}><strong>{s.name}</strong></Link></td>
                   <td>{s.contact_name || <span className="muted">-</span>}</td>
                   <td>{s.phone ? <a href={`tel:${s.phone.replace(/\s/g, "")}`}>{s.phone}</a> : <span className="muted">-</span>}</td>
                   <td>{s.whatsapp ? <a href={`https://wa.me/${s.whatsapp.replace(/[^0-9]/g, "")}`} target="_blank" rel="noreferrer">{s.whatsapp}</a> : <span className="muted">-</span>}</td>

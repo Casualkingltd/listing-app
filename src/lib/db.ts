@@ -431,6 +431,9 @@ const MIGRATIONS: string[] = [
    UPDATE shipping_accounts SET columns = replace(columns, ' = units_sku', ' = lf_no' || char(10) || 'Reference 2 = units_sku') WHERE columns LIKE '%= units_sku%' AND columns NOT LIKE '%Reference 2 =%';`,
   // Supplier's registered business name (separate from the short trading name).
   `ALTER TABLE suppliers ADD COLUMN business_name TEXT;`,
+  // One name per supplier: the business name. Where one was typed, it becomes the supplier's name.
+  `UPDATE suppliers SET name = trim(business_name) WHERE business_name IS NOT NULL AND trim(business_name) != '';
+   UPDATE suppliers SET business_name = NULL;`,
 ];
 
 function migrate(db: Database.Database) {
