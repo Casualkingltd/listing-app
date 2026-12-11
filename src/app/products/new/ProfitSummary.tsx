@@ -92,6 +92,31 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   const band = bandFor(v.weight ?? 0, v.dims, postage);
   const post = postage[band.key];
   const pack = postage.packaging_cost;
+  const empty: Target = { pct: "", gbp: "", last: "pct" };
+  // The target in use for an account, and the price it needs.
+  const wantFor = (a: SummaryAccount) => {
+    const t = targets[a.id] ?? empty;
+    const tp = t.pct.trim() === "" ? null : Number(t.pct);
+    const tg = t.gbp.trim() === "" ? null : Number(t.gbp);
+    const want =
+      v.cost == null ? null : t.last === "pct" && tp != null && Number.isFinite(tp) ? priceFor({ pct: tp }, a, v.cost, post, pack) : t.last === "gbp" && tg != null && Number.isFinite(tg) ? priceFor({ gbp: tg }, a, v.cost, post, pack) : null;
+    return { t, want, hasTarget: (t.last === "pct" ? tp : tg) != null };
+  };
+  // "All channels": typing here sets every channel's target; each channel can then be changed on its own.
+  const all = targets[0] ?? empty;
+  const setAll = (t: Target) => {
+    const next: Record<number, Target> = { ...targets, 0: t };
+    for (const a of accounts) next[a.id] = { ...t };
+    setTargets(next);
+    try {
+      localStorage.setItem(TKEY, JSON.stringify(next));
+    } catch {}
+  };
+  const bases = accounts.map((a) => {
+    const w = wantFor(a).want;
+    return w == null ? null : baseFor(w, a.markup);
+  }).filter((x): x is number => x != null);
+  const highest = bases.length ? Math.max(...bases) : null;
   return (
     <div className="stack">
       {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price to see the profit on every channel, or set a target margin and press Use. Weight and size below set the postage band.</p>}
@@ -102,20 +127,25 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
         <table className="profit-table">
           <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th><th>Price for target</th></tr></thead>
           <tbody>
+            <tr className="tgt-all">
+              <td colSpan={8}><strong>All channels</strong> <span className="hint">Type a target here to set it for every channel. You can still change any channel below.</span></td>
+              <td><input className="tgt" inputMode="decimal" aria-label="Target margin % for all channels" value={all.last === "pct" ? all.pct : ""} placeholder="%" onChange={(e) => setAll({ pct: e.target.value, gbp: "", last: "pct" })} /></td>
+              <td><input className="tgt" inputMode="decimal" aria-label="Target margin £ for all channels" value={all.last === "gbp" ? all.gbp : ""} placeholder="£" onChange={(e) => setAll({ pct: "", gbp: e.target.value, last: "gbp" })} /></td>
+              <td>
+                {highest != null && (
+                  <button type="button" className="secondary tgt-use" title="Set the selling price so every channel reaches at least its target" onClick={() => usePrice(highest)}>Use for all</button>
+                )}
+              </td>
+            </tr>
             {accounts.map((a) => {
               const price = v.price == null ? null : markupPrice(v.price, a.markup);
               const l = price == null ? null : calcProfit({ price, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
               const tag = l?.margin == null ? "" : l.margin >= 20 ? "good" : l.margin >= 10 ? "ok" : "thin";
-              const t = targets[a.id] ?? { pct: "", gbp: "", last: "pct" as const };
-              const tp = t.pct.trim() === "" ? null : Number(t.pct);
-              const tg = t.gbp.trim() === "" ? null : Number(t.gbp);
-              const want =
-                v.cost == null ? null : t.last === "pct" && tp != null && Number.isFinite(tp) ? priceFor({ pct: tp }, a, v.cost, post, pack) : t.last === "gbp" && tg != null && Number.isFinite(tg) ? priceFor({ gbp: tg }, a, v.cost, post, pack) : null;
+              const { t, want, hasTarget } = wantFor(a);
               // The other box shows what that price gives.
               const at = want == null || v.cost == null ? null : calcProfit({ price: want, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
               const pctShown = t.last === "pct" ? t.pct : at?.margin != null ? String(at.margin) : "";
               const gbpShown = t.last === "gbp" ? t.gbp : at?.profit != null ? at.profit.toFixed(2) : "";
-              const hasTarget = (t.last === "pct" ? tp : tg) != null;
               return (
                 <tr key={a.id}>
                   <td>{a.label}</td>

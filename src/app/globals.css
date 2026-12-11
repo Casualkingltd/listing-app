@@ -569,3 +569,4 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 /* Target margin boxes in the profit table */
 .profit-table input.tgt { width: 72px; padding: 4px 6px; font-size: 13px; }
 .profit-table .tgt-use { padding: 3px 8px; font-size: 12px; }
+.profit-table tr.tgt-all td { background: #f5f7ff; }
