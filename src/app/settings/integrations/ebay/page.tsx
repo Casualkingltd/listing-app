@@ -73,21 +73,24 @@ export default async function EbayKeysPage({ searchParams }: { searchParams: Pro
         <div className="grid2">
           <label>
             App ID (Client ID)
-            <input name="client_id" defaultValue={env.has("client_id") ? "" : k.client_id} placeholder={env.has("client_id") ? "Set in Railway Variables" : "e.g. StyleFir-ListFlow-PRD-…"} disabled={env.has("client_id")} autoComplete="off" />
+            <input name="client_id" defaultValue={env.has("client_id") ? "" : k.client_id} placeholder="e.g. StyleFir-ListFlow-PRD-…" autoComplete="off" />
           </label>
           <label>
             Dev ID
-            <input name="dev_id" defaultValue={env.has("dev_id") ? "" : k.dev_id} placeholder={env.has("dev_id") ? "Set in Railway Variables" : "optional"} disabled={env.has("dev_id")} autoComplete="off" />
+            <input name="dev_id" defaultValue={env.has("dev_id") ? "" : k.dev_id} placeholder="optional" autoComplete="off" />
           </label>
           <label>
             Cert ID (Client Secret)
-            <input type="password" name="client_secret" placeholder={env.has("client_secret") ? "Set in Railway Variables" : k.client_secret ? `Saved (${mask(k.client_secret).replace(/^.{6}/, "••••••")}). Leave blank to keep it.` : "PRD-…"} disabled={env.has("client_secret")} autoComplete="new-password" />
+            <input type="password" name="client_secret" placeholder={k.client_secret && !env.has("client_secret") ? `Saved (${mask(k.client_secret).replace(/^.{6}/, "••••••")}). Leave blank to keep it.` : "PRD-…"} autoComplete="new-password" />
           </label>
           <label>
             RuName
-            <input name="runame" defaultValue={env.has("runame") ? "" : k.runame} placeholder={env.has("runame") ? "Set in Railway Variables" : "from Step 3"} disabled={env.has("runame")} autoComplete="off" />
+            <input name="runame" defaultValue={env.has("runame") ? "" : k.runame} placeholder="from Step 3" autoComplete="off" />
           </label>
         </div>
+        {env.size > 0 && [...env].some((x) => x !== "verify_token") && (
+          <p className="hint" style={{ margin: 0 }}>Older keys are set in Railway. Whatever you type here is used instead of them.</p>
+        )}
         <div className="row">
           <SubmitButton pending="Saving and checking with eBay...">Save and test</SubmitButton>
         </div>

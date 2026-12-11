@@ -3,8 +3,9 @@ import { db } from "./db";
 import { decrypt, encrypt } from "./secrets";
 
 // The eBay developer keyset (Production). Entered on Settings → Channels and integration → eBay keys
-// and stored encrypted, or set as Railway Variables (EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RUNAME,
-// EBAY_DEV_ID, EBAY_VERIFICATION_TOKEN), which win when present.
+// and stored encrypted. Keys typed in the app win; Railway Variables (EBAY_CLIENT_ID, EBAY_CLIENT_SECRET,
+// EBAY_RUNAME, EBAY_DEV_ID) are only a fallback. The verification token prefers EBAY_VERIFICATION_TOKEN,
+// since that is the one already registered with eBay when it is set.
 export type EbayKeys = { client_id: string; client_secret: string; runame: string; dev_id: string; verify_token: string };
 
 const KEY = "ebay_keys";
@@ -27,14 +28,15 @@ export function ebayKeys(): EbayKeys & { fromEnv: string[] } {
     dev_id: process.env.EBAY_DEV_ID,
     verify_token: process.env.EBAY_VERIFICATION_TOKEN,
   };
-  const pick = (k: keyof EbayKeys) => (env[k]?.trim() || s[k] || "").trim();
+  const pick = (k: keyof EbayKeys) => (k === "verify_token" ? env[k]?.trim() || s[k] || "" : s[k] || env[k]?.trim() || "").trim();
   return {
     client_id: pick("client_id"),
     client_secret: pick("client_secret"),
     runame: pick("runame"),
     dev_id: pick("dev_id"),
     verify_token: pick("verify_token"),
-    fromEnv: (Object.keys(env) as (keyof EbayKeys)[]).filter((k) => env[k]?.trim()),
+    // Fields whose value in use comes from Railway (nothing saved in the app).
+    fromEnv: (Object.keys(env) as (keyof EbayKeys)[]).filter((k) => env[k]?.trim() && (k === "verify_token" || !s[k])),
   };
 }
 
