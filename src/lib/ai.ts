@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { aiKey } from "./aiKey";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { GenerationSchema, type Generation } from "./channels";
 import { imageForAi } from "./images";
@@ -38,10 +39,7 @@ export type GenerateInput = {
 };
 
 export async function generateListings(input: GenerateInput): Promise<Generation> {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    throw new Error("The AI key is missing. Add ANTHROPIC_API_KEY in your hosting settings.");
-  }
-  const client = new Anthropic();
+  const client = new Anthropic({ apiKey: aiKey() });
 
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   for (const name of input.images.slice(0, MAX_IMAGES)) {

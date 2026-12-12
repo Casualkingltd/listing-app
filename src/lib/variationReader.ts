@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { aiKey } from "./aiKey";
 import { z } from "zod";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 
@@ -25,8 +26,7 @@ export const VariationSchema = z.object({
 export type VariationRead = z.infer<typeof VariationSchema>;
 
 export async function readVariations(input: { images: { data: string; type: string }[]; pageText?: string | null; url?: string | null }): Promise<VariationRead> {
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("The AI key is missing. Add ANTHROPIC_API_KEY in your hosting settings.");
-  const client = new Anthropic();
+  const client = new Anthropic({ apiKey: aiKey() });
   const content: Anthropic.Beta.BetaContentBlockParam[] = input.images.slice(0, 6).map((i) => ({
     type: "image" as const,
     source: { type: "base64" as const, media_type: i.type as "image/jpeg", data: i.data },
