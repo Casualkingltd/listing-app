@@ -15,7 +15,7 @@ export const VariationSchema = z.object({
     .array(
       z.object({
         values: z.array(z.object({ name: z.string(), value: z.string() })).describe("One entry per option, e.g. Colour: Black, Size: 5-6 Years"),
-        supplier_sku: z.string().nullable().describe("The supplier's own SKU or code for exactly this variation, copied as written. Null if not shown"),
+        supplier_sku: z.string().nullable().describe("The value shown next to the word 'SKU' (or 'SKU:', 'Sku', 'SKU code') for exactly this variation, copied character for character: same letters, digits, dashes, spaces and case. Never build, guess or tidy it, and never use a barcode, EAN, model or style number instead. Null if no SKU label is shown for it"),
         price_gbp: z.number().nullable().describe("Price for this variation if shown, in GBP"),
         in_stock: z.boolean().nullable(),
       }),
@@ -36,7 +36,8 @@ export async function readVariations(input: { images: { data: string; type: stri
     text: [
       "Read the product variations from the supplier's page and/or the screenshots above.",
       "List every option (colour, size, pack size...) with all its values, and every combination with the supplier's own SKU/code for it if shown. Copy SKUs exactly as written; never invent one.",
-      "Screenshots often show colour swatches or names, a size list or size chart, and a code/SKU per item: read the colour names, every size and each SKU from them, and the price for each if shown.",
+      "Screenshots often show colour swatches or names, a size list or size chart, and a SKU per item: read the colour names, every size and each SKU from them, and the price for each if shown.",
+      "SKU rule: take supplier_sku ONLY from text labelled with the word SKU, copied exactly as printed, character for character. Do not make one up from the colour/size, do not reuse one variation's SKU for another, and do not use barcodes, EANs, item numbers or style codes. If a variation has no SKU label, leave it null and say so in notes.",
       input.url ? `Page link: ${input.url}` : null,
       input.pageText ? `PAGE TEXT:\n${input.pageText.slice(0, 60000)}` : null,
     ]
