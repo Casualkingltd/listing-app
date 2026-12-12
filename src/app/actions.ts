@@ -331,14 +331,15 @@ export async function saveSupplier(f: FormData) {
   const ful = f.get("fulfilment") === "delivery" ? "delivery" : "collection";
   const code = (str(f, "short_code") || initials(name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || null;
   const vals = [name, str(f, "contact_name"), str(f, "email"), str(f, "phone"), str(f, "address"), cutoff, str(f, "notes"), num(f, "template_id"), mode,
-    code, str(f, "whatsapp"), via, str(f, "webstore_url"), ful];
+    code, str(f, "whatsapp"), via, str(f, "webstore_url"), ful,
+    ["list", "shopify", "quick", "custom"].includes(String(f.get("basket_mode"))) ? String(f.get("basket_mode")) : "list", str(f, "basket_url")];
   if (id) {
     db()
-      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=?, short_code=?, whatsapp=?, send_via=?, webstore_url=?, fulfilment=? WHERE id=?`)
+      .prepare(`UPDATE suppliers SET name=?, contact_name=?, email=?, phone=?, address=?, cutoff_time=?, notes=?, template_id=?, order_mode=?, short_code=?, whatsapp=?, send_via=?, webstore_url=?, fulfilment=?, basket_mode=?, basket_url=? WHERE id=?`)
       .run(...vals, id);
   } else {
     db()
-      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode, short_code, whatsapp, send_via, webstore_url, fulfilment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .prepare(`INSERT INTO suppliers (name, contact_name, email, phone, address, cutoff_time, notes, template_id, order_mode, short_code, whatsapp, send_via, webstore_url, fulfilment, basket_mode, basket_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(...vals);
   }
   redirect("/suppliers");

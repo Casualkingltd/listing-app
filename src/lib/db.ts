@@ -434,6 +434,9 @@ const MIGRATIONS: string[] = [
   // One name per supplier: the business name. Where one was typed, it becomes the supplier's name.
   `UPDATE suppliers SET name = trim(business_name) WHERE business_name IS NOT NULL AND trim(business_name) != '';
    UPDATE suppliers SET business_name = NULL;`,
+  // How ListFlow fills a supplier's basket on their website: list (copy), shopify, quick (CSV upload) or custom link.
+  `ALTER TABLE suppliers ADD COLUMN basket_mode TEXT NOT NULL DEFAULT 'list';
+   ALTER TABLE suppliers ADD COLUMN basket_url TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -471,6 +474,8 @@ export type Supplier = {
   whatsapp: string | null;
   send_via: string; // email | whatsapp | both | webstore
   webstore_url: string | null;
+  basket_mode: string;
+  basket_url: string | null;
   fulfilment: string; // collection | delivery
 };
 

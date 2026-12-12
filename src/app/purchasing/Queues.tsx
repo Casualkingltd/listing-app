@@ -1,3 +1,4 @@
+import { BasketButtons } from "./BasketButtons";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { getPO, poQueues, renderTemplate, sendsByEmail, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
@@ -89,7 +90,7 @@ export function Queues() {
                     <td>{p.supplier_name}</td>
                     <td><pre className="mini-list">{list}</pre></td>
                     <td className="row">
-                      {p.webstore_url ? <a className="button" href={p.webstore_url} target="_blank" rel="noreferrer">Open website</a> : <Link className="button secondary" href={`/suppliers/${p.supplier_id}`}>Add website link</Link>}
+                      <BasketButtons po={po} />
                       <CopyButton text={list}>Copy list</CopyButton>
                       <Mark id={p.id} what="paid">Mark as paid</Mark>
                     </td>

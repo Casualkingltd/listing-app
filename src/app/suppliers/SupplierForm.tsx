@@ -38,7 +38,24 @@ export function SupplierForm({ s }: { s?: Supplier }) {
         <label>
           Their website (for ordering)
           <input type="url" name="webstore_url" defaultValue={s?.webstore_url ?? ""} placeholder="https://..." />
-          <span className="hint">The app does not store your login. It opens the site with the order list ready.</span>
+          <span className="hint">Sign in to it once in your own browser and let the browser remember the password. ListFlow never needs it.</span>
+        </label>
+        <label>
+          Filling the basket on their website
+          <select name="basket_mode" defaultValue={s?.basket_mode ?? "list"}>
+            <option value="list">Open the website and copy the order list</option>
+            <option value="shopify">Shopify shop: fill the basket in one click</option>
+            <option value="quick">Quick order page: upload or paste a list (CSV)</option>
+            <option value="custom">Their own basket link</option>
+          </select>
+          <span className="hint">
+            Shopify: put the shop&apos;s variant ID in each product&apos;s Supplier&apos;s code. Quick order: put that page&apos;s address below.
+            Own link: use {"{items}"} for code:qty,code:qty or {"{code}"} and {"{qty}"} for one item.
+          </span>
+        </label>
+        <label>
+          Quick order page or basket link
+          <input name="basket_url" defaultValue={s?.basket_url ?? ""} placeholder="e.g. https://trade.example.com/quick-order" />
         </label>
         <label>
           Collection or delivery

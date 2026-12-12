@@ -1,3 +1,4 @@
+import { BasketButtons } from "../BasketButtons";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
@@ -55,7 +56,7 @@ export default async function POPage({ params, searchParams }: { params: Promise
           </form>
           {po.send_via === "webstore" && (
             <>
-              {po.webstore_url && <a className="button secondary" href={po.webstore_url} target="_blank" rel="noreferrer">Open their website</a>}
+              <BasketButtons po={po} />
               <form action={markPOAction}>
                 <input type="hidden" name="id" value={po.id} />
                 <input type="hidden" name="what" value={po.paid_at ? "unpaid" : "paid"} />

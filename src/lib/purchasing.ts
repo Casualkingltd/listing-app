@@ -86,6 +86,8 @@ export type PO = {
   supplier_phone: string | null;
   send_via: string;
   webstore_url: string | null;
+  basket_mode: string | null;
+  basket_url: string | null;
   fulfilment: string;
   whatsapp_sent_at: string | null;
   paid_at: string | null;
@@ -96,7 +98,7 @@ export type POLine = { id: number; product_id: number | null; sku: string; suppl
 export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   const po = db()
     .prepare(
-      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url FROM purchase_orders po
+      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url, s.basket_mode, s.basket_url FROM purchase_orders po
        JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`,
     )
     .get(id) as PO | undefined;
@@ -108,7 +110,7 @@ export function getPO(id: number): (PO & { lines: POLine[] }) | null {
 export function listPOs(limit = 100): (PO & { line_count: number; units: number })[] {
   return db()
     .prepare(
-      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url,
+      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url, s.basket_mode, s.basket_url,
          (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id) AS line_count,
          (SELECT COALESCE(SUM(qty), 0) FROM po_lines WHERE po_id = po.id) AS units
        FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
@@ -305,4 +307,41 @@ export async function autoSend(id: number): Promise<"emailed" | "waiting" | "fai
   } catch {
     return "failed";
   }
+}
+
+/** The supplier's basket on their website, filled with this PO, where the site allows it.
+ *  The link opens in the seller's own browser, where they are already signed in: ListFlow never needs the password.
+ *  shopify: {site}/cart/{variant}:{qty},…  (supplier code = the Shopify variant ID)
+ *  custom:  a link with {items}, each item as {code}:{qty} joined by commas, or with {code}/{qty} for one item.
+ *  quick:   opens their quick-order page; the CSV (code,qty) is downloaded to upload or paste there. */
+export function basketFor(po: PO & { lines: POLine[] }): { href: string | null; csv: boolean; missing: string[]; mode: string } {
+  const mode = po.basket_mode || "list";
+  const site = (po.webstore_url || "").replace(/\/+$/, "");
+  const lines = po.lines.filter((l) => l.qty > 0);
+  const missing = lines.filter((l) => !l.supplier_sku?.trim()).map((l) => l.sku);
+  const items = lines.filter((l) => l.supplier_sku?.trim()).map((l) => ({ code: encodeURIComponent(l.supplier_sku!.trim()), qty: l.qty }));
+  if (mode === "shopify" && site) {
+    let origin = site;
+    try {
+      origin = new URL(site).origin;
+    } catch {}
+    return { href: items.length ? `${origin}/cart/${items.map((i) => `${i.code}:${i.qty}`).join(",")}` : null, csv: false, missing, mode };
+  }
+  if (mode === "custom" && po.basket_url) {
+    const t = po.basket_url;
+    const href = t.includes("{items}")
+      ? t.replace("{items}", items.map((i) => `${i.code}:${i.qty}`).join(","))
+      : items.length === 1
+        ? t.replace("{code}", items[0].code).replace("{qty}", String(items[0].qty))
+        : null;
+    return { href: items.length ? href : null, csv: !t.includes("{items}") && items.length > 1, missing, mode };
+  }
+  if (mode === "quick") return { href: po.basket_url || site || null, csv: true, missing, mode };
+  return { href: site || null, csv: false, missing, mode: "list" };
+}
+
+/** Code,quantity rows for a supplier's quick-order upload. */
+export function basketCsv(po: PO & { lines: POLine[] }): string {
+  const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  return ["code,quantity", ...po.lines.filter((l) => l.qty > 0).map((l) => `${q(l.supplier_sku || l.sku)},${l.qty}`)].join("\n") + "\n";
 }
