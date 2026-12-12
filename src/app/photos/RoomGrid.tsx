@@ -19,11 +19,11 @@ export function RoomGrid({ photos, groups, here }: { photos: { id: number; file:
         </label>
         <select name="target" defaultValue={groups.find((g) => String(g.id) !== here)?.id ?? "none"} style={{ width: 220 }}>
           {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          <option value="none">Not in a group</option>
+          <option value="none">Not in a folder</option>
         </select>
         <input type="hidden" name="op" defaultValue="move" ref={opRef} />
-        <button className="secondary" onClick={() => setOp("move")}>Move to group</button>
-        <button className="secondary" onClick={() => setOp("copy")}>Copy to group</button>
+        <button className="secondary" onClick={() => setOp("move")}>Move to folder</button>
+        <button className="secondary" onClick={() => setOp("copy")}>Copy to folder</button>
         <button className="danger-outline" onClick={(e) => { setOp("delete"); if (sel.size && !window.confirm(`Delete ${sel.size} photo(s)?`)) e.preventDefault(); }}>Delete</button>
         <span className="hint">{sel.size} ticked</span>
       </div>

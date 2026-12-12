@@ -437,6 +437,8 @@ const MIGRATIONS: string[] = [
   // How ListFlow fills a supplier's basket on their website: list (copy), shopify, quick (CSV upload) or custom link.
   `ALTER TABLE suppliers ADD COLUMN basket_mode TEXT NOT NULL DEFAULT 'list';
    ALTER TABLE suppliers ADD COLUMN basket_url TEXT;`,
+  // Photo room folders belong to a supplier (shop), each folder holding one item's photos.
+  `ALTER TABLE photo_groups ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;`,
 ];
 
 function migrate(db: Database.Database) {

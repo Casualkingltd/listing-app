@@ -570,3 +570,11 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .profit-table input.tgt { width: 72px; padding: 4px 6px; font-size: 13px; }
 .profit-table .tgt-use { padding: 3px 8px; font-size: 12px; }
 .profit-table tr.tgt-all td { background: #f5f7ff; }
+/* Photo room: supplier folders with item folders inside */
+.room-shop > summary { list-style: none; display: grid; grid-template-columns: 16px 1fr auto; gap: 6px; align-items: center; padding: 6px 4px; cursor: pointer; font-weight: 600; border-radius: 8px; }
+.room-shop > summary::-webkit-details-marker { display: none; }
+.room-shop > summary:hover { background: #f5f7fb; }
+.room-shop .room-folder { transition: transform .15s; color: var(--muted, #667085); }
+.room-shop[open] .room-folder { transform: rotate(90deg); }
+.room-items { margin-left: 14px; padding-left: 8px; border-left: 2px solid #eef0f4; display: flex; flex-direction: column; gap: 2px; }
+.room-add { padding: 4px 6px; }

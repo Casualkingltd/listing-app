@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/users";
 import { saveImage } from "@/lib/images";
-import { addGroup, addRoomPhoto, copyPhotos, deleteGroup, deletePhotos, movePhotos, renameGroup } from "@/lib/photoRoom";
+import { setGroupSupplier, addGroup, addRoomPhoto, copyPhotos, deleteGroup, deletePhotos, movePhotos, renameGroup } from "@/lib/photoRoom";
 
 const enc = encodeURIComponent;
 const ids = (f: FormData) => f.getAll("photo_ids").map(Number).filter(Boolean);
@@ -15,7 +15,7 @@ export async function addGroupAction(f: FormData) {
   await requireUser();
   const name = String(f.get("name") ?? "").trim();
   if (!name) back("none", "Give the group a name.");
-  const id = addGroup(name);
+  const id = addGroup(name, Number(f.get("supplier_id")) || null);
   back(String(id));
 }
 
@@ -24,7 +24,8 @@ export async function renameGroupAction(f: FormData) {
   const id = Number(f.get("id"));
   const name = String(f.get("name") ?? "").trim();
   if (id && name) renameGroup(id, name);
-  back(String(id), "Renamed.");
+  if (id && f.has("supplier_id")) setGroupSupplier(id, Number(f.get("supplier_id")) || null);
+  back(String(id), "Saved.");
 }
 
 export async function deleteGroupAction(f: FormData) {

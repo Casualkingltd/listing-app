@@ -28,7 +28,7 @@ export function RoomUpload({ groupId }: { groupId: string }) {
         onClick={() => input.current?.click()}
       >
         <strong>{busy ? "Uploading..." : "Drag a batch of photos here"}</strong>
-        <span className="hint">or click to choose them. They go into this group.</span>
+        <span className="hint">or click to choose them. They go into this folder.</span>
       </div>
     </form>
   );

@@ -6,14 +6,15 @@ import { imagePath } from "./images";
 // Photo room: photos uploaded in batches into named groups, then used on listings.
 // A photo used on a product is copied, so tidying the room never breaks a listing.
 
-export type PhotoGroup = { id: number; name: string; count: number; cover: string | null };
+export type PhotoGroup = { id: number; name: string; count: number; cover: string | null; supplier_id: number | null; supplier_name: string | null };
 export type RoomPhoto = { id: number; group_id: number | null; file: string; original_name: string | null; created_at: string };
 
 export function listGroups(): PhotoGroup[] {
   return db()
     .prepare(
-      `SELECT g.id, g.name, COUNT(r.id) AS count, (SELECT file FROM room_photos x WHERE x.group_id = g.id ORDER BY x.id DESC LIMIT 1) AS cover
-       FROM photo_groups g LEFT JOIN room_photos r ON r.group_id = g.id GROUP BY g.id ORDER BY g.created_at DESC, g.id DESC`,
+      `SELECT g.id, g.name, g.supplier_id, s.name AS supplier_name, COUNT(r.id) AS count, (SELECT file FROM room_photos x WHERE x.group_id = g.id ORDER BY x.id DESC LIMIT 1) AS cover
+       FROM photo_groups g LEFT JOIN room_photos r ON r.group_id = g.id LEFT JOIN suppliers s ON s.id = g.supplier_id
+       GROUP BY g.id ORDER BY s.name IS NULL, s.name COLLATE NOCASE, g.name COLLATE NOCASE`,
     )
     .all() as PhotoGroup[];
 }
@@ -30,13 +31,16 @@ export function listRoomPhotos(groupId: number | null): RoomPhoto[] {
 
 /** Every group with its photos, for the picker on Add product. */
 export function roomForPicker() {
-  const groups = listGroups().filter((g) => g.count > 0).map((g) => ({ id: g.id, name: g.name, photos: listRoomPhotos(g.id).map((p) => ({ id: p.id, file: p.file })) }));
+  const groups = listGroups().filter((g) => g.count > 0).map((g) => ({ id: g.id, name: g.supplier_name ? `${g.supplier_name} / ${g.name}` : g.name, supplier_id: g.supplier_id, photos: listRoomPhotos(g.id).map((p) => ({ id: p.id, file: p.file })) }));
   const loose = listRoomPhotos(null).map((p) => ({ id: p.id, file: p.file }));
   return loose.length ? [...groups, { id: 0, name: "Not in a group", photos: loose }] : groups;
 }
 
-export function addGroup(name: string) {
-  return Number(db().prepare(`INSERT INTO photo_groups (name) VALUES (?)`).run(name.trim()).lastInsertRowid);
+export function addGroup(name: string, supplierId: number | null = null) {
+  return Number(db().prepare(`INSERT INTO photo_groups (name, supplier_id) VALUES (?, ?)`).run(name.trim(), supplierId).lastInsertRowid);
+}
+export function setGroupSupplier(id: number, supplierId: number | null) {
+  db().prepare(`UPDATE photo_groups SET supplier_id = ? WHERE id = ?`).run(supplierId, id);
 }
 export function renameGroup(id: number, name: string) {
   db().prepare(`UPDATE photo_groups SET name = ? WHERE id = ?`).run(name.trim(), id);
