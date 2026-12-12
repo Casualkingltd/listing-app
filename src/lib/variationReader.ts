@@ -36,6 +36,7 @@ export async function readVariations(input: { images: { data: string; type: stri
     text: [
       "Read the product variations from the supplier's page and/or the screenshots above.",
       "List every option (colour, size, pack size...) with all its values, and every combination with the supplier's own SKU/code for it if shown. Copy SKUs exactly as written; never invent one.",
+      "Screenshots often show colour swatches or names, a size list or size chart, and a code/SKU per item: read the colour names, every size and each SKU from them, and the price for each if shown.",
       input.url ? `Page link: ${input.url}` : null,
       input.pageText ? `PAGE TEXT:\n${input.pageText.slice(0, 60000)}` : null,
     ]

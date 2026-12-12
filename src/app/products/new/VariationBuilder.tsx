@@ -1,4 +1,5 @@
 "use client";
+import type { RoomGroup } from "@/components/PhotoDrop";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { VARIATION_TYPES } from "@/lib/basics";
 import { variantSku } from "@/lib/skuParts";
@@ -13,7 +14,7 @@ const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolea
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 /** Variations are finished here, before anything else: typed in, or read by the AI from the link or a screenshot. */
-export function VariationBuilder({ code, supplierId, sellPrice }: { code: string; supplierId: string; sellPrice: string }) {
+export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { code: string; supplierId: string; sellPrice: string; room?: (RoomGroup & { supplier_id?: number | null })[] }) {
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
   const [otherName, setOtherName] = useState("");
@@ -21,6 +22,12 @@ export function VariationBuilder({ code, supplierId, sellPrice }: { code: string
   const [rows, setRows] = useState<Row[]>([]);
   const [base, setBase] = useState("");
   const [shots, setShots] = useState<File[]>([]);
+  // Screenshots picked from Photo room: the supplier's folders come first.
+  const [roomPicks, setRoomPicks] = useState<string[]>([]);
+  const [roomOpen, setRoomOpen] = useState(false);
+  const folders = [...room].sort((a, b) => Number(String(b.supplier_id ?? "") === supplierId) - Number(String(a.supplier_id ?? "") === supplierId));
+  const [folderId, setFolderId] = useState<number | null>(null);
+  const folder = folders.find((g) => g.id === folderId) ?? folders[0];
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   const [bulkPrice, setBulkPrice] = useState("");
@@ -94,7 +101,8 @@ export function VariationBuilder({ code, supplierId, sellPrice }: { code: string
     const page = (form?.querySelector("input[name=page_file]") as HTMLInputElement | null)?.files?.[0];
     if (page) fd.set("page_file", page);
     shots.forEach((s) => fd.append("var_images", s));
-    if (!url && !page && !shots.length) return setMsg({ ok: false, text: "Paste the supplier link above or upload a screenshot of the page first." });
+    roomPicks.forEach((n) => fd.append("room_files", n));
+    if (!url && !page && !shots.length && !roomPicks.length) return setMsg({ ok: false, text: "Paste the supplier link above or upload a screenshot of the page first." });
     setMsg(null);
     start(async () => {
       const r = await readVariationsAction(fd);
@@ -131,17 +139,40 @@ export function VariationBuilder({ code, supplierId, sellPrice }: { code: string
 
       <div className="var-ai stack">
         <strong>Let the AI read them</strong>
-        <span className="hint">It reads the options, the supplier&apos;s SKU and price (your cost) for each one from the link above, or from screenshots of the page.</span>
+        <span className="hint">It reads the colours, sizes, the supplier&apos;s SKU and price (your cost) for each one from the link above, or from screenshots: upload them or pick them from Photo room.</span>
         <div className="row">
           <label className="button secondary" style={{ cursor: "pointer" }}>
             Upload screenshots
             <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { setShots([...shots, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = ""; }} />
           </label>
+          {room.length > 0 && (
+            <button type="button" className="secondary" onClick={() => setRoomOpen(!roomOpen)}>{roomOpen ? "Close Photo room" : "From Photo room"}</button>
+          )}
+          {roomPicks.length > 0 && <span className="badge">{roomPicks.length} from Photo room <button type="button" className="linklike" onClick={() => setRoomPicks([])}>×</button></span>}
           {shots.map((s, i) => (
             <span key={i} className="badge">{s.name} <button type="button" className="linklike" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button></span>
           ))}
           <button type="button" onClick={readWithAi} disabled={pending}>{pending ? "Reading..." : "Read variations with AI"}</button>
         </div>
+        {roomOpen && folder && (
+          <div className="var-room stack">
+            <select value={folder.id} onChange={(e) => setFolderId(Number(e.target.value))} style={{ maxWidth: 360 }}>
+              {folders.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.photos.length})</option>)}
+            </select>
+            <div className="var-room-grid">
+              {folder.photos.map((p) => {
+                const on = roomPicks.includes(p.file);
+                return (
+                  <button type="button" key={p.id} className={`var-room-pic ${on ? "sel" : ""}`} onClick={() => setRoomPicks(on ? roomPicks.filter((x) => x !== p.file) : [...roomPicks, p.file])} title={on ? "Picked" : "Pick this screenshot"}>
+                    <img src={`/files/${p.file}`} alt="" loading="lazy" />
+                    {on && <span className="var-room-tick">✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hint">Tick the screenshots that show the colours, sizes, SKUs or prices, then press Read variations with AI.</span>
+          </div>
+        )}
       </div>
 
       <label>

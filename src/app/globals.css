@@ -578,3 +578,10 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .room-shop[open] .room-folder { transform: rotate(90deg); }
 .room-items { margin-left: 14px; padding-left: 8px; border-left: 2px solid #eef0f4; display: flex; flex-direction: column; gap: 2px; }
 .room-add { padding: 4px 6px; }
+/* Variation: screenshots from Photo room */
+.var-room { background: #fff; border: 1px solid #e4e7ec; border-radius: 10px; padding: 10px; }
+.var-room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; max-height: 320px; overflow: auto; }
+.var-room-pic { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: #f2f4f7; cursor: pointer; aspect-ratio: 1; overflow: hidden; }
+.var-room-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.var-room-pic.sel { border-color: #2563eb; }
+.var-room-tick { position: absolute; top: 4px; right: 4px; background: #2563eb; color: #fff; border-radius: 50%; width: 20px; height: 20px; font-size: 12px; display: grid; place-items: center; }

@@ -117,7 +117,7 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
           </div>
           <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
-        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} />
+        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} room={room} />
         <div className="grid2">
           <label>
             Condition

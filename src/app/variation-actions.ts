@@ -1,6 +1,8 @@
 "use server";
 
 import sharp from "sharp";
+import fs from "node:fs/promises";
+import { imagePath } from "@/lib/images";
 import { requireUser } from "@/lib/users";
 import { fetchPage, parseHtml } from "@/lib/source";
 import { readVariations, type VariationRead } from "@/lib/variationReader";
@@ -20,6 +22,15 @@ export async function readVariationsAction(f: FormData): Promise<VariationResult
       images.push({ data: buf.toString("base64"), type: "image/jpeg" });
     } catch {
       /* not an image */
+    }
+  }
+  // Screenshots picked from Photo room (file names of photos already saved there).
+  for (const name of f.getAll("room_files").map(String).slice(0, 12)) {
+    try {
+      const buf = await sharp(await fs.readFile(imagePath(name))).rotate().resize(1568, 1568, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+      images.push({ data: buf.toString("base64"), type: "image/jpeg" });
+    } catch {
+      /* missing file */
     }
   }
   let pageText: string | null = null;
