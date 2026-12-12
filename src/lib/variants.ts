@@ -71,7 +71,7 @@ export function stockSignature(parentId: number) {
 /** Variations exactly as checked on Add product: options, SKU, supplier SKU, price and quantity per row. */
 export function createVariantRows(
   parentId: number,
-  rows: { options: Record<string, string>; supplier_sku: string; sku: string; cost?: string; price: string; qty: string }[],
+  rows: { options: Record<string, string>; supplier_sku: string; sku: string; cost?: string; price: string; qty: string; image?: string }[],
   moveStock: (id: number, change: number, reason: string, ref: string | null, user: number | null) => void,
   userId: number | null,
 ) {
@@ -95,6 +95,9 @@ export function createVariantRows(
       ins.run(sku, `${parent.title ?? parent.sku} (${variantLabel(opts)})`, parentId, JSON.stringify(opts), parent.supplier_id, r.supplier_sku.trim() || null,
         String(r.cost ?? "").trim() && Number.isFinite(cost) ? Math.round(cost * 100) / 100 : parent.cost_price, r.price.trim() && Number.isFinite(price) ? Math.round(price * 100) / 100 : parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode).lastInsertRowid,
     );
+    // The colour's picture (a saved upload file name).
+    const img = String(r.image ?? "").trim();
+    if (img && /^[\w.-]+\.(jpg|jpeg|png|webp)$/i.test(img)) db().prepare(`UPDATE products SET image = ? WHERE id = ?`).run(img, id);
     const q = Number(r.qty);
     if (r.qty.trim() && Number.isInteger(q) && q !== 0) moveStock(id, q, "stock count", null, userId);
     made++;

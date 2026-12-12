@@ -21,13 +21,26 @@ export const VariationSchema = z.object({
       }),
     )
     .describe("Every combination that exists on the page"),
+  product_sku: z.string().nullable().describe("If the page/screenshot shows ONE value labelled SKU for the whole product (not per variation), that value copied exactly. Null otherwise"),
+  colour_images: z
+    .array(
+      z.object({
+        colour: z.string().describe("The colour value exactly as in options"),
+        image_index: z.number().int().describe("Which of the images above (0 = first) shows this colour best"),
+        box: z
+          .object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })
+          .nullable()
+          .describe("Where the product photo or swatch for this colour sits in that image, as fractions 0-1 of its width/height (x,y = top-left). Null if the whole image is this colour"),
+      }),
+    )
+    .describe("One entry per colour that has a photo or swatch in the images. Empty if there are no colours or no images"),
   notes: z.string().describe("Anything unclear, in one short sentence, or empty"),
 });
 export type VariationRead = z.infer<typeof VariationSchema>;
 
 export async function readVariations(input: { images: { data: string; type: string }[]; pageText?: string | null; url?: string | null }): Promise<VariationRead> {
   const client = new Anthropic({ apiKey: aiKey() });
-  const content: Anthropic.Beta.BetaContentBlockParam[] = input.images.slice(0, 6).map((i) => ({
+  const content: Anthropic.Beta.BetaContentBlockParam[] = input.images.slice(0, 8).map((i) => ({
     type: "image" as const,
     source: { type: "base64" as const, media_type: i.type as "image/jpeg", data: i.data },
   }));
@@ -37,7 +50,8 @@ export async function readVariations(input: { images: { data: string; type: stri
       "Read the product variations from the supplier's page and/or the screenshots above.",
       "List every option (colour, size, pack size...) with all its values, and every combination with the supplier's own SKU/code for it if shown. Copy SKUs exactly as written; never invent one.",
       "Screenshots often show colour swatches or names, a size list or size chart, and a SKU per item: read the colour names, every size and each SKU from them, and the price for each if shown.",
-      "SKU rule: take supplier_sku ONLY from text labelled with the word SKU, copied exactly as printed, character for character. Do not make one up from the colour/size, do not reuse one variation's SKU for another, and do not use barcodes, EANs, item numbers or style codes. If a variation has no SKU label, leave it null and say so in notes.",
+      "Colour pictures: for every colour, say which image shows that colour's product photo (or swatch) and where it is in that image, so it can be cut out as the colour's picture.",
+      "SKU rule: take supplier_sku ONLY from text labelled with the word SKU, copied exactly as printed, character for character. Do not make one up from the colour/size, do not reuse one variation's SKU for another, and do not use barcodes, EANs, item numbers or style codes. If a variation has no SKU label, leave it null and say so in notes. If one SKU is labelled for the whole product, put it in product_sku (exactly as printed) rather than inventing per-variation SKUs.",
       input.url ? `Page link: ${input.url}` : null,
       input.pageText ? `PAGE TEXT:\n${input.pageText.slice(0, 60000)}` : null,
     ]

@@ -7,7 +7,8 @@ import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
 
-type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean };
+type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; image?: string };
+const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
 
 const NAMES: Record<string, string[]> = { size: ["Size"], colour: ["Colour"], size_colour: ["Colour", "Size"], pack: ["Pack size"], style: ["Style"], material: ["Material"] };
 const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
@@ -20,6 +21,12 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
   const [otherName, setOtherName] = useState("");
   const [names, setNames] = useState<string[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
+  // Picture for each colour (file names), found by the AI in the screenshots.
+  const [colourImgs, setColourImgs] = useState<Record<string, string>>({});
+  const imgFor = (o: Record<string, string>, map = colourImgs) => {
+    const c = colourOf(o).toLowerCase();
+    return c ? Object.entries(map).find(([k]) => k.toLowerCase() === c)?.[1] : undefined;
+  };
   const [base, setBase] = useState("");
   const [shots, setShots] = useState<File[]>([]);
   // Screenshots picked from Photo room: the supplier's folders come first.
@@ -45,6 +52,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
           setNames(s.names ?? []);
           setRows(s.rows ?? []);
           setBase(s.base ?? "");
+          setColourImgs(s.colourImgs ?? {});
         }
       }
     } catch {}
@@ -53,9 +61,9 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
   useEffect(() => {
     if (!loaded) return;
     try {
-      localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base }));
+      localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base, colourImgs }));
     } catch {}
-  }, [loaded, type, vals, otherName, names, rows, base]);
+  }, [loaded, type, vals, otherName, names, rows, base, colourImgs]);
   // Prices follow the selling price above until changed on a row.
   useEffect(() => {
     setRows((rs) => rs.map((r) => (r.priceSet ? r : { ...r, price: sellPrice })));
@@ -88,7 +96,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
     ns.forEach((n, i) => (combos = combos.flatMap((c) => lists[i].map((v) => ({ ...c, [n]: v })))));
     if (combos.length > 100) return setMsg({ ok: false, text: "That makes more than 100 variations. Use fewer values." });
     setNames(ns);
-    setRows(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: skuFor({ options: o, supplier_sku: "" }, ns, main), cost: "", price: sellPrice, qty: "", touched: false })));
+    setRows(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: skuFor({ options: o, supplier_sku: "" }, ns, main), cost: "", price: sellPrice, qty: "", touched: false, image: imgFor(o) })));
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
   }
 
@@ -118,16 +126,18 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
         ? r.read.variants.map((v, k) => {
             const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
             const row = { options: o, supplier_sku: v.supplier_sku ?? "" };
-            return { key: `a${k}`, ...row, sku: skuFor(row, ns, m), cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", price: sellPrice, qty: "", touched: false };
+            return { key: `a${k}`, ...row, sku: skuFor(row, ns, m), cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", price: sellPrice, qty: "", touched: false, image: imgFor(o, r.colourImages ?? {}) };
           })
         : [];
+      setColourImgs(r.colourImages ?? {});
       setRows(list);
-      setMsg({ ok: true, text: `Found ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}${r.warning ?? ""}Check them below.` });
+      const pics = Object.keys(r.colourImages ?? {}).length;
+      setMsg({ ok: true, text: `${pics ? `${pics} colour picture(s) found. ` : ""}Found ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}${r.warning ?? ""}Check them below.` });
     });
   }
 
   const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}), ...(k === "price" ? { priceSet: true } : {}) } : r)));
-  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, cost, price, qty }) => ({ options, supplier_sku, sku, cost, price, qty }))), [rows]);
+  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, cost, price, qty, image }) => ({ options, supplier_sku, sku, cost, price, qty, image: image ?? "" }))), [rows]);
   const dupes = new Set(rows.map((r) => r.sku).filter((s, i, a) => s && a.indexOf(s) !== i));
 
   return (
@@ -212,10 +222,18 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
           </div>
           <div className="table-scroll">
             <table className="sku-table">
-              <thead><tr>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Cost (£)</th><th>Price (£)</th><th>Quantity</th><th></th></tr></thead>
+              <thead><tr><th>Image</th>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Cost (£)</th><th>Price (£)</th><th>Quantity</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.key}>
+                    <td className="var-img">
+                      {r.image ? (
+                        <span className="var-img-box">
+                          <img src={`/files/${r.image}`} alt="" />
+                          <button type="button" className="linklike" title="Remove this picture" onClick={() => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, image: undefined } : x)))}>×</button>
+                        </span>
+                      ) : <span className="muted">-</span>}
+                    </td>
                     {names.map((n) => <td key={n}><input value={r.options[n] ?? ""} onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, options: { ...x.options, [n]: e.target.value } } : x)))} style={{ width: 100 }} /></td>)}
                     <td><input value={r.supplier_sku} onChange={(e) => set(r.key, "supplier_sku", e.target.value)} style={{ width: 130 }} /></td>
                     <td><input value={r.sku} onChange={(e) => set(r.key, "sku", e.target.value)} className={dupes.has(r.sku) ? "bad" : ""} style={{ minWidth: 260 }} /></td>
