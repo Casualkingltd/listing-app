@@ -12,6 +12,17 @@ const grams = (v: number | null, unit: string) => (v == null ? null : v * (unit 
 
 type Target = { pct: string; gbp: string; last: "pct" | "gbp" };
 const TKEY = "lf.targets";
+// Saved targets from this browser, tidied so an old or broken entry can never stop the page.
+const tidy = (raw: unknown): Record<number, Target> => {
+  const out: Record<number, Target> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    out[Number(k)] = { pct: typeof o.pct === "string" ? o.pct : "", gbp: typeof o.gbp === "string" ? o.gbp : "", last: o.last === "gbp" ? "gbp" : "pct" };
+  }
+  return out;
+};
 
 const priceFor = (target: { pct?: number; gbp?: number }, a: SummaryAccount, cost: number, post: number, pack: number) => priceForTarget(target, a.fees, cost, post + pack);
 
@@ -31,7 +42,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   const [targets, setTargets] = useState<Record<number, Target>>({});
   useEffect(() => {
     try {
-      setTargets(JSON.parse(localStorage.getItem(TKEY) || "{}"));
+      setTargets(tidy(JSON.parse(localStorage.getItem(TKEY) || "{}")));
     } catch {}
   }, []);
   const setT = (id: number, t: Target) => {
@@ -85,7 +96,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   const empty: Target = { pct: "", gbp: "", last: "pct" };
   // The target in use for an account, and the price it needs.
   const wantFor = (a: SummaryAccount) => {
-    const t = targets[a.id] ?? empty;
+    const t = tidy({ 1: targets[a.id] ?? empty })[1] ?? empty;
     const tp = t.pct.trim() === "" ? null : Number(t.pct);
     const tg = t.gbp.trim() === "" ? null : Number(t.gbp);
     const want =
@@ -93,7 +104,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
     return { t, want, hasTarget: (t.last === "pct" ? tp : tg) != null };
   };
   // "All channels": typing here sets every channel's target; each channel can then be changed on its own.
-  const all = targets[0] ?? empty;
+  const all = tidy({ 1: targets[0] ?? empty })[1] ?? empty;
   const setAll = (t: Target) => {
     const next: Record<number, Target> = { ...targets, 0: t };
     for (const a of accounts) next[a.id] = { ...t };
