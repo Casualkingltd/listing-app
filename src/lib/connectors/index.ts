@@ -5,7 +5,7 @@ import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
 import { accountSku, applyPrice, bufferedQty, getAccountSettings, isFba, listingForAccount } from "../accountSettings";
 import { listVariants, stockSignature } from "../variants";
-import { insertOrder, type NormalOrder } from "../orders";
+import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings } from "../settings";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
 import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
@@ -165,7 +165,18 @@ export async function pullOrders(accountId: number) {
   else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, since);
   else if (a.channel === "tiktok") orders = await tiktokFetchOrders(accountId, since);
   let added = 0;
-  for (const o of orders) if (insertOrder(o, accountId).added) added++;
+  const twice = new Map<number, number>();
+  for (const o of orders) {
+    const r = insertOrder(o, accountId);
+    if (r.added) added++;
+    else if (r.dupOf) twice.set(r.dupOf, (twice.get(r.dupOf) ?? 0) + 1);
+  }
+  for (const [other, n] of twice) {
+    const name = (db().prepare(`SELECT name FROM accounts WHERE id = ?`).get(other) as { name: string } | undefined)?.name ?? `account ${other}`;
+    log(accountId, "orders", `${n} order(s) skipped: already in from "${name}". This account and "${name}" look signed in to the same ${a.channel} store. Press Connect on this account and sign in with its own login.`, false);
+  }
+  const dups = removeDuplicateOrders();
+  if (dups.removed.length) log(accountId, "orders", `Removed ${dups.removed.length} order(s) that came in twice: ${dups.removed.join(", ")}`);
   db().prepare(`UPDATE accounts SET last_order_time = ? WHERE id = ?`).run(started, accountId);
   // Photos for order lines (also older orders and file imports for this account), a few each run.
   if (a.channel === "ebay") await ebayFillOrderImages(accountId).catch(() => 0);

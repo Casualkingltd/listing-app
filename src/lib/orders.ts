@@ -279,15 +279,22 @@ export type NormalOrder = {
 
 /**
  * Adds an order pulled from a marketplace. Skips it if the same order number
- * is already in (from this account, or from a file with no account), so stock
- * is never reduced twice. Returns true if it was new.
+ * is already in for this marketplace (from any account of the same channel, or
+ * from a file with no account), so an order is only ever in once and stock is
+ * never reduced twice. When it is already in from another account, `dupOf`
+ * names that account: the two are signed in to the same store.
  */
-export function insertOrder(o: NormalOrder, accountId: number | null): { added: boolean; unknown: string[] } {
+export function insertOrder(o: NormalOrder, accountId: number | null): { added: boolean; unknown: string[]; dupOf?: number } {
   const d = db();
   const exists = d
-    .prepare(`SELECT id FROM orders WHERE order_ref = ? AND (account_id IS ? OR account_id IS NULL OR ? IS NULL)`)
-    .get(o.order_ref, accountId, accountId) as { id: number } | undefined;
-  if (exists || !o.items.length) return { added: false, unknown: [] };
+    .prepare(
+      `SELECT o.id, o.account_id FROM orders o LEFT JOIN accounts a ON a.id = o.account_id
+       WHERE o.order_ref = ? AND (o.account_id IS ? OR o.account_id IS NULL OR ? IS NULL OR a.channel = (SELECT channel FROM accounts WHERE id = ?))
+       ORDER BY (o.account_id IS ?) DESC LIMIT 1`,
+    )
+    .get(o.order_ref, accountId, accountId, accountId, accountId) as { id: number; account_id: number | null } | undefined;
+  if (exists) return { added: false, unknown: [], dupOf: exists.account_id != null && exists.account_id !== accountId ? exists.account_id : undefined };
+  if (!o.items.length) return { added: false, unknown: [] };
   const unknown: string[] = [];
   d.transaction(() => {
     const r = d
@@ -330,4 +337,54 @@ function skuPrefixes(accountId: number): string[] {
   const cur = own ? (JSON.parse(own) as { sku_prefix?: string }).sku_prefix?.trim() : "";
   const used = (d.prepare(`SELECT DISTINCT sku_prefix FROM listing_targets WHERE account_id = ? AND sku_prefix IS NOT NULL AND sku_prefix != ''`).all(accountId) as { sku_prefix: string }[]).map((r) => r.sku_prefix);
   return [...new Set([cur, ...used].filter(Boolean) as string[])];
+}
+
+/**
+ * Clears up orders that came in twice for the same marketplace order (two
+ * accounts signed in to the same store). Keeps one copy: the one that already
+ * has a label, tracking or is dispatched, otherwise the first one in. The other
+ * copy is deleted the normal way (stock goes back, it is hidden, its LF number
+ * is never reused). If more than one copy already has a label or tracking, the
+ * group is left alone for a person to sort out. Returns how many were removed.
+ */
+export function removeDuplicateOrders(): { removed: string[]; leftAlone: string[] } {
+  const d = db();
+  const rows = d
+    .prepare(
+      `SELECT o.id, o.order_ref, a.channel, o.status, o.tags,
+              (o.status IN ('shipped','labelling') OR o.label_file IS NOT NULL OR o.clickdrop_id IS NOT NULL OR o.tracking_number IS NOT NULL
+               OR o.label_printed_at IS NOT NULL OR o.note_printed_at IS NOT NULL OR o.shipping_batch_id IS NOT NULL) AS worked
+       FROM orders o JOIN accounts a ON a.id = o.account_id
+       WHERE o.status NOT IN ('deleted','cancelled') AND o.clone_of IS NULL
+         AND EXISTS (SELECT 1 FROM orders o2 JOIN accounts a2 ON a2.id = o2.account_id
+                     WHERE o2.order_ref = o.order_ref AND a2.channel = a.channel AND o2.id != o.id
+                       AND o2.status NOT IN ('deleted','cancelled') AND o2.clone_of IS NULL)
+       ORDER BY o.id`,
+    )
+    .all() as { id: number; order_ref: string; channel: string; status: string; tags: string | null; worked: number }[];
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const k = `${r.channel}|${r.order_ref}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(r);
+  }
+  const removed: string[] = [];
+  const leftAlone: string[] = [];
+  for (const [, g] of groups) {
+    const worked = g.filter((r) => r.worked);
+    if (worked.length > 1) {
+      leftAlone.push(g[0].order_ref);
+      continue;
+    }
+    const keep = worked[0] ?? g[0];
+    d.transaction(() => {
+      for (const r of g) {
+        if (r.id === keep.id) continue;
+        if (r.tags && !keep.tags) d.prepare(`UPDATE orders SET tags = ? WHERE id = ? AND tags IS NULL`).run(r.tags, keep.id);
+        deleteOrder(r.id);
+        removed.push(r.order_ref);
+      }
+    })();
+  }
+  return { removed, leftAlone };
 }
