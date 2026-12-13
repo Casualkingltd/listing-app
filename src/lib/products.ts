@@ -88,8 +88,14 @@ export function getTargets(productId: number): Record<number, Target> {
 }
 
 /** Photos in the order a channel should get them: that channel's chosen main photo first. */
-export function imagesForChannel(p: { images: string[]; channel_main: string | null }, listingKey: string): string[] {
+export function imagesForChannel(p: { images: string[]; channel_main: string | null; channel_only?: string | null }, listingKey: string): string[] {
+  // Photos made for one channel only are left out everywhere else.
+  let only: Record<string, string> = {};
+  try {
+    only = p.channel_only ? JSON.parse(p.channel_only) : {};
+  } catch {}
+  const images = p.images.filter((i) => !only[i] || only[i] === listingKey);
   const main = p.channel_main ? (JSON.parse(p.channel_main) as Record<string, string>)[listingKey] : null;
-  if (!main || !p.images.includes(main)) return p.images;
-  return [main, ...p.images.filter((i) => i !== main)];
+  if (!main || !images.includes(main)) return images;
+  return [main, ...images.filter((i) => i !== main)];
 }

@@ -167,3 +167,68 @@ export async function makePhotoDrafts(opts: PhotoDrafts, input: Input): Promise<
   }
   return { files, notes };
 }
+
+// ---------- Automatic main photos (Settings → Photo settings) ----------
+
+/** Amazon main photo: every colour side by side on pure white (#FFFFFF), filling the frame, with no text, logos or borders. */
+export async function amazonColourGrid(colourImages: string[]): Promise<string | null> {
+  const list = [...new Set(colourImages)].slice(0, 9);
+  if (list.length < 2) return null;
+  const n = list.length <= 2 ? 2 : list.length <= 4 ? 2 : 3;
+  const rows = Math.ceil(list.length / n);
+  const W = 2000;
+  const cellW = Math.floor(W / n);
+  const cellH = Math.floor(W / Math.max(n, rows));
+  const H = cellH * rows;
+  const comps: OverlayOptions[] = [];
+  for (const [k, img] of list.entries()) {
+    const col = k % n;
+    const row = Math.floor(k / n);
+    // A last row that is not full sits in the middle.
+    const inRow = row === rows - 1 ? list.length - row * n : n;
+    const offset = Math.floor((W - inRow * cellW) / 2);
+    const trimmed = await sharp(imagePath(img)).flatten({ background: "#ffffff" }).trim({ threshold: 12 }).toBuffer().catch(() => sharp(imagePath(img)).toBuffer());
+    const pic = await sharp(trimmed).resize(cellW - 20, cellH - 20, { fit: "contain", background: "#ffffff" }).flatten({ background: "#ffffff" }).png().toBuffer();
+    comps.push({ input: pic, left: offset + col * cellW + 10, top: row * cellH + 10 });
+  }
+  const side = Math.max(W, H);
+  const img = sharp({ create: { width: W, height: H, channels: 3, background: "#ffffff" } }).composite(comps);
+  const square = await sharp(await img.png().toBuffer()).resize(side, side, { fit: "contain", background: "#ffffff" }).flatten({ background: "#ffffff" });
+  return save(square);
+}
+
+function ukFlag(w: number, h: number) {
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 60 30">
+  <clipPath id="t"><path d="M30,15 h30 v15 z v15 h-30 z h-30 v-15 z v-15 h30 z"/></clipPath>
+  <path d="M0,0 v30 h60 v-30 z" fill="#012169"/>
+  <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6"/>
+  <path d="M0,0 L60,30 M60,0 L0,30" clip-path="url(#t)" stroke="#C8102E" stroke-width="4"/>
+  <path d="M30,0 v30 M0,15 h60" stroke="#fff" stroke-width="10"/>
+  <path d="M30,0 v30 M0,15 h60" stroke="#C8102E" stroke-width="6"/>
+</svg>`);
+}
+
+/** eBay photo: the product with banners such as Free UK delivery, Fast dispatch, UK seller and a UK flag. */
+export async function ebayBannerPhoto(main: string, banners: string[]): Promise<string> {
+  const words = banners.map((b) => b.trim()).filter(Boolean).slice(0, 4);
+  const photo = await sharp(imagePath(main)).flatten({ background: "#ffffff" }).trim({ threshold: 12 }).toBuffer().catch(() => sharp(imagePath(main)).toBuffer());
+  const pic = await sharp(photo).resize(1240, 1180, { fit: "contain", background: "#ffffff" }).flatten({ background: "#ffffff" }).png().toBuffer();
+  const comps: OverlayOptions[] = [{ input: pic, left: 180, top: 150 }];
+  // Top strip with the flag and the first banner.
+  comps.push(rect(0, 0, S, 130, "#0b3d91", 0));
+  comps.push({ input: ukFlag(180, 90), left: 40, top: 20 });
+  const top = await text(`<b>${esc(words[0] ?? "UK SELLER")}</b>`, 1300, 56, "#ffffff");
+  comps.push({ input: top.input, left: 250, top: Math.round((130 - top.height) / 2) });
+  // Bottom ribbons for the rest.
+  const rest = words.slice(1);
+  if (rest.length) {
+    const w = Math.floor((S - 40 - (rest.length - 1) * 20) / rest.length);
+    for (const [k, b] of rest.entries()) {
+      const x = 20 + k * (w + 20);
+      comps.push(rect(x, S - 170, w, 140, k % 2 ? "#16a34a" : "#dc2626", 28));
+      const t = await text(`<b>${esc(b)}</b>`, w - 30, rest.length > 2 ? 40 : 50, "#ffffff", "centre");
+      comps.push({ input: t.input, left: x + Math.max(0, Math.round((w - t.width) / 2)), top: S - 170 + Math.max(0, Math.round((140 - t.height) / 2)) });
+    }
+  }
+  return save(canvas().composite(comps));
+}

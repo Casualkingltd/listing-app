@@ -439,6 +439,8 @@ const MIGRATIONS: string[] = [
    ALTER TABLE suppliers ADD COLUMN basket_url TEXT;`,
   // Photo room folders belong to a supplier (shop), each folder holding one item's photos.
   `ALTER TABLE photo_groups ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;`,
+  // Photos made for one channel only (e.g. the Amazon colour grid, the eBay banner photo): {"file.jpg":"amazon"}.
+  `ALTER TABLE products ADD COLUMN channel_only TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -504,6 +506,7 @@ export type ProductRow = {
   prompt_choice: string | null;
   created_by: number | null;
   channel_main: string | null;
+  channel_only: string | null;
   parent_id: number | null;
   variant: string | null;
   source_url: string | null;

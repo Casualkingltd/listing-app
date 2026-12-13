@@ -2,12 +2,16 @@ import { db } from "@/lib/db";
 import { getPresets, PHOTO_CHANNELS } from "@/lib/imagePresets";
 import { resetPhotoPresetAction, savePhotoPresetAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import { getSettings } from "@/lib/settings";
+import { DEFAULT_EBAY_BANNERS } from "@/lib/autoPhotos";
+import { saveSettingsAction } from "@/app/workflow-actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function PhotoSettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
   const { saved } = await searchParams;
   const presets = getPresets();
+  const st = getSettings();
   const sample = db().prepare(`SELECT images FROM products WHERE images != '[]' ORDER BY updated_at DESC LIMIT 1`).get() as { images: string } | undefined;
   const sampleImg = sample ? (JSON.parse(sample.images) as string[])[0] : null;
   return (
@@ -18,6 +22,34 @@ export default async function PhotoSettingsPage({ searchParams }: { searchParams
         Every photo you add gets a ready-made version for each channel, using these settings: plain borders trimmed, colours and contrast improved, sharpened,
         resized and centred on a white background, and compressed under the size limit. Your original photos are never changed. Turn a channel off to send it your original photos, or choose "Keep my original photos" on any single product.
       </p>
+      <form action={saveSettingsAction} className="card stack" id="auto-main">
+        <input type="hidden" name="back" value="/settings/photos" />
+        <h2 style={{ margin: 0 }}>Automatic main photos</h2>
+        <p className="hint" style={{ margin: 0 }}>Made for every new product. Each one goes to its own channel only and becomes that channel&apos;s main photo; you can change it on the product page.</p>
+        <div className="grid2">
+          <label>
+            Amazon main photo
+            <select name="auto_amazon_grid" defaultValue={st.auto_amazon_grid === "0" ? "0" : "1"}>
+              <option value="1">A grid of every colour on pure white (no text, no logos)</option>
+              <option value="0">Off: use my first photo</option>
+            </select>
+            <span className="hint">Made when a product has 2 or more colours with pictures. It is the main photo for the whole listing; each colour variation keeps its own single-colour photo, as Amazon requires.</span>
+          </label>
+          <label>
+            eBay main photo
+            <select name="auto_ebay_banner" defaultValue={st.auto_ebay_banner === "0" ? "0" : "main"}>
+              <option value="main">Product with banners and a UK flag</option>
+              <option value="0">Off: use my first photo</option>
+            </select>
+            <span className="hint">eBay&apos;s photo rules say photos should not have added text or artwork, so a listing could be flagged. Turn this off if eBay asks you to change it.</span>
+          </label>
+          <label>
+            eBay banners (one per line, first one goes next to the flag)
+            <textarea name="ebay_banners" rows={4} defaultValue={st.ebay_banners || DEFAULT_EBAY_BANNERS} />
+          </label>
+        </div>
+        <div><SubmitButton pending="Saving...">Save automatic main photos</SubmitButton></div>
+      </form>
       {PHOTO_CHANNELS.map((c) => {
         const p = presets[c.key];
         return (

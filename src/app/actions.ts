@@ -1,5 +1,6 @@
 "use server";
 
+import { makeAutoMainPhotos } from "@/lib/autoPhotos";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -227,6 +228,11 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       if (r.files.length) db().prepare(`UPDATE products SET draft_images = ? WHERE id = ?`).run(JSON.stringify(r.files), id);
       warnings.push(...r.notes);
     }
+  }
+  try {
+    warnings.push(...(await makeAutoMainPhotos(id)));
+  } catch (e) {
+    warnings.push(`Automatic main photos: ${e instanceof Error ? e.message : e}`);
   }
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
