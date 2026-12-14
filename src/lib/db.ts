@@ -441,6 +441,25 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE photo_groups ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;`,
   // Photos made for one channel only (e.g. the Amazon colour grid, the eBay banner photo): {"file.jpg":"amazon"}.
   `ALTER TABLE products ADD COLUMN channel_only TEXT;`,
+  // Category tree (Men > T-shirts): a category can sit under another one.
+  // category_channels: the marketplace's own category for it (eBay category number, Amazon product type, Etsy/TikTok category number).
+  // category_shops: the matching category made on one selling account (eBay Store category, Etsy shop section).
+  `ALTER TABLE prompts ADD COLUMN parent_id INTEGER REFERENCES prompts(id) ON DELETE CASCADE;
+   CREATE TABLE category_channels (
+     category_id INTEGER NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+     channel TEXT NOT NULL,
+     value TEXT NOT NULL,
+     label TEXT,
+     PRIMARY KEY (category_id, channel)
+   );
+   CREATE TABLE category_shops (
+     category_id INTEGER NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     external_id TEXT NOT NULL,
+     name TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (category_id, account_id)
+   );`,
 ];
 
 function migrate(db: Database.Database) {

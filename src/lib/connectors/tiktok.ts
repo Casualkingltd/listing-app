@@ -110,9 +110,9 @@ async function uploadImage(accountId: number, url: string) {
   return { uri: r.uri };
 }
 
-async function categoryId(accountId: number, title: string, extra: Record<string, string | number>) {
-  const direct = String(extra.Category ?? "").trim();
-  if (/^\d+$/.test(direct)) return direct;
+async function categoryId(accountId: number, title: string, extra: Record<string, string | number>, mapped?: string) {
+  const direct = [mapped, extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v));
+  if (direct) return direct;
   const r = await call<{ leaf_category_id: string }>(accountId, "POST", "/product/202309/categories/recommend", {}, { product_title: title.slice(0, 255) });
   if (!r.leaf_category_id) throw new Error("TikTok could not suggest a category. Put a TikTok category number in the account's default category.");
   return r.leaf_category_id;
@@ -138,7 +138,7 @@ export async function tiktokPublish(p: PublishInput): Promise<PublishResult> {
   const body = {
     title,
     description: desc || `<p>${title}</p>`,
-    category_id: await categoryId(p.accountId, title, p.extra),
+    category_id: await categoryId(p.accountId, title, p.extra, p.category?.marketplace),
     main_images: images,
     skus,
     package_weight: { value: ((p.weightG ?? 500) / 1000).toFixed(3), unit: "KILOGRAM" },
@@ -256,4 +256,15 @@ export async function tiktokSendTracking(
     shipping_provider_id: p.id,
     ...(ids.length ? { order_line_item_ids: ids } : {}),
   });
+}
+
+
+// ---------- Category search ----------
+
+/** TikTok's suggested category for some words (TikTok gives one best match). */
+export async function tiktokFindCategories(accountId: number, q: string) {
+  const r = await call<{ leaf_category_id?: string; categories?: { id: string; name: string; level?: number }[] }>(accountId, "POST", "/product/202309/categories/recommend", {}, { product_title: q.slice(0, 255) });
+  if (!r.leaf_category_id) return [];
+  const path = [...(r.categories ?? [])].sort((a, b) => (a.level ?? 0) - (b.level ?? 0)).map((c) => c.name);
+  return [{ value: r.leaf_category_id, label: path.length ? path.join(" > ") : `Category ${r.leaf_category_id}` }];
 }

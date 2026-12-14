@@ -6,7 +6,7 @@ import type { NormalOrder } from "../orders";
 // ETSY_SHARED_SECRET. Each Etsy shop signs in once (OAuth with PKCE).
 
 const API = "https://api.etsy.com/v3/application";
-const SCOPES = "listings_r listings_w transactions_r transactions_w shops_r";
+const SCOPES = "listings_r listings_w transactions_r transactions_w shops_r shops_w";
 
 export function etsyConfigured() {
   return !!process.env.ETSY_API_KEY;
@@ -76,7 +76,7 @@ export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
   const l = p.listing;
   const shop = shopId(p.accountId);
   if (p.price == null) throw new Error("Set a selling price first.");
-  const taxonomy = String(l.taxonomy_id ?? p.extra.Category ?? "").trim();
+  const taxonomy = [p.category?.marketplace, l.taxonomy_id, p.extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v)) ?? "";
   if (!/^\d+$/.test(taxonomy)) throw new Error("Etsy needs a category number. Put the Etsy taxonomy number in this account's default category.");
   const shipping = String(p.extra["Postage policy"] ?? "").trim();
   if (!/^\d+$/.test(shipping)) throw new Error("Etsy needs a shipping profile number. Put it in this account's postage policy (find it in Etsy Shop Manager > Settings > Delivery settings).");
@@ -93,10 +93,11 @@ export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
     materials: (l.materials as string[]) ?? [],
     sku: [p.sku],
     should_auto_renew: true,
+    ...(p.category?.shopSectionId ? { shop_section_id: Number(p.category.shopSectionId) } : {}),
   };
   let listingId = p.externalId;
   if (listingId) {
-    await call(p.accountId, `/shops/${shop}/listings/${listingId}`, { method: "PATCH", json: { title: fields.title, description: fields.description, tags: fields.tags, materials: fields.materials } });
+    await call(p.accountId, `/shops/${shop}/listings/${listingId}`, { method: "PATCH", json: { title: fields.title, description: fields.description, tags: fields.tags, materials: fields.materials, ...(p.category?.shopSectionId ? { shop_section_id: Number(p.category.shopSectionId) } : {}) } });
   } else {
     const r = await call<{ listing_id: number }>(p.accountId, `/shops/${shop}/listings`, { method: "POST", json: fields });
     listingId = String(r.listing_id);
@@ -185,4 +186,72 @@ export async function etsySendTracking(accountId: number, order: { order_ref: st
     method: "POST",
     json: { tracking_code: order.tracking_number, carrier_name: carrierFor("etsy", order.carrier) },
   });
+}
+
+
+// ---------- Category search and shop sections ----------
+
+type TaxNode = { id: number; name: string; children?: TaxNode[] };
+let taxonomy: { at: number; list: { id: number; path: string[] }[] } | null = null;
+
+/** Etsy's own categories that match some words, best first. The list is kept for a day. */
+export async function etsyFindCategories(accountId: number, q: string) {
+  if (!taxonomy || Date.now() - taxonomy.at > 86_400_000) {
+    const r = await call<{ results: TaxNode[] }>(accountId, `/seller-taxonomy/nodes`);
+    const list: { id: number; path: string[] }[] = [];
+    const walk = (xs: TaxNode[] | undefined, path: string[]) => {
+      for (const n of xs ?? []) {
+        list.push({ id: n.id, path: [...path, n.name] });
+        walk(n.children, [...path, n.name]);
+      }
+    };
+    walk(r.results, []);
+    taxonomy = { at: Date.now(), list };
+  }
+  const words = q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1).map((w) => w.replace(/s$/, ""));
+  if (!words.length) return [];
+  return taxonomy.list
+    .map((n) => {
+      const hay = n.path.join(" ").toLowerCase();
+      const last = n.path[n.path.length - 1].toLowerCase();
+      const score = words.filter((w) => hay.includes(w)).length * 2 + words.filter((w) => last.includes(w)).length;
+      return { n, score };
+    })
+    .filter((x) => x.score >= words.length * 2)
+    .sort((a, b) => b.score - a.score || b.n.path.length - a.n.path.length)
+    .slice(0, 10)
+    .map(({ n }) => ({ value: String(n.id), label: n.path.join(" > ") }));
+}
+
+export type ShopSection = { id: string; name: string };
+
+function sectionsError(e: unknown): never {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/^40[13]\b/.test(msg) || /scope/i.test(msg)) throw new Error(`Etsy refused (${msg}). Press Connect again on this Etsy shop so ListFlow may add shop sections.`);
+  throw e instanceof Error ? e : new Error(msg);
+}
+
+export async function etsyShopSections(accountId: number): Promise<ShopSection[]> {
+  const r = await call<{ results: { shop_section_id: number; title: string }[] }>(accountId, `/shops/${shopId(accountId)}/sections`).catch(sectionsError);
+  return r.results.map((x) => ({ id: String(x.shop_section_id), name: x.title }));
+}
+
+/** Etsy section titles are short; longer names are cut. */
+export const etsySectionTitle = (name: string) => name.slice(0, 24).trim();
+
+export async function etsyAddShopSection(accountId: number, name: string): Promise<string> {
+  const r = await call<{ shop_section_id: number }>(accountId, `/shops/${shopId(accountId)}/sections`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ title: etsySectionTitle(name) }).toString(),
+  }).catch(sectionsError);
+  return String(r.shop_section_id);
+}
+
+export async function etsyRenameShopSection(accountId: number, id: string, name: string) {
+  await call(accountId, `/shops/${shopId(accountId)}/sections/${id}`, {
+    method: "PUT",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ title: etsySectionTitle(name) }).toString(),
+  }).catch(sectionsError);
 }

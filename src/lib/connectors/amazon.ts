@@ -125,7 +125,7 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   const mk = market(p.accountId);
   const mp = mk.id;
   const lang = mk.lang;
-  const productType = String(l.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
+  const productType = String(p.category?.marketplace || l.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
   if (p.price == null) throw new Error("Set a selling price first.");
   const master = p.master ?? {};
   const v = (value: unknown) => [{ value, language_tag: lang, marketplace_id: mp }];
@@ -251,4 +251,17 @@ export async function amazonSendTracking(
       },
     },
   });
+}
+
+
+// ---------- Category search ----------
+
+/** Amazon product types that match some words. */
+export async function amazonFindProductTypes(accountId: number, q: string) {
+  const mp = market(accountId).id;
+  const r = await call<{ productTypes?: { name: string; displayName?: string }[] }>(
+    accountId,
+    `/definitions/2020-09-01/productTypes?marketplaceIds=${mp}&keywords=${encodeURIComponent(q.split(/[^A-Za-z0-9]+/).filter(Boolean).join(","))}`,
+  );
+  return (r.productTypes ?? []).slice(0, 10).map((t) => ({ value: t.name, label: t.displayName ? `${t.displayName} (${t.name})` : t.name }));
 }
