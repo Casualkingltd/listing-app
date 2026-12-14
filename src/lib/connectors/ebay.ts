@@ -18,7 +18,11 @@ const SCOPES = [
   "https://api.ebay.com/oauth/api_scope/sell.inventory",
   "https://api.ebay.com/oauth/api_scope/sell.account",
   "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
+  "https://api.ebay.com/oauth/api_scope/sell.stores",
 ];
+// Accounts connected before Store categories were added only granted these; asking for more on refresh would fail.
+const OLD_SCOPES = SCOPES.slice(0, 4);
+const grantedScopes = (c: Record<string, unknown>) => (typeof c.scopes === "string" && c.scopes ? c.scopes : OLD_SCOPES.join(" "));
 
 export function ebayConfigured() {
   const k = ebayKeys();
@@ -52,6 +56,7 @@ export async function ebayFinishAuth(accountId: number, code: string) {
     access_expires: Date.now() + (t.expires_in - 120) * 1000,
     refresh_token: t.refresh_token,
     refresh_expires: Date.now() + t.refresh_token_expires_in * 1000,
+    scopes: SCOPES.join(" "),
   });
 }
 
@@ -62,7 +67,7 @@ async function token(accountId: number): Promise<string> {
   const t = await api<{ access_token: string; expires_in: number }>(`${API}/identity/v1/oauth2/token`, {
     method: "POST",
     headers: { authorization: basic(), "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: String(c.refresh_token), scope: SCOPES.join(" ") }).toString(),
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: String(c.refresh_token), scope: grantedScopes(c) }).toString(),
   });
   saveCreds(accountId, { ...c, access_token: t.access_token, access_expires: Date.now() + (t.expires_in - 120) * 1000 });
   return t.access_token;
@@ -93,8 +98,8 @@ const CONDITIONS: [RegExp, string][] = [
 ];
 const conditionEnum = (s: unknown) => CONDITIONS.find(([re]) => re.test(String(s ?? "")))?.[1] ?? "NEW";
 
-async function categoryId(accountId: number, listing: Record<string, unknown>, extra: Record<string, string | number>): Promise<string> {
-  const direct = [listing.category_id, extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v));
+async function categoryId(accountId: number, listing: Record<string, unknown>, extra: Record<string, string | number>, mapped?: string): Promise<string> {
+  const direct = [listing.category_id, mapped, extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v));
   if (direct) return direct;
   const q = String(listing.category_suggestion || listing.title || "").split(">").pop()!.trim() || String(listing.title);
   const r = await call<{ categorySuggestions?: { category: { categoryId: string; categoryName: string } }[] }>(
@@ -105,6 +110,9 @@ async function categoryId(accountId: number, listing: Record<string, unknown>, e
   if (!id) throw new Error(`eBay found no category for "${q}". Put an eBay category number in the account's default category.`);
   return id;
 }
+
+/** The eBay Store category made from the product's ListFlow category, e.g. "/Men/T-shirts". */
+const storeCategory = (p: PublishInput) => (p.category?.storePath?.length ? { storeCategoryNames: ["/" + p.category.storePath.join("/")] } : {});
 
 type Policy = { name: string; id: string };
 async function policies(accountId: number) {
@@ -171,7 +179,8 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
     marketplaceId: MARKETPLACE,
     format: "FIXED_PRICE",
     availableQuantity: Math.max(0, p.quantity),
-    categoryId: await categoryId(p.accountId, l, p.extra),
+    categoryId: await categoryId(p.accountId, l, p.extra, p.category?.marketplace),
+    ...storeCategory(p),
     listingDescription: String(l.description_html ?? ""),
     listingPolicies: {
       fulfillmentPolicyId: pick(pol.fulfillment, p.extra["Postage policy"], "postage"),
@@ -242,7 +251,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   });
 
   const pol = await policies(p.accountId);
-  const categoryIdValue = await categoryId(p.accountId, l, p.extra);
+  const categoryIdValue = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
   const location = await locationKey(p.accountId, p.extra);
   for (const v of variants) {
     const offer = {
@@ -251,6 +260,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       format: "FIXED_PRICE",
       availableQuantity: Math.max(0, v.quantity),
       categoryId: categoryIdValue,
+      ...storeCategory(p),
       listingDescription: description,
       listingPolicies: {
         fulfillmentPolicyId: pick(pol.fulfillment, p.extra["Postage policy"], "postage"),
@@ -446,3 +456,88 @@ export async function ebayTestKeys(): Promise<string> {
   });
   return SANDBOX ? "Sandbox keys work." : "Production keys work.";
 }
+
+
+// ---------- Category search and eBay Store categories ----------
+
+/** eBay's own categories that match some words, best first. */
+export async function ebayFindCategories(accountId: number, q: string) {
+  type Node = { category: { categoryId: string; categoryName: string }; categoryTreeNodeAncestors?: { categoryName: string; categoryTreeNodeLevel: number }[] };
+  const r = await call<{ categorySuggestions?: Node[] }>(accountId, `/commerce/taxonomy/v1/category_tree/3/get_category_suggestions?q=${encodeURIComponent(q.slice(0, 100))}`);
+  return (r.categorySuggestions ?? []).slice(0, 10).map((n) => {
+    const up = [...(n.categoryTreeNodeAncestors ?? [])].sort((a, b) => a.categoryTreeNodeLevel - b.categoryTreeNodeLevel).map((a) => a.categoryName);
+    return { value: n.category.categoryId, label: [...up, n.category.categoryName].join(" > ") };
+  });
+}
+
+const STORES = "/sell/stores/v1/store";
+const needsStoresScope = (c: Record<string, unknown>) => !grantedScopes(c).includes("sell.stores");
+
+function storesError(e: unknown): never {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/^40[13]\b/.test(msg) || /scope|insufficient/i.test(msg)) throw new Error(`eBay refused (${msg}). Press Connect again on this eBay account so ListFlow may manage your Store categories; an eBay Store subscription is needed.`);
+  throw e instanceof Error ? e : new Error(msg);
+}
+
+export type StoreCategory = { id: string; name: string; path: string[] };
+
+/** Every custom category in the account's eBay Store, flattened, with its full path. */
+export async function ebayStoreCategories(accountId: number): Promise<StoreCategory[]> {
+  if (needsStoresScope(readCreds(accountId))) throw new Error("Press Connect again on this eBay account first, so ListFlow may manage your Store categories.");
+  type C = { categoryId: string; categoryName: string; childrenCategories?: C[] };
+  const r = await call<{ storeCategories?: C[] }>(accountId, `${STORES}/categories`).catch(storesError);
+  const out: StoreCategory[] = [];
+  const walk = (xs: C[] | undefined, path: string[]) => {
+    for (const c of xs ?? []) {
+      out.push({ id: String(c.categoryId), name: c.categoryName, path: [...path, c.categoryName] });
+      walk(c.childrenCategories, [...path, c.categoryName]);
+    }
+  };
+  walk(r.storeCategories, []);
+  return out;
+}
+
+/** eBay makes Store category changes one at a time, in the background: wait for the change to finish. */
+async function waitForTask(accountId: number, location: string | null) {
+  const id = location?.split("/").pop();
+  if (!id) return;
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const t = await call<{ task?: { status?: string; message?: string } }>(accountId, `${STORES}/tasks/${encodeURIComponent(id)}`).catch(() => null);
+    const st = String(t?.task?.status ?? "").toUpperCase();
+    if (st === "COMPLETED") return;
+    if (st === "FAILED") throw new Error(`eBay could not make the Store category: ${t?.task?.message || "no reason given"}`);
+  }
+  throw new Error("eBay is still making the Store category. Try again in a few minutes.");
+}
+
+/** Adds one Store category (under parentId, or at the top) and returns its new id. */
+export async function ebayAddStoreCategory(accountId: number, name: string, parentId: string | null): Promise<string> {
+  const res = await fetch(`${API}${STORES}/categories`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${await token(accountId)}`, "content-type": "application/json", accept: "application/json", "x-ebay-c-marketplace-id": MARKETPLACE },
+    body: JSON.stringify({ categoryName: name.slice(0, 35), destinationParentCategoryId: parentId ?? "-999" }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    let data: unknown = body;
+    try { data = JSON.parse(body); } catch { /* text */ }
+    storesError(new ApiError(`${res.status} ${summariseText(data)}`, res.status, data));
+  }
+  await waitForTask(accountId, res.headers.get("location"));
+  const all = await ebayStoreCategories(accountId);
+  const parent = parentId ? all.find((c) => c.id === parentId) : null;
+  const made = all.find((c) => c.name.toLowerCase() === name.slice(0, 35).toLowerCase() && c.path.length === (parent ? parent.path.length + 1 : 1) && (!parent || c.path.slice(0, -1).join("/") === parent.path.join("/")));
+  if (!made) throw new Error(`eBay finished but the Store category "${name}" was not found.`);
+  return made.id;
+}
+
+export async function ebayRenameStoreCategory(accountId: number, id: string, name: string) {
+  await call(accountId, `${STORES}/categories/${encodeURIComponent(id)}`, { method: "PUT", json: { categoryName: name.slice(0, 35) } }).catch(storesError);
+}
+
+const summariseText = (d: unknown) => {
+  const e = (d as { errors?: { message?: string; longMessage?: string }[] })?.errors?.[0];
+  return e?.longMessage || e?.message || (typeof d === "string" ? d.slice(0, 200) : "");
+};

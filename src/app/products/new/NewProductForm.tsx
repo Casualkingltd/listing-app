@@ -181,8 +181,8 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
       </div>
 
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>3. AI prompts</h2>
-        <p className="hint">Pick the category. Its prompts go to every channel. It stays selected for your next product until you pick another.</p>
+        <h2 style={{ marginTop: 0 }}>3. Category and AI prompts</h2>
+        <p className="hint">Pick the category, e.g. Men › T-shirts. Its prompts go to every channel, and each marketplace gets the category you matched to it. It stays selected for your next product until you pick another.</p>
         <PromptPicker {...prompts} />
       </div>
 

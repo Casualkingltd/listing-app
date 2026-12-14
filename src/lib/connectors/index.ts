@@ -7,6 +7,7 @@ import { accountSku, applyPrice, bufferedQty, getAccountSettings, isFba, listing
 import { listVariants, stockSignature } from "../variants";
 import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings } from "../settings";
+import { categoryForPublish } from "../categories";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
 import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
@@ -59,6 +60,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     externalId: t?.external_id,
     weightG: p.weight_g,
     ean: p.ean ?? null,
+    category: categoryForPublish(p.prompt_choice, a.id, a.channel),
     variants: kids.map((k) => ({
       sku: accountSku(k.sku, prefix), quantity: bufferedQty(k.stock_qty, accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
       imageUrl: k.image ? `${base}/files/${listingKeyFor(a.channel)}/${k.image}` : null,

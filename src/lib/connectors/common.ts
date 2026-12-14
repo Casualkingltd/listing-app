@@ -86,6 +86,8 @@ export type PublishInput = {
   variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; imageUrl?: string | null }[];
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
+  /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */
+  category?: { marketplace?: string; storePath?: string[]; shopSectionId?: string };
 };
 
 export type PublishResult = { externalId: string; offerId?: string; url?: string };

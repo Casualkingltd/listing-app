@@ -10,7 +10,8 @@ import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { getProduct } from "@/lib/products";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
-import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
+import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, getPrompt, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
+import { addStarterCategories, findChannelCategories, MAPPABLE, saveChannelMap, shopAccounts, startShopSync } from "@/lib/categories";
 
 const enc = encodeURIComponent;
 const s = (f: FormData, k: string) => {
@@ -170,20 +171,59 @@ export async function saveCategoryAction(f: FormData) {
   await requireUser();
   const name = s(f, "name");
   const id0 = Number(f.get("id")) || null;
-  if (!name) redirect(`/prompts?cat=${id0 ?? "new"}&error=${enc("Give the category a name.")}`);
-  const clash = db().prepare(`SELECT id FROM prompts WHERE kind = 'category' AND name = ? COLLATE NOCASE AND id != ?`).get(name, id0 ?? -1);
-  if (clash) redirect(`/prompts?cat=${id0 ?? "new"}&error=${enc(`There is already a category called ${name}.`)}`);
+  const back = `/prompts?cat=${id0 ?? "new"}`;
+  if (!name) redirect(`${back}&error=${enc("Give the category a name.")}`);
+  const gid = ensureGeneral();
+  let parentId = id0 === gid ? null : Number(f.get("parent_id")) || null;
+  if (parentId) {
+    const parent = getPrompt(parentId);
+    // Two levels: a top category (Men) and its sub-categories (T-shirts).
+    if (!parent || parent.kind !== "category" || parentId === id0 || parentId === gid || parent.parent_id) parentId = null;
+    const hasKids = id0 ? db().prepare(`SELECT 1 FROM prompts WHERE parent_id = ?`).get(id0) : null;
+    if (hasKids) redirect(`${back}&error=${enc("This category has its own sub-categories, so it must stay at the top.")}`);
+  }
+  const clash = db().prepare(`SELECT id FROM prompts WHERE kind = 'category' AND name = ? COLLATE NOCASE AND parent_id IS ? AND id != ?`).get(name, parentId, id0 ?? -1);
+  if (clash) redirect(`${back}&error=${enc(`There is already a category called ${name} here.`)}`);
   const defaults: PromptDefaults = {};
   for (const d of PROMPT_DEFAULTS) {
     const v = s(f, `d_${d.key}`);
     if (v) defaults[d.key] = v;
   }
   const required = (s(f, "required") ?? "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
-  const id = savePrompt({ id: id0, kind: "category", name, body: s(f, "body") ?? "", defaults, required });
+  const id = savePrompt({ id: id0, kind: "category", name, body: s(f, "body") ?? "", defaults, required, parentId });
   const texts: Record<string, string> = {};
   for (const c of listingChannels()) if (f.has(`ch_${c.key}`)) texts[c.key] = String(f.get(`ch_${c.key}`) ?? "").trim();
   saveCategoryTexts(id, texts);
+  const map: Record<string, { value: string; label: string | null }> = {};
+  for (const m of MAPPABLE) if (f.has(`map_${m.key}`)) map[m.key] = { value: String(f.get(`map_${m.key}`) ?? ""), label: s(f, `map_${m.key}_label`) };
+  saveChannelMap(id, map);
   redirect(`/prompts?cat=${id}&saved=1`);
+}
+
+/** Adds Men, Women, Kids and Beddings with their usual sub-categories. */
+export async function addStarterCategoriesAction() {
+  await requireUser();
+  const n = addStarterCategories();
+  redirect(`/prompts?msg=${enc(n ? `Added ${n} categories.` : "You already have all of them.")}`);
+}
+
+/** Makes the categories on every connected eBay and Etsy account (or one, if given). */
+export async function createOnShopsAction(f: FormData) {
+  await requireUser();
+  const one = Number(f.get("account_id")) || null;
+  const accs = shopAccounts().filter((a) => !one || a.id === one);
+  for (const a of accs) startShopSync(a.id);
+  redirect(`/prompts?cat=${s(f, "cat") ?? ""}&msg=${enc(accs.length ? "Making your categories on your shops. This page shows the progress; it can take a few minutes on eBay." : "Connect an eBay or Etsy account first.")}#shops`);
+}
+
+/** Search box next to each marketplace: returns the marketplace's own categories that match. */
+export async function findChannelCategoryAction(channel: string, q: string): Promise<{ ok: true; results: { value: string; label: string }[] } | { ok: false; error: string }> {
+  await requireUser();
+  try {
+    return { ok: true, results: await findChannelCategories(channel, q) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export async function deleteCategoryAction(f: FormData) {
