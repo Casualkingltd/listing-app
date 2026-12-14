@@ -3,6 +3,9 @@ import { addStarterCategoriesAction, createOnShopsAction, deleteProductCategoryA
 import { SubmitButton } from "@/components/SubmitButton";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { CategoryFinder } from "./CategoryFinder";
+import { SizeChartPicker } from "@/components/SizeChartPicker";
+import { categoryChart, ownCategoryChart } from "@/lib/sizeCharts";
+import { roomForPicker } from "@/lib/photoRoom";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +18,9 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
   const hasKids = !!p && categories.some((c) => c.parent_id === p.id);
   const parentId = isNew ? Number(sp.parent) || null : p?.parent_id ?? null;
   const map = getChannelMap(p?.id);
+  const ownChart = ownCategoryChart(p?.id);
+  const inherited = categoryChart(p?.id);
+  const room = roomForPicker();
   const query = p ? p.path.replace(/ › /g, " ") : "";
   const shops = shopAccounts();
   const links = shopLinks();
@@ -70,6 +76,13 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
             {hasKids && <span className="hint">It has sub-categories, so it stays at the top.</span>}
           </label>
         </div>
+
+        <h3 style={{ margin: "8px 0 0" }}>Size chart</h3>
+        <p className="hint" style={{ margin: 0 }}>
+          Picked by itself on Add product for products in this category{p && p.depth === 0 ? " and its sub-categories that have none of their own" : ""}. You can still change it for one product there.
+          {inherited && !ownChart ? ` Now using the ${inherited.from} size chart.` : ""}
+        </p>
+        <SizeChartPicker variant="category" current={ownChart} room={room} />
 
         <h3 style={{ margin: "8px 0 0" }}>Each marketplace&apos;s category</h3>
         <p className="hint" style={{ margin: 0 }}>

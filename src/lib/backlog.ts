@@ -63,6 +63,7 @@ export async function writeMissingListing(productId: number, channelKey: string)
     channelText: perChannel,
     customChannels: custom.map((c) => ({ key: c.key, label: c.label, titleLimit: c.title_limit })),
     variantText: variantSummary(listVariants(p.id)),
+    sizeChart: (await import("./sizeCharts")).parseChart(p.size_chart),
   });
   let data: unknown;
   if (channelKey.startsWith("c_")) {

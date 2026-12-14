@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { linkUnmatchedItems } from "./orders";
-import { variantSku } from "./skuParts";
+import { fitSku, SKU_MAX, variantSku } from "./skuParts";
 
 // SKUs start with the supplier's shop code (SOCKS WORLDS → SW), then words the AI
 // picks from the product (Hoodie-BLK), then the variation (S): SW-Hoodie-BLK-S.
@@ -24,14 +24,19 @@ export const cleanSku = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").
 export function withCode(code: string | null, rest: string): string {
   const r = cleanSku(rest);
   if (!code || !r) return r;
-  return r.toUpperCase().startsWith(code.toUpperCase() + "-") ? r : `${code}-${r}`;
+  return fitSku(r.toUpperCase().startsWith(code.toUpperCase() + "-") ? r : `${code}-${r}`);
+}
+
+/** Stops a SKU longer than Evri allows. */
+export function checkSkuLength(sku: string) {
+  if (sku.length > SKU_MAX) throw new Error(`SKU ${sku} has ${sku.length} characters. Evri allows ${SKU_MAX} at most, so make it shorter.`);
 }
 
 /** A SKU no other product uses, adding -2, -3... when needed. */
 export function uniqueSku(base: string, exceptId?: number): string {
   const taken = (s: string) => !!db().prepare(`SELECT 1 FROM products WHERE sku = ? AND id != ?`).get(s, exceptId ?? -1);
-  let sku = base;
-  for (let i = 2; taken(sku); i++) sku = `${base}-${i}`;
+  let sku = fitSku(base);
+  for (let i = 2; taken(sku); i++) sku = `${fitSku(base, SKU_MAX - String(i).length - 1)}-${i}`;
   return sku;
 }
 
@@ -65,6 +70,7 @@ export function approveSkus(productId: number, main: string, variants: Record<nu
   const code = shopCode((d.prepare(`SELECT supplier_id FROM products WHERE id = ?`).get(productId) as { supplier_id: number | null } | undefined)?.supplier_id);
   const sku = cleanSku(main);
   if (!sku) throw new Error("The SKU cannot be empty.");
+  checkSkuLength(sku);
   // Variation SKUs typed by hand are kept as typed; untouched ones follow the main SKU.
   const before = Object.fromEntries((d.prepare(`SELECT id, sku FROM products WHERE parent_id = ?`).all(productId) as { id: number; sku: string }[]).map((r) => [r.id, r.sku]));
   renameSku(productId, sku);
@@ -75,6 +81,7 @@ export function approveSkus(productId: number, main: string, variants: Record<nu
     const v = cleanSku(typed);
     if (!v || !(id in after)) continue;
     const next = v === before[id] ? after[id] : v;
+    checkSkuLength(next);
     if (seen.has(next)) throw new Error(`SKU ${next} is used twice.`);
     seen.add(next);
     if (next !== after[id]) {
@@ -117,6 +124,8 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
     if (!sku) throw new Error("A SKU cannot be empty.");
     if (seen.has(sku)) throw new Error(`SKU ${sku} is used twice.`);
     seen.add(sku);
+    const was = (d.prepare(`SELECT sku FROM products WHERE id = ?`).get(r.id) as { sku: string } | undefined)?.sku;
+    if (approve || sku !== was) checkSkuLength(sku);
     if (d.prepare(`SELECT 1 FROM products WHERE sku = ? AND id != ? AND id NOT IN (${keep.map(() => "?").join(",")})`).get(sku, r.id, ...keep.map((k) => k.id)))
       throw new Error(`SKU ${sku} is already used by another product.`);
     if (r.price.trim() && !Number.isFinite(Number(r.price.replace(/[£,]/g, "")))) throw new Error(`Price "${r.price}" for ${sku} is not a number.`);

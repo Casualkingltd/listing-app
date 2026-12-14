@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { saveSkuTableAction } from "@/app/product-actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { variantSku } from "@/lib/skuParts";
+import { SKU_MAX, variantSku } from "@/lib/skuParts";
 import { useRef } from "react";
 
 // One table for SKU, EAN, photo, stock and price: the numbers here go to every channel
@@ -152,7 +152,8 @@ export function SkuTable({
         <div className="grid2">
           <label>
             Main SKU (the listing)
-            <input value={mainSku} onChange={(e) => renameMain(e.target.value)} />
+            <input value={mainSku} onChange={(e) => renameMain(e.target.value)} className={mainSku.length > SKU_MAX ? "bad" : ""} />
+            {mainSku.length > SKU_MAX && <span className="warn" style={{ margin: 0 }}>{mainSku.length} characters: Evri allows {SKU_MAX}.</span>}
             {aiSku && aiSku !== mainSku && <span className="hint">AI suggests <strong>{aiSku}</strong> <button type="button" className="linklike" onClick={useAi}>Use it</button></span>}
           </label>
           <label>
@@ -227,7 +228,10 @@ export function SkuTable({
                     )}
                   </div>
                 </td>
-                <td><input value={r.sku} onChange={(e) => (hasVariants ? set(r.id, "sku", e.target.value) : renameMain(e.target.value))} style={{ minWidth: 200 }} /></td>
+                <td>
+                  <input value={r.sku} onChange={(e) => (hasVariants ? set(r.id, "sku", e.target.value) : renameMain(e.target.value))} className={r.sku.length > SKU_MAX ? "bad" : ""} style={{ minWidth: 200 }} />
+                  {r.sku.length > SKU_MAX && <div className="hint" style={{ color: "#b42318" }}>{r.sku.length} characters: Evri allows {SKU_MAX}</div>}
+                </td>
                 <td><input value={r.ean} onChange={(e) => set(r.id, "ean", e.target.value)} list="ean-options" placeholder={eanDefault} style={{ minWidth: 150 }} /></td>
                 {optionNames.map((n) => <td key={n}>{r.options[n] ?? ""}</td>)}
                 <td><input value={r.qty} onChange={(e) => set(r.id, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>

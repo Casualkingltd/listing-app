@@ -1,5 +1,5 @@
 import { db, type ProductRow } from "./db";
-import { skuPart, variantSku } from "./skuParts";
+import { fitSku, SKU_MAX, skuPart, variantSku } from "./skuParts";
 
 // Variations (size, colour...) are child products: each has its own SKU, stock,
 // supplier code and price, so orders, stock and purchase orders work per variation.
@@ -43,7 +43,7 @@ export function createVariants(parentId: number, options: { name: string; values
       const suffix = Object.values(c).map((v) => skuPart(v).toUpperCase()).join("-");
       const want = variantSku(parent.sku, c);
       let sku = want;
-      for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${want}-${i}`;
+      for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${fitSku(want, SKU_MAX - String(i).length - 1)}-${i}`;
       ins.run(sku, `${parent.title ?? parent.sku} (${variantLabel(c)})`, parentId, JSON.stringify(c), parent.supplier_id, parent.supplier_sku ? `${parent.supplier_sku}-${suffix}` : null,
         parent.cost_price, parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode);
       made++;
@@ -53,6 +53,7 @@ export function createVariants(parentId: number, options: { name: string; values
 }
 
 export function updateVariant(id: number, v: { sku: string; supplier_sku: string | null; sell_price: number | null; cost_price: number | null; stock_location: string | null }) {
+  if (v.sku.length > SKU_MAX) throw new Error(`SKU ${v.sku} has ${v.sku.length} characters. Evri allows ${SKU_MAX} at most, so make it shorter.`);
   const clash = db().prepare(`SELECT id FROM products WHERE sku = ? AND id != ?`).get(v.sku, id);
   if (clash) throw new Error(`SKU ${v.sku} is already used.`);
   db().prepare(`UPDATE products SET sku = ?, supplier_sku = ?, sell_price = ?, cost_price = ?, stock_location = ?, updated_at = datetime('now') WHERE id = ? AND parent_id IS NOT NULL`)
@@ -86,9 +87,9 @@ export function createVariantRows(
   for (const r of rows.slice(0, 100)) {
     const opts = Object.fromEntries(Object.entries(r.options).map(([k, v]) => [k.trim(), String(v).trim()]).filter(([k, v]) => k && v));
     if (!Object.keys(opts).length) continue;
-    const want = clean(r.sku) || variantSku(parent.sku, opts);
+    const want = fitSku(clean(r.sku) || variantSku(parent.sku, opts));
     let sku = want;
-    for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${want}-${i}`;
+    for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${fitSku(want, SKU_MAX - String(i).length - 1)}-${i}`;
     const price = Number(String(r.price).replace(/[£,]/g, ""));
     const cost = Number(String(r.cost ?? "").replace(/[£,]/g, ""));
     const id = Number(

@@ -11,6 +11,7 @@ import { getProduct } from "@/lib/products";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
+import { readCategoryChart, setCategoryChart } from "@/lib/sizeCharts";
 import { addStarterCategories, deleteProductCategory, findChannelCategories, getProductCategory, MAPPABLE, saveChannelMap, saveProductCategory, shopAccounts, startShopSync } from "@/lib/categories";
 
 const enc = encodeURIComponent;
@@ -206,6 +207,8 @@ export async function saveProductCategoryAction(f: FormData) {
   const clash = db().prepare(`SELECT id FROM product_categories WHERE name = ? COLLATE NOCASE AND parent_id IS ? AND id != ?`).get(name, parentId, id0 ?? -1);
   if (clash) redirect(`${back}&error=${enc(`There is already a category called ${name} here.`)}`);
   const id = saveProductCategory({ id: id0, name, parentId });
+  const chart = await readCategoryChart(f);
+  if (chart !== undefined) setCategoryChart(id, chart);
   const map: Record<string, { value: string; label: string | null }> = {};
   for (const m of MAPPABLE) if (f.has(`map_${m.key}`)) map[m.key] = { value: String(f.get(`map_${m.key}`) ?? ""), label: s(f, `map_${m.key}_label`) };
   saveChannelMap(id, map);
