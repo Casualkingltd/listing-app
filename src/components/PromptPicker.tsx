@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 
-export type PickerCategory = { id: number; name: string; path: string; depth: number; body: string; summary: string; channels: Record<string, string>; mapped: string };
+export type PickerCategory = { id: number; name: string; body: string; summary: string; channels: Record<string, string> };
 export type PickerChannel = { key: string; label: string; text: string };
 
 /** One category dropdown: picking a category sets the prompt for every channel at once. */
@@ -24,22 +24,15 @@ export function PromptPicker({ categories, category, categoryText, channels }: {
   return (
     <div className="stack">
       <label>
-        Product category
+        AI prompt
         <select name="prompt_category_id" value={cat} onChange={(e) => pick(e.target.value)}>
           <option value="">None</option>
-          {categories.filter((p) => p.depth === 0 && !categories.some((k) => k.depth > 0 && k.path.startsWith(`${p.name} › `))).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          {categories.filter((p) => p.depth === 0 && categories.some((k) => k.depth > 0 && k.path.startsWith(`${p.name} › `))).map((top) => (
-            <optgroup key={top.id} label={top.name}>
-              <option value={top.id}>{top.name} (general)</option>
-              {categories.filter((k) => k.depth > 0 && k.path.startsWith(`${top.name} › `)).map((k) => <option key={k.id} value={k.id}>{k.path}</option>)}
-            </optgroup>
-          ))}
+          {categories.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <span className="hint">
-          {chosen ? `Prompts for ${filled} of ${channels.length} channels are filled in from ${chosen.path}. ` : "No prompts will be used. "}
+          {chosen ? `Prompts for ${filled} of ${channels.length} channels are filled in from ${chosen.name}. ` : "No prompts will be used. "}
           {chosen?.summary ? `${chosen.summary}. ` : ""}
-          {chosen ? (chosen.mapped ? `Marketplace categories: ${chosen.mapped}. ` : "No marketplace categories set for it yet, so the AI suggests them. ") : ""}
-          <a href={`/prompts${chosen ? `?cat=${chosen.id}` : ""}`}>Add or edit categories</a>
+          <a href={`/prompts${chosen ? `?cat=${chosen.id}` : ""}`}>Add or edit AI prompts</a>
         </span>
       </label>
       {/* The text sent with this product. Hidden until you want to change it for this product only. */}

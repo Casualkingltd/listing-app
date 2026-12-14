@@ -460,6 +460,56 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now')),
      PRIMARY KEY (category_id, account_id)
    );`,
+  // Product categories get their own list, apart from AI prompts. The tree made in the AI prompts list moves here
+  // (with its marketplace and shop links); a moved category that had prompt text written in it also stays as an AI prompt.
+  `CREATE TABLE product_categories (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     name TEXT NOT NULL,
+     parent_id INTEGER REFERENCES product_categories(id) ON DELETE CASCADE,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TEMP TABLE _moved AS
+     SELECT id FROM prompts WHERE kind = 'category' AND (
+       parent_id IS NOT NULL
+       OR id IN (SELECT parent_id FROM prompts WHERE parent_id IS NOT NULL)
+       OR id IN (SELECT category_id FROM category_channels)
+       OR id IN (SELECT category_id FROM category_shops));
+   CREATE TEMP TABLE _texty AS
+     SELECT id FROM prompts WHERE id IN (SELECT id FROM _moved) AND (trim(body) != ''
+       OR id IN (SELECT category_id FROM category_prompts WHERE trim(body) != ''));
+   INSERT INTO product_categories (id, name, parent_id)
+     SELECT id, name, parent_id FROM prompts WHERE id IN (SELECT id FROM _moved) ORDER BY parent_id IS NOT NULL, id;
+   ALTER TABLE category_channels RENAME TO _cc_old;
+   ALTER TABLE category_shops RENAME TO _cs_old;
+   CREATE TABLE category_channels (
+     category_id INTEGER NOT NULL REFERENCES product_categories(id) ON DELETE CASCADE,
+     channel TEXT NOT NULL,
+     value TEXT NOT NULL,
+     label TEXT,
+     PRIMARY KEY (category_id, channel)
+   );
+   CREATE TABLE category_shops (
+     category_id INTEGER NOT NULL REFERENCES product_categories(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     external_id TEXT NOT NULL,
+     name TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (category_id, account_id)
+   );
+   INSERT INTO category_channels SELECT * FROM _cc_old WHERE category_id IN (SELECT id FROM product_categories);
+   INSERT INTO category_shops SELECT * FROM _cs_old WHERE category_id IN (SELECT id FROM product_categories);
+   DROP TABLE _cc_old;
+   DROP TABLE _cs_old;
+   ALTER TABLE products ADD COLUMN category_id INTEGER REFERENCES product_categories(id) ON DELETE SET NULL;
+   UPDATE products SET category_id = json_extract(prompt_choice, '$.category.id')
+     WHERE prompt_choice IS NOT NULL AND json_valid(prompt_choice) AND json_extract(prompt_choice, '$.category.id') IN (SELECT id FROM product_categories);
+   UPDATE prompts SET name = (SELECT p.name FROM prompts p WHERE p.id = prompts.parent_id) || ' ' || name
+     WHERE id IN (SELECT id FROM _texty) AND parent_id IS NOT NULL;
+   UPDATE prompts SET parent_id = NULL WHERE parent_id IS NOT NULL;
+   DELETE FROM category_prompts WHERE category_id IN (SELECT id FROM _moved) AND category_id NOT IN (SELECT id FROM _texty);
+   DELETE FROM prompts WHERE id IN (SELECT id FROM _moved) AND id NOT IN (SELECT id FROM _texty);
+   DROP TABLE _moved;
+   DROP TABLE _texty;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -523,6 +573,7 @@ export type ProductRow = {
   weight_g: number | null;
   photo_mode: string;
   prompt_choice: string | null;
+  category_id?: number | null;
   created_by: number | null;
   channel_main: string | null;
   channel_only: string | null;

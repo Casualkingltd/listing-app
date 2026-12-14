@@ -1,7 +1,6 @@
 import { db, type Account } from "./db";
-import { categoryLine, ensureGeneral, listCategories, savePrompt, type TreeCategory } from "./prompts";
 
-// Product categories (Men > T-shirts) are the AI prompt categories, arranged as a tree.
+// Product categories (Men > T-shirts): a tree of your own, separate from the AI prompts.
 // Each one can be matched to every marketplace's own category, and made on shops that allow it:
 //   - Marketplace categories (eBay, Amazon, Etsy, TikTok) belong to the marketplace. We can only pick one, never make one.
 //   - Shop categories belong to you: eBay Store categories and Etsy shop sections. ListFlow can make those.
@@ -16,6 +15,85 @@ export type MapKey = (typeof MAPPABLE)[number]["key"];
 
 /** Channels where ListFlow can make your own categories. */
 export const SHOP_KINDS: Record<string, string> = { ebay: "eBay Store categories", etsy: "Etsy shop sections" };
+
+// ---------- The tree ----------
+
+export type Category = { id: number; name: string; parent_id: number | null };
+export type TreeCategory = Category & { depth: number; path: string; parentName: string | null };
+
+/** Top categories A to Z, each followed by its sub-categories A to Z. */
+export function listProductCategories(): TreeCategory[] {
+  const all = db().prepare(`SELECT id, name, parent_id FROM product_categories ORDER BY name COLLATE NOCASE`).all() as Category[];
+  const ids = new Set(all.map((c) => c.id));
+  const out: TreeCategory[] = [];
+  const walk = (parent: Category | null, depth: number, path: string) => {
+    for (const c of all.filter((x) => (parent ? x.parent_id === parent.id : !x.parent_id || !ids.has(x.parent_id)))) {
+      const full = path ? `${path} › ${c.name}` : c.name;
+      out.push({ ...c, depth, path: full, parentName: parent?.name ?? null });
+      if (depth < 1) walk(c, depth + 1, full);
+    }
+  };
+  walk(null, 0, "");
+  return out;
+}
+
+export function getProductCategory(id: number | null | undefined): Category | null {
+  if (!id) return null;
+  return (db().prepare(`SELECT id, name, parent_id FROM product_categories WHERE id = ?`).get(id) as Category | undefined) ?? null;
+}
+
+/** A category and the one above it, top first (Men, then T-shirts). */
+export function categoryLine(id: number | null | undefined): Category[] {
+  const line: Category[] = [];
+  let c = getProductCategory(id);
+  while (c && line.length < 3) {
+    line.unshift(c);
+    c = getProductCategory(c.parent_id);
+  }
+  return line;
+}
+
+/** "Men > T-shirts", for the AI. */
+export const categoryPath = (id: number | null | undefined) => categoryLine(id).map((c) => c.name).join(" > ");
+
+export function saveProductCategory(c: { id?: number | null; name: string; parentId: number | null }): number {
+  if (c.id) {
+    db().prepare(`UPDATE product_categories SET name = ?, parent_id = ? WHERE id = ?`).run(c.name, c.parentId, c.id);
+    return c.id;
+  }
+  return Number(db().prepare(`INSERT INTO product_categories (name, parent_id) VALUES (?, ?)`).run(c.name, c.parentId).lastInsertRowid);
+}
+
+export function deleteProductCategory(id: number) {
+  db().prepare(`DELETE FROM product_categories WHERE id = ?`).run(id);
+}
+
+// ---------- The last category picked on Add product ----------
+
+export function lastProductCategory(): number | null {
+  const r = db().prepare(`SELECT value FROM settings WHERE key = 'last_product_category'`).get() as { value: string } | undefined;
+  return r ? Number(r.value) || null : null;
+}
+export function setLastProductCategory(id: number | null) {
+  db().prepare(`INSERT INTO settings (key, value) VALUES ('last_product_category', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(id ?? ""));
+}
+
+/** Everything the category dropdown needs. */
+export function categoryPickerProps(selected: number | null | undefined) {
+  const maps = channelMapSummary();
+  return {
+    categories: listProductCategories().map((c) => ({ id: c.id, path: c.path, depth: c.depth, parent_id: c.parent_id, mapped: maps[c.id] ?? (c.parent_id ? maps[c.parent_id] ?? "" : "") })),
+    selected: selected ?? null,
+  };
+}
+
+/** Reads the category dropdown from a form; undefined when the form had none. */
+export function readProductCategory(f: FormData): number | null | undefined {
+  if (!f.has("product_category_id")) return undefined;
+  const id = Number(f.get("product_category_id")) || null;
+  setLastProductCategory(id);
+  return getProductCategory(id) ? id : null;
+}
 
 // ---------- Marketplace categories ----------
 
@@ -74,11 +152,7 @@ export function shopAccounts(): Account[] {
   return db().prepare(`SELECT * FROM accounts WHERE active = 1 AND connected = 1 AND channel IN ('ebay', 'etsy') ORDER BY channel, name COLLATE NOCASE`).all() as Account[];
 }
 
-/** The categories that go to shops: everything except General. */
-const shopCategories = () => {
-  const gid = ensureGeneral();
-  return listCategories().filter((c) => c.id !== gid);
-};
+const shopCategories = () => listProductCategories();
 
 /** Etsy sections are one flat list, so a sub-category becomes "Men T-shirts". Top categories with sub-categories get no section. */
 function etsyName(c: TreeCategory, all: TreeCategory[]) {
@@ -175,14 +249,8 @@ async function syncShop(accountId: number, job: ShopJob) {
  * What a product's category means for one account: the marketplace's category (the deepest one set,
  * so a sub-category without its own uses its parent's) and the shop category made on that account.
  */
-export function categoryForPublish(promptChoice: string | null, accountId: number, channel: string) {
-  let id: number | null = null;
-  try {
-    id = promptChoice ? Number(JSON.parse(promptChoice)?.category?.id) || null : null;
-  } catch {
-    id = null;
-  }
-  if (!id || id === ensureGeneral()) return undefined;
+export function categoryForPublish(id: number | null | undefined, accountId: number, channel: string) {
+  if (!id) return undefined;
   const line = categoryLine(id);
   if (!line.length) return undefined;
   const out: { marketplace?: string; storePath?: string[]; shopSectionId?: string } = {};
@@ -232,17 +300,17 @@ export const STARTER: Record<string, string[]> = {
 export function addStarterCategories(): number {
   let added = 0;
   const find = (name: string, parent: number | null) =>
-    (db().prepare(`SELECT id FROM prompts WHERE kind = 'category' AND name = ? COLLATE NOCASE AND parent_id IS ?`).get(name, parent) as { id: number } | undefined)?.id;
+    (db().prepare(`SELECT id FROM product_categories WHERE name = ? COLLATE NOCASE AND parent_id IS ?`).get(name, parent) as { id: number } | undefined)?.id;
   db().transaction(() => {
     for (const [top, subs] of Object.entries(STARTER)) {
       let pid = find(top, null);
       if (!pid) {
-        pid = savePrompt({ kind: "category", name: top, body: "", defaults: {}, required: [] });
+        pid = saveProductCategory({ name: top, parentId: null });
         added++;
       }
       for (const s of subs) {
         if (find(s, pid)) continue;
-        savePrompt({ kind: "category", name: s, body: "", defaults: {}, required: [], parentId: pid });
+        saveProductCategory({ name: s, parentId: pid });
         added++;
       }
     }
