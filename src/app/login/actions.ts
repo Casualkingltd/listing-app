@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { COOKIE, COOKIE_MAX_AGE, makePendingToken, makeToken, PENDING_COOKIE, PENDING_MAX_AGE, verifyPendingToken } from "@/lib/auth";
 import { checkPassword, hashPassword, userCount } from "@/lib/users";
-import { checkTotp, clearFails, isLocked, markTotpUsed, passwordExpired, passwordProblem, recordFail, secUser, storeTotpSecret, userTotpSecret } from "@/lib/security";
+import { checkTotp, clearFails, isLocked, markTotpUsed, passwordExpired, passwordProblem, recordFail, resetTotp, secUser, storeTotpSecret, userTotpSecret } from "@/lib/security";
 
 const enc = encodeURIComponent;
 const secure = process.env.NODE_ENV === "production";
@@ -79,6 +79,31 @@ export async function verifyCode(f: FormData) {
   if (!u.totp_enabled) storeTotpSecret(id, secret, true);
   await startSession(id);
   redirect(passwordExpired(u) ? "/change-password" : "/");
+}
+
+/**
+ * Lost authenticator, for an admin: after the right password, the SETUP_CODE from the hosting
+ * settings clears this person's two-step login so they can scan a new QR code straight away.
+ * Wrong codes count towards the same lockout as wrong passwords.
+ */
+export async function recoverTwoStep(f: FormData) {
+  const id = await pendingUserId();
+  if (!id) redirect("/login?error=timeout");
+  const u = secUser(id)!;
+  if (isLocked(u)) redirect("/login?error=locked");
+  if (!u.is_admin) redirect("/login/verify?error=recover-admin");
+  const real = (process.env.SETUP_CODE || "").trim();
+  if (!real) redirect("/login/verify?error=recover-missing");
+  const a = crypto.createHash("sha256").update(String(f.get("setup_code") || "").trim()).digest();
+  const b = crypto.createHash("sha256").update(real).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    recordFail(id);
+    redirect("/login/verify?error=recover");
+  }
+  clearFails(id);
+  resetTotp(id);
+  console.log(`[security] two-step login reset with the setup code for user ${u.username}`);
+  redirect("/login/verify?reset=1");
 }
 
 export async function cancelLogin() {
