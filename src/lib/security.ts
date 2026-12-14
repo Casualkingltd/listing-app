@@ -29,6 +29,7 @@ export type SecUser = {
   failed_logins: number;
   locked_until: string | null;
   last_totp_step: number | null;
+  is_admin: number;
 };
 
 export function secUser(id: number): SecUser | null {
