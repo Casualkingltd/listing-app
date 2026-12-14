@@ -4,6 +4,7 @@ import Link from "next/link";
 import { createProduct, type FormState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AccountPicker } from "@/components/AccountPicker";
+import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
@@ -46,7 +47,7 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, room, summary }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable } }) {
+export function NewProductForm({ suppliers, accounts, prompts, categories, room, summary }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable } }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
@@ -181,8 +182,9 @@ export function NewProductForm({ suppliers, accounts, prompts, room, summary }: 
       </div>
 
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>3. Category and AI prompts</h2>
-        <p className="hint">Pick the category, e.g. Men › T-shirts. Its prompts go to every channel, and each marketplace gets the category you matched to it. It stays selected for your next product until you pick another.</p>
+        <h2 style={{ marginTop: 0 }}>3. Category and AI prompt</h2>
+        <p className="hint">Both stay selected for your next product until you pick others.</p>
+        <ProductCategoryPicker {...categories} />
         <PromptPicker {...prompts} />
       </div>
 

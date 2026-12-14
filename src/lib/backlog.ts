@@ -49,7 +49,8 @@ export async function writeMissingListing(productId: number, channelKey: string)
   const p = getProduct(productId);
   if (!p) throw new Error("Product not found");
   const choice = p.prompt_choice ? JSON.parse(p.prompt_choice) : null;
-  const { categoryText, perChannel } = describeForAi(choice);
+  const { categoryPath } = await import("./categories");
+  const { categoryText, perChannel } = describeForAi(choice, categoryPath(p.category_id));
   const custom = listCustomChannels().filter((c) => c.key === channelKey);
   const gen = await generateListings({
     sku: p.sku,

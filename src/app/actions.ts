@@ -1,5 +1,6 @@
 "use server";
 
+import { categoryPath, readProductCategory } from "@/lib/categories";
 import { makeAutoMainPhotos } from "@/lib/autoPhotos";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -42,7 +43,7 @@ async function runAi(productId: number) {
   if (!p) return;
   try {
     const choice = p.prompt_choice ? (JSON.parse(p.prompt_choice) as PromptChoice) : null;
-    const { categoryText, perChannel } = describeForAi(choice);
+    const { categoryText, perChannel } = describeForAi(choice, categoryPath(p.category_id));
     const variants = listVariants(p.id);
     const gen = await generateListings({
       sku: p.sku,
@@ -181,6 +182,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   }
   const choice = readPromptChoice(f);
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
+  const cat = readProductCategory(f);
+  if (cat !== undefined) db().prepare(`UPDATE products SET category_id = ? WHERE id = ?`).run(cat, id);
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   for (const a of targets) ins.run(id, a);
@@ -247,6 +250,8 @@ export async function regenerate(f: FormData) {
   if (extra !== null) db().prepare(`UPDATE products SET notes = ? WHERE id = ?`).run(extra, id);
   const choice = readPromptChoice(f);
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
+  const cat = readProductCategory(f);
+  if (cat !== undefined) db().prepare(`UPDATE products SET category_id = ? WHERE id = ?`).run(cat, id);
   await runAi(id);
   revalidatePath(`/products/${id}`);
 }

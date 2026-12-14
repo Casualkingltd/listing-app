@@ -1,6 +1,5 @@
 import { db } from "./db";
 import { CHANNELS } from "./channels";
-import { channelMapSummary } from "./categories";
 
 // Saved AI instructions. Channel prompts apply to one channel's listing;
 // category prompts (the "master" prompt) apply to every channel.
@@ -15,7 +14,7 @@ export const PROMPT_DEFAULTS = [
 ] as const;
 
 export type PromptDefaults = Partial<Record<(typeof PROMPT_DEFAULTS)[number]["key"], string>>;
-export type Prompt = { id: number; kind: "channel" | "category"; channel: string | null; name: string; body: string; defaults: PromptDefaults; required: string[]; updated_at: string; parent_id?: number | null };
+export type Prompt = { id: number; kind: "channel" | "category"; channel: string | null; name: string; body: string; defaults: PromptDefaults; required: string[]; updated_at: string };
 type Row = Omit<Prompt, "defaults" | "required"> & { defaults: string | null; required: string | null };
 
 const hydrate = (r: Row): Prompt => ({ ...r, defaults: r.defaults ? JSON.parse(r.defaults) : {}, required: r.required ? JSON.parse(r.required) : [] });
@@ -33,23 +32,19 @@ export function getPrompt(id: number | null | undefined): Prompt | null {
   return r ? hydrate(r) : null;
 }
 
-export function savePrompt(p: { id?: number | null; kind: "channel" | "category"; channel?: string | null; name: string; body: string; defaults: PromptDefaults; required: string[]; parentId?: number | null }) {
+export function savePrompt(p: { id?: number | null; kind: "channel" | "category"; channel?: string | null; name: string; body: string; defaults: PromptDefaults; required: string[] }) {
   const defaults = JSON.stringify(Object.fromEntries(Object.entries(p.defaults).filter(([, v]) => v)));
   const required = JSON.stringify(p.required.filter(Boolean));
-  const parent = p.kind === "category" ? p.parentId ?? null : null;
   if (p.id) {
-    db().prepare(`UPDATE prompts SET name = ?, body = ?, defaults = ?, required = ?, parent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(p.name, p.body, defaults, required, parent, p.id);
+    db().prepare(`UPDATE prompts SET name = ?, body = ?, defaults = ?, required = ?, updated_at = datetime('now') WHERE id = ?`).run(p.name, p.body, defaults, required, p.id);
     return p.id;
   }
   return Number(
-    db().prepare(`INSERT INTO prompts (kind, channel, name, body, defaults, required, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(p.kind, p.kind === "channel" ? p.channel : null, p.name, p.body, defaults, required, parent).lastInsertRowid,
+    db().prepare(`INSERT INTO prompts (kind, channel, name, body, defaults, required) VALUES (?, ?, ?, ?, ?, ?)`).run(p.kind, p.kind === "channel" ? p.channel : null, p.name, p.body, defaults, required).lastInsertRowid,
   );
 }
 
 export function deletePrompt(id: number) {
-  // Sub-categories go with their parent.
-  const kids = db().prepare(`SELECT id FROM prompts WHERE parent_id = ?`).all(id) as { id: number }[];
-  for (const k of kids) deletePrompt(k.id);
   db().prepare(`DELETE FROM category_prompts WHERE category_id = ?`).run(id);
   db().prepare(`DELETE FROM prompts WHERE id = ?`).run(id);
 }
@@ -71,53 +66,11 @@ export function ensureGeneral(): number {
   return id;
 }
 
-export type TreeCategory = Prompt & { depth: number; path: string; parentName: string | null };
-
-/** Categories with General first, then each top category A to Z followed by its sub-categories A to Z. */
-export function listCategories(): TreeCategory[] {
+/** Categories with General first, then A to Z. */
+export function listCategories(): Prompt[] {
   const gid = ensureGeneral();
   const all = listPrompts("category");
-  const byParent = new Map<number | null, Prompt[]>();
-  const ids = new Set(all.map((p) => p.id));
-  for (const p of all) {
-    const k = p.parent_id && ids.has(p.parent_id) ? p.parent_id : null;
-    byParent.set(k, [...(byParent.get(k) ?? []), p]);
-  }
-  const out: TreeCategory[] = [];
-  const walk = (parent: Prompt | null, depth: number, path: string) => {
-    for (const p of byParent.get(parent?.id ?? null) ?? []) {
-      if (out.some((o) => o.id === p.id)) continue;
-      const full = path ? `${path} › ${p.name}` : p.name;
-      out.push({ ...p, depth, path: full, parentName: parent?.name ?? null });
-      if (depth < 2) walk(p, depth + 1, full);
-    }
-  };
-  walk(null, 0, "");
-  return [...out.filter((p) => p.id === gid), ...out.filter((p) => p.id !== gid)];
-}
-
-/** A category and the ones above it, top first (Men, then T-shirts). */
-export function categoryLine(id: number | null | undefined): Prompt[] {
-  const line: Prompt[] = [];
-  let p = getPrompt(id);
-  while (p && line.length < 4) {
-    line.unshift(p);
-    p = p.parent_id ? getPrompt(p.parent_id) : null;
-  }
-  return line;
-}
-
-/** Channel prompts for a sub-category: the parent's text first, then its own. */
-export function inheritedTexts(id: number | null | undefined): { body: string; channels: Record<string, string> } {
-  const line = categoryLine(id);
-  const join = (xs: string[]) => xs.map((x) => x.trim()).filter(Boolean).join("\n");
-  const channels: Record<string, string> = {};
-  const perLevel = line.map((p) => categoryTexts(p.id));
-  for (const c of listingChannels()) {
-    const t = join(perLevel.map((t) => t[c.key] ?? ""));
-    if (t) channels[c.key] = t;
-  }
-  return { body: join(line.map((p) => p.body)), channels };
+  return [...all.filter((p) => p.id === gid), ...all.filter((p) => p.id !== gid)];
 }
 
 export function categoryTexts(categoryId: number | null | undefined): Record<string, string> {
@@ -173,8 +126,9 @@ export function setLastPromptId(slot: string, id: number | null) {
 /** The prompt choice saved on a product: which saved prompts, plus the text as used for that product. */
 export type PromptChoice = { category?: { id: number | null; text: string }; channels: Record<string, { id: number | null; text: string }> };
 
-export function describeForAi(choice: PromptChoice | null) {
-  if (!choice) return { categoryText: "", perChannel: {} as Record<string, string> };
+export function describeForAi(choice: PromptChoice | null, productCategory?: string) {
+  const where = productCategory ? `Product category: ${productCategory}` : "";
+  if (!choice) return { categoryText: where, perChannel: {} as Record<string, string> };
   const fmt = (p: Prompt | null, text: string) => {
     const parts = [text.trim()];
     const d = p?.defaults ?? {};
@@ -187,11 +141,7 @@ export function describeForAi(choice: PromptChoice | null) {
     if (p?.required.length) parts.push(`These details must be filled in (if unknown, add them to master.needs_checking): ${p.required.join(", ")}.`);
     return parts.filter(Boolean).join("\n");
   };
-  const line = choice.category ? categoryLine(choice.category.id) : [];
-  // A sub-category takes its parent's default settings unless it sets its own.
-  const merged: Prompt | null = line.length ? { ...line[line.length - 1], defaults: Object.assign({}, ...line.map((p) => p.defaults)), required: [...new Set(line.flatMap((p) => p.required))] } : null;
-  const where = line.length ? `Product category: ${line.map((p) => p.name).join(" > ")}` : "";
-  const cat = choice.category ? [where, fmt(merged, choice.category.text)].filter(Boolean).join("\n") : "";
+  const cat = [where, choice.category ? fmt(getPrompt(choice.category.id), choice.category.text) : ""].filter(Boolean).join("\n");
   const perChannel = Object.fromEntries(Object.entries(choice.channels).map(([k, v]) => [k, fmt(getPrompt(v.id), v.text)]).filter(([, t]) => t));
   return { categoryText: cat, perChannel };
 }
@@ -199,7 +149,7 @@ export function describeForAi(choice: PromptChoice | null) {
 /** Details the chosen category prompt says must be filled, for highlighting on the product page. */
 export function requiredFor(choice: PromptChoice | null): string[] {
   if (!choice) return [];
-  const ids = [...categoryLine(choice.category?.id).map((p) => p.id), ...Object.values(choice.channels).map((c) => c.id)];
+  const ids = [choice.category?.id, ...Object.values(choice.channels).map((c) => c.id)];
   return [...new Set(ids.flatMap((id) => getPrompt(id)?.required ?? []))];
 }
 
@@ -214,15 +164,11 @@ export function pickerProps(choice: PromptChoice | null) {
   const chans = listingChannels();
   const wanted = choice ? choice.category?.id ?? null : lastPromptId("category");
   const cat = categories.find((c) => c.id === wanted) ?? (choice ? null : categories[0]) ?? null;
-  const texts = inheritedTexts(cat?.id).channels;
-  const maps = channelMapSummary();
+  const texts = categoryTexts(cat?.id);
   return {
-    categories: categories.map((p) => {
-      const t = inheritedTexts(p.id);
-      return { id: p.id, name: p.name, path: p.path, depth: p.depth, body: t.body, summary: summarise(p), channels: t.channels, mapped: maps[p.id] ?? "" };
-    }),
+    categories: categories.map((p) => ({ id: p.id, name: p.name, body: p.body, summary: summarise(p), channels: categoryTexts(p.id) })),
     category: cat?.id ?? null,
-    categoryText: choice?.category?.text ?? (cat ? inheritedTexts(cat.id).body : ""),
+    categoryText: choice?.category?.text ?? cat?.body ?? "",
     channels: chans.map((c) => ({ key: c.key, label: c.label, text: choice?.channels[c.key]?.text ?? texts[c.key] ?? "" })),
   };
 }

@@ -12,6 +12,8 @@ import { PHOTO_CHANNELS } from "@/lib/imagePresets";
 import { listingChannels, pickerProps, requiredFor, type PromptChoice } from "@/lib/prompts";
 import { listVariants, variantLabel } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
+import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
+import { categoryPickerProps } from "@/lib/categories";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
 import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
@@ -206,6 +208,8 @@ export default async function ProductPage({
           <textarea name="notes" rows={5} defaultValue={p.notes ?? ""} />
           <span className="hint">Change these, then rewrite. This replaces the channel listings, including your edits.</span>
         </label>
+        <h3>Category</h3>
+        <ProductCategoryPicker {...categoryPickerProps(p.category_id)} />
         <h3>AI instructions</h3>
         <PromptPicker {...pickerProps(choice)} />
         <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>
@@ -708,6 +712,8 @@ export default async function ProductPage({
           <textarea name="notes" rows={5} defaultValue={p.notes ?? ""} />
           <span className="hint">Change these, then rewrite. This replaces the channel listings, including your edits.</span>
         </label>
+        <h3>Category</h3>
+        <ProductCategoryPicker {...categoryPickerProps(p.category_id)} />
         <h3>AI instructions</h3>
         <PromptPicker {...pickerProps(choice)} />
         <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>
