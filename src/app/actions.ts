@@ -1,6 +1,7 @@
 "use server";
 
 import { categoryPath, readProductCategory } from "@/lib/categories";
+import { copyImage, parseChart, readSizeChart } from "@/lib/sizeCharts";
 import { makeAutoMainPhotos } from "@/lib/autoPhotos";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -56,6 +57,7 @@ async function runAi(productId: number) {
       channelText: perChannel,
       customChannels: listCustomChannels().map((c) => ({ key: c.key, label: c.label, titleLimit: c.title_limit })),
       variantText: variantSummary(variants),
+      sizeChart: parseChart(p.size_chart),
     });
     saveGeneration(productId, gen);
   } catch (e) {
@@ -63,6 +65,22 @@ async function runAi(productId: number) {
       .prepare(`UPDATE products SET status = 'error', ai_error = ?, updated_at = datetime('now') WHERE id = ?`)
       .run(e instanceof Error ? e.message : String(e), productId);
   }
+}
+
+/** Stores the size chart chosen on the form. Returns a copy of its picture when it should also be the last listing photo. */
+async function saveSizeChart(id: number, f: FormData): Promise<string | null> {
+  const p = getProduct(id);
+  if (!p) return null;
+  const chart = await readSizeChart(f, p.category_id);
+  if (chart === undefined) return null;
+  db().prepare(`UPDATE products SET size_chart = ? WHERE id = ?`).run(chart ? JSON.stringify({ image: chart.image ?? null, text: chart.text ?? null }) : null, id);
+  return chart?.photo && chart.image ? copyImage(chart.image) : null;
+}
+
+/** Puts a picture at the end of the product's photos. */
+function addLastPhoto(id: number, name: string | null) {
+  const p = getProduct(id);
+  if (p && name) db().prepare(`UPDATE products SET images = ? WHERE id = ?`).run(JSON.stringify([...p.images, name]), id);
 }
 
 export async function createProduct(_prev: FormState, f: FormData): Promise<FormState> {
@@ -184,6 +202,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
   const cat = readProductCategory(f);
   if (cat !== undefined) db().prepare(`UPDATE products SET category_id = ? WHERE id = ?`).run(cat, id);
+  const chartPhoto = await saveSizeChart(id, f);
   const targets = f.getAll("account_ids").map(Number).filter(Boolean);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   for (const a of targets) ins.run(id, a);
@@ -237,6 +256,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   } catch (e) {
     warnings.push(`Automatic main photos: ${e instanceof Error ? e.message : e}`);
   }
+  // The size chart goes last, after the automatic main photos are made, so it never becomes a main photo.
+  addLastPhoto(id, chartPhoto);
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
   }
@@ -252,6 +273,7 @@ export async function regenerate(f: FormData) {
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
   const cat = readProductCategory(f);
   if (cat !== undefined) db().prepare(`UPDATE products SET category_id = ? WHERE id = ?`).run(cat, id);
+  addLastPhoto(id, await saveSizeChart(id, f));
   await runAi(id);
   revalidatePath(`/products/${id}`);
 }

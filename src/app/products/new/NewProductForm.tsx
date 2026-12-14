@@ -5,6 +5,7 @@ import { createProduct, type FormState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AccountPicker } from "@/components/AccountPicker";
 import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
+import { SizeChartPicker } from "@/components/SizeChartPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
@@ -47,7 +48,7 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, categories, room, summary }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable } }) {
+export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, summary }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable } }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
@@ -182,9 +183,11 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, room,
       </div>
 
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>3. Category and AI prompt</h2>
+        <h2 style={{ marginTop: 0 }}>3. Category, size chart and AI prompt</h2>
         <p className="hint">Both stay selected for your next product until you pick others.</p>
         <ProductCategoryPicker {...categories} />
+        <h3 style={{ margin: "8px 0 0" }}>Size chart</h3>
+        <SizeChartPicker variant="product" charts={charts} selected={categories.selected} room={room} />
         <PromptPicker {...prompts} />
       </div>
 

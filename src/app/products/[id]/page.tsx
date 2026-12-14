@@ -14,6 +14,9 @@ import { listVariants, variantLabel } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
 import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
 import { categoryPickerProps } from "@/lib/categories";
+import { SizeChartPicker } from "@/components/SizeChartPicker";
+import { chartsForPicker, parseChart } from "@/lib/sizeCharts";
+import { roomForPicker } from "@/lib/photoRoom";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
 import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
@@ -210,6 +213,8 @@ export default async function ProductPage({
         </label>
         <h3>Category</h3>
         <ProductCategoryPicker {...categoryPickerProps(p.category_id)} />
+        <h3>Size chart</h3>
+        <SizeChartPicker variant="product" charts={chartsForPicker()} selected={p.category_id ?? null} current={parseChart(p.size_chart)} room={roomForPicker()} />
         <h3>AI instructions</h3>
         <PromptPicker {...pickerProps(choice)} />
         <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>
@@ -714,6 +719,8 @@ export default async function ProductPage({
         </label>
         <h3>Category</h3>
         <ProductCategoryPicker {...categoryPickerProps(p.category_id)} />
+        <h3>Size chart</h3>
+        <SizeChartPicker variant="product" charts={chartsForPicker()} selected={p.category_id ?? null} current={parseChart(p.size_chart)} room={roomForPicker()} />
         <h3>AI instructions</h3>
         <PromptPicker {...pickerProps(choice)} />
         <div><SubmitButton pending="Rewriting... about a minute">Rewrite all listings</SubmitButton></div>

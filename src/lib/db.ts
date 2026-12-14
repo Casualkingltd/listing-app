@@ -510,6 +510,9 @@ const MIGRATIONS: string[] = [
    DELETE FROM prompts WHERE id IN (SELECT id FROM _moved) AND id NOT IN (SELECT id FROM _texty);
    DROP TABLE _moved;
    DROP TABLE _texty;`,
+  // Size charts: {"image":"file.jpg","text":"..."} as the default for a category, and as used for one product.
+  `ALTER TABLE product_categories ADD COLUMN size_chart TEXT;
+   ALTER TABLE products ADD COLUMN size_chart TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -574,6 +577,7 @@ export type ProductRow = {
   photo_mode: string;
   prompt_choice: string | null;
   category_id?: number | null;
+  size_chart?: string | null;
   created_by: number | null;
   channel_main: string | null;
   channel_only: string | null;

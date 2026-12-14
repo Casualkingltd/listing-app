@@ -3,6 +3,7 @@ import { NewProductForm } from "./NewProductForm";
 import { accountOptions } from "@/lib/pickers";
 import { pickerProps } from "@/lib/prompts";
 import { categoryPickerProps, lastProductCategory } from "@/lib/categories";
+import { chartsForPicker } from "@/lib/sizeCharts";
 import { roomForPicker } from "@/lib/photoRoom";
 import { activeAccounts, feesFor, postageCosts } from "@/lib/profit";
 import { getAccountSettings } from "@/lib/accountSettings";
@@ -16,7 +17,7 @@ export default function NewProductPage() {
   return (
     <>
       <h1>Add product</h1>
-      <NewProductForm suppliers={suppliers} accounts={accounts} prompts={pickerProps(null)} categories={categoryPickerProps(lastProductCategory())} room={roomForPicker()}
+      <NewProductForm suppliers={suppliers} accounts={accounts} prompts={pickerProps(null)} categories={categoryPickerProps(lastProductCategory())} charts={chartsForPicker()} room={roomForPicker()}
         summary={{
           postage: postageCosts(),
           accounts: activeAccounts().filter((a) => a.active).map((a) => {

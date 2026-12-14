@@ -36,7 +36,15 @@ export type GenerateInput = {
   customChannels?: { key: string; label: string; titleLimit?: number | null }[];
   /** Variant options, e.g. Size: S, M, L. */
   variantText?: string;
+  /** The product's size chart: a picture (screenshot) and/or the sizes as text. */
+  sizeChart?: { image?: string | null; text?: string | null } | null;
 };
+
+const SIZE_GUIDE = `SIZE CHART: the seller has given this product's size chart. Read every size and measurement exactly, as an expert UK fashion lister would, and add a clear size guide to every channel listing:
+- eBay (description_html): a heading "Size guide" and an HTML <table> with a header row; first column the size (UK), then each measurement in cm with inches in brackets, e.g. "96 cm (37.8 in)".
+- Amazon: one bullet point that sums up the fit and size range (e.g. "Sizes S to XXL; chest 96 to 120 cm"), and the full size guide as plain lines at the end of the description.
+- Etsy, TikTok Shop and the other channels: a "Size guide" section at the end of the description, one size per line, e.g. "M: chest 102 cm (40.2 in), length 72 cm (28.3 in)".
+Convert units where the chart gives only one (1 in = 2.54 cm, one decimal place). Keep the chart's own size names (S, M, 5-6 Years...). If it gives non-UK sizes, say which (e.g. "EU 40 / UK 12") only where the chart shows it. Never invent sizes or measurements that are not in the chart; if part of it cannot be read, leave that part out and add it to master.needs_checking. The size chart picture is not a product photo: do not describe it as one.`;
 
 export async function generateListings(input: GenerateInput): Promise<Generation> {
   const client = new Anthropic({ apiKey: aiKey() });
@@ -48,6 +56,16 @@ export async function generateListings(input: GenerateInput): Promise<Generation
       source: { type: "base64", media_type: "image/jpeg", data: await imageForAi(name) },
     });
   }
+  let chartImage = false;
+  if (input.sizeChart?.image) {
+    try {
+      content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await imageForAi(input.sizeChart.image) } });
+      chartImage = true;
+    } catch {
+      // The picture was removed; the text (if any) is still used.
+    }
+  }
+  const chart = chartImage || input.sizeChart?.text?.trim();
   const lines = [
     `SKU: ${input.sku}`,
     input.sellPrice ? `Seller's selling price: £${input.sellPrice}` : null,
@@ -61,8 +79,10 @@ export async function generateListings(input: GenerateInput): Promise<Generation
     input.customChannels?.length
       ? `EXTRA CHANNELS: also write one custom_channels entry for each of these: ${input.customChannels.map((c) => `${c.key} (${c.label}${c.titleLimit ? `, title max ${c.titleLimit} characters` : ""})`).join("; ")}.`
       : "No extra channels: return custom_channels as an empty list.",
+    chart ? SIZE_GUIDE : null,
+    input.sizeChart?.text?.trim() ? `SIZE CHART AS TEXT:\n${input.sizeChart.text.trim()}` : null,
     input.sourceText ? `SOURCE PAGE CONTENT:\n${input.sourceText}` : null,
-    input.images.length ? `${Math.min(input.images.length, MAX_IMAGES)} product photo(s) attached above.` : "No photos attached.",
+    input.images.length ? `${Math.min(input.images.length, MAX_IMAGES)} product photo(s) attached above${chartImage ? ", then the size chart picture as the last image" : ""}.` : chartImage ? "No product photos; the one image attached is the size chart." : "No photos attached.",
     "Write the master record and every channel listing.",
   ].filter(Boolean);
   content.push({ type: "text", text: lines.join("\n\n") });
