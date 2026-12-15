@@ -59,6 +59,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const [size, setSize] = useState<Size>(defaults.size);
   const [wt, setWt] = useState<Wt>(defaults.weight);
   const [savedMsg, setSavedMsg] = useState("");
+  const [tooBig, setTooBig] = useState("");
   const saveDefaults = async () => {
     const el = document.querySelector("form.add-product") as HTMLFormElement | null;
     if (!el) return;
@@ -80,8 +81,20 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const sup = suppliers.find((x) => String(x.id) === supplierId);
   const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
   return (
-    <form action={action} className="stack add-product" onSubmit={() => markFormSent("addproduct")}>
+    <form action={action} className="stack add-product" onSubmit={(e) => {
+      // The server takes up to 60 MB in one go. Photos are made smaller when added, but a big saved page or many HEIC photos can still be too much.
+      const total = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input[type=file]")].reduce((t, i) => t + [...(i.files ?? [])].reduce((u, f) => u + f.size, 0), 0);
+      if (total > 55 * 1024 * 1024) {
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        setTooBig(`The photos and files add up to ${Math.round(total / 1024 / 1024)} MB, more than the 55 MB that can be sent at once. Remove a few photos (or pick them from Photo room instead) and try again.`);
+        return;
+      }
+      setTooBig("");
+      markFormSent("addproduct");
+    }}>
       {state?.error && <p className="warn">{state.error}</p>}
+      {tooBig && <p className="warn">{tooBig}</p>}
       <p className="hint" style={{ margin: 0 }}>Boxes marked <span className="req-key">Needed by …</span> must be filled for ListFlow or for the channels you list on; they stay red until they are.</p>
 
       <div className="card stack">

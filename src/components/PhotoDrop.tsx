@@ -4,6 +4,33 @@ import { useEffect, useRef, useState } from "react";
 export type RoomGroup = { id: number; name: string; photos: { id: number; file: string }[] };
 type Item = { key: string; kind: "file"; file: File; url: string } | { key: string; kind: "room"; id: number; url: string };
 
+/** Photos bigger than this are made smaller in the browser before they are sent. */
+const SHRINK_OVER = 1.5 * 1024 * 1024;
+const MAX_SIDE = 2000; // the server keeps photos at 2000 px at most anyway
+
+/** A phone photo (often 4 to 10 MB) as a 2000 px JPEG of a few hundred KB, so the form stays small and quick to send. Files the browser cannot read (e.g. HEIC) are kept as they are. */
+async function shrink(f: File): Promise<File> {
+  if (f.size <= SHRINK_OVER || f.type === "image/gif") return f;
+  try {
+    const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+    const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    const g = c.getContext("2d");
+    if (!g) return f;
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/jpeg", 0.9));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg", lastModified: f.lastModified });
+  } catch {
+    return f;
+  }
+}
+
 /**
  * Photos for a new product: drag files in, pick them, or take them from the Photo room.
  * Sends the files as "photos", the room photo ids as "room_photos", and the order as "photo_order".
@@ -24,9 +51,9 @@ export function PhotoDrop({ name = "photos", max = 12, room = [] }: { name?: str
   }, [items]);
   useEffect(() => () => items.forEach((i) => i.kind === "file" && URL.revokeObjectURL(i.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const addFiles = (list: FileList | null) => {
+  const addFiles = async (list: FileList | null) => {
     if (!list) return;
-    const imgs = [...list].filter((f) => f.type.startsWith("image/"));
+    const imgs = await Promise.all([...list].filter((f) => f.type.startsWith("image/")).map(shrink));
     setItems((cur) => [...cur, ...imgs.map((f, k) => ({ key: `f${Date.now()}-${k}`, kind: "file" as const, file: f, url: URL.createObjectURL(f) }))].slice(0, max));
   };
   const addRoom = (ps: { id: number; file: string }[]) =>
@@ -63,7 +90,7 @@ export function PhotoDrop({ name = "photos", max = 12, room = [] }: { name?: str
         <strong>Drag photos here</strong>
         <span className="hint">or click to choose them. The first photo is the main one. Up to {max}.</span>
       </div>
-      <input id="photo-pick" type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+      <input id="photo-pick" type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { const files = e.target.files; addFiles(files).finally(() => { e.target.value = ""; }); }} />
       <input ref={input} type="file" name={name} multiple style={{ display: "none" }} readOnly />
       <input type="hidden" name="room_photos" value={items.filter((i) => i.kind === "room").map((i) => (i as { id: number }).id).join(",")} />
       <input type="hidden" name="photo_order" value={order} />
