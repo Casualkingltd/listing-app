@@ -2,7 +2,7 @@
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { VARIATION_TYPES } from "@/lib/basics";
-import { variantSku } from "@/lib/skuParts";
+import { shortSku, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
@@ -70,22 +70,34 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
   }, [sellPrice]);
 
   const main = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
-  // With the supplier's SKU: main SKU + the supplier's code, sharing any overlap
-  // (SW-Spy-Ninja-CK25 + CK25-BLK-5/6 → SW-Spy-Ninja-CK25-BLK-5-6). Without it: main SKU + options.
-  const skuFor = (r: { options: Record<string, string>; supplier_sku: string }, ns: string[], m: string) => {
-    const sup = clean(r.supplier_sku);
-    if (!sup) return m ? variantSku(m, r.options, ns) : "";
-    if (!m) return code ? `${code}-${sup}` : sup;
-    const a = m.split("-");
-    const b = sup.split("-");
-    for (let k = Math.min(a.length, b.length); k > 0; k--) {
-      if (a.slice(-k).join("-").toUpperCase() === b.slice(0, k).join("-").toUpperCase()) return [...a, ...b.slice(k)].join("-");
-    }
-    return `${m}-${sup}`;
+  // Variation SKU = main SKU + short colour code + size (AY-FLC-JOG-GRY-S): short, no word twice, every one different.
+  // The supplier's SKU stays in its own column; it is not added to your SKU, so words are not repeated.
+  // Rows whose SKU was changed by hand are kept as typed.
+  const withSkus = <T extends { options: Record<string, string>; sku: string; touched: boolean }>(rs: T[], ns: string[], m: string): T[] => {
+    if (!m) return rs.map((r) => (r.touched ? r : { ...r, sku: "" }));
+    const free = rs.filter((r) => !r.touched);
+    const skus = variantSkus(m, free.map((r) => r.options), ns, rs.filter((r) => r.touched).map((r) => r.sku));
+    let k = 0;
+    return rs.map((r) => (r.touched ? r : { ...r, sku: skus[k++] }));
   };
 
   function rebuild(nextMain: string) {
-    setRows((rs) => rs.map((r) => (r.touched ? r : { ...r, sku: skuFor(r, names, nextMain) })));
+    setRows((rs) => withSkus(rs, names, nextMain));
+  }
+
+  // The Colours / Sizes boxes show what is in the table.
+  const fieldFor = (n: string) => (/colou?r/i.test(n) ? "Colour" : /size/i.test(n) ? "Size" : n);
+  function fillFields(ns: string[], list: { options: Record<string, string> }[]) {
+    const next: Record<string, string> = { ...vals };
+    for (const n of ns) {
+      const seen = new Map<string, string>();
+      for (const r of list) {
+        const v = (r.options[n] ?? "").trim();
+        if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+      }
+      if (seen.size) next[fieldFor(n)] = [...seen.values()].join(", ");
+    }
+    setVals(next);
   }
 
   function makeTable() {
@@ -96,7 +108,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
     ns.forEach((n, i) => (combos = combos.flatMap((c) => lists[i].map((v) => ({ ...c, [n]: v })))));
     if (combos.length > 100) return setMsg({ ok: false, text: "That makes more than 100 variations. Use fewer values." });
     setNames(ns);
-    setRows(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: skuFor({ options: o, supplier_sku: "" }, ns, main), cost: "", price: sellPrice, qty: "", touched: false, image: imgFor(o) })));
+    setRows(withSkus(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: "", cost: "", price: sellPrice, qty: "", touched: false, image: imgFor(o) })), ns, main));
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
   }
 
@@ -116,21 +128,25 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
       const r = await readVariationsAction(fd);
       if (!r.ok) return setMsg({ ok: false, text: r.error });
       const ns = r.read.options.map((o) => o.name);
-      const b = clean(r.read.product_words);
-      const m = b ? (r.code ? `${r.code}-${b}` : b) : "";
+      const words = clean(r.read.product_words);
+      // Suggested main SKU in short form: AY + Fleece-Cuffed-Joggers → AY-FLC-CUF-JOG.
+      const m = words ? (r.code ? shortSku(`${r.code}-${words}`) : shortSku(`X-${words}`).slice(2)) : "";
+      const b = r.code && m.toUpperCase().startsWith(r.code.toUpperCase() + "-") ? m.slice(r.code.length + 1) : m;
       setBase(b);
       setNames(ns);
       const lower = ns.map((n) => n.toLowerCase());
-      setType(lower.includes("colour") || lower.includes("color") ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "");
+      const t = lower.some((n) => /colou?r/.test(n)) ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "";
+      setType(t);
+      if (t === "other") setOtherName(ns[0]);
       const list = r.read.variants.length
         ? r.read.variants.map((v, k) => {
             const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
-            const row = { options: o, supplier_sku: v.supplier_sku ?? "" };
-            return { key: `a${k}`, ...row, sku: skuFor(row, ns, m), cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", price: sellPrice, qty: "", touched: false, image: imgFor(o, r.colourImages ?? {}) };
+            return { key: `a${k}`, options: o, supplier_sku: v.supplier_sku ?? "", sku: "", cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : "", price: sellPrice, qty: "", touched: false, image: imgFor(o, r.colourImages ?? {}) };
           })
         : [];
       setColourImgs(r.colourImages ?? {});
-      setRows(list);
+      setRows(withSkus(list, ns, m));
+      fillFields(ns, list);
       const pics = Object.keys(r.colourImages ?? {}).length;
       setMsg({ ok: true, text: `${pics ? `${pics} colour picture(s) found. ` : ""}Found ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}${r.warning ?? ""}Check them below.` });
     });
@@ -234,7 +250,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, room = [] }: { c
                         </span>
                       ) : <span className="muted">-</span>}
                     </td>
-                    {names.map((n) => <td key={n}><input value={r.options[n] ?? ""} onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, options: { ...x.options, [n]: e.target.value } } : x)))} style={{ width: 100 }} /></td>)}
+                    {names.map((n) => <td key={n}><input value={r.options[n] ?? ""} onChange={(e) => setRows((rs) => withSkus(rs.map((x) => (x.key === r.key ? { ...x, options: { ...x.options, [n]: e.target.value } } : x)), names, main))} style={{ width: 100 }} /></td>)}
                     <td><input value={r.supplier_sku} onChange={(e) => set(r.key, "supplier_sku", e.target.value)} style={{ width: 130 }} /></td>
                     <td><input value={r.sku} onChange={(e) => set(r.key, "sku", e.target.value)} className={dupes.has(r.sku) ? "bad" : ""} style={{ minWidth: 260 }} /></td>
                     <td><input value={r.cost} onChange={(e) => set(r.key, "cost", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="as above" /></td>
