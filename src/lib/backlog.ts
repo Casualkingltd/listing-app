@@ -12,22 +12,71 @@ export type BacklogItem = {
   sku: string;
   title: string | null;
   images: string;
+  category_id: number | null;
   status: string | null; // this account's last publish result
   error: string | null;
   listing: "approved" | "draft" | "missing"; // this marketplace's listing
 };
 
+/** 0 in an account's category list stands for products with no category. */
+export const NO_CATEGORY = 0;
+
+/** The categories this account sells, as picked on its page. Empty means every category. */
+export function accountCategories(accountId: number): number[] {
+  return (db().prepare(`SELECT category_id FROM account_categories WHERE account_id = ?`).all(accountId) as { category_id: number }[]).map((r) => r.category_id);
+}
+
+export function setAccountCategories(accountId: number, ids: number[]) {
+  const d = db();
+  d.transaction(() => {
+    d.prepare(`DELETE FROM account_categories WHERE account_id = ?`).run(accountId);
+    const ins = d.prepare(`INSERT OR IGNORE INTO account_categories (account_id, category_id) VALUES (?, ?)`);
+    for (const id of ids) ins.run(accountId, id);
+  })();
+}
+
+/** The picked categories with every sub-category under them, so picking "Men" also takes "Men > T-shirts". */
+function categoryFilter(accountId: number): Set<number> | null {
+  const picked = accountCategories(accountId);
+  if (!picked.length) return null;
+  const all = db().prepare(`SELECT id, parent_id FROM product_categories`).all() as { id: number; parent_id: number | null }[];
+  const out = new Set(picked);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const c of all) if (c.parent_id != null && out.has(c.parent_id) && !out.has(c.id)) { out.add(c.id); grew = true; }
+  }
+  return out;
+}
+
+export function skipBacklog(accountId: number, productIds: number[]) {
+  const ins = db().prepare(`INSERT OR IGNORE INTO backlog_skips (account_id, product_id) VALUES (?, ?)`);
+  for (const id of productIds) ins.run(accountId, id);
+}
+
+export function unskipBacklog(accountId: number, productIds: number[]) {
+  const del = db().prepare(`DELETE FROM backlog_skips WHERE account_id = ? AND product_id = ?`);
+  for (const id of productIds) del.run(accountId, id);
+}
+
+/** Products you chose to leave off this account. */
+export function skippedFor(accountId: number): { id: number; sku: string; title: string | null }[] {
+  return db()
+    .prepare(`SELECT p.id, p.sku, p.title FROM backlog_skips s JOIN products p ON p.id = s.product_id WHERE s.account_id = ? ORDER BY s.created_at DESC, p.id DESC`)
+    .all(accountId) as { id: number; sku: string; title: string | null }[];
+}
+
 /**
  * Every product you have approved for any marketplace counts as "listed by you". A new or
- * returning account of any marketplace gets all of them: an approved listing for its marketplace
+ * returning account of any marketplace gets all of them that suit it: an approved listing for its marketplace
  * goes as it is, an unapproved draft is approved on the way, and a missing one is written by AI first.
+ * Products outside the account's categories, and ones you chose to leave off it, are not included.
  */
 export function backlogFor(accountId: number, limit = 5000): BacklogItem[] {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
   if (!a) return [];
-  return db()
+  const rows = db()
     .prepare(
-      `SELECT p.id, p.sku, p.title, p.images, t.status, t.error,
+      `SELECT p.id, p.sku, p.title, p.images, p.category_id, t.status, t.error,
          CASE WHEN l.status = 'approved' THEN 'approved' WHEN l.id IS NOT NULL THEN 'draft' ELSE 'missing' END AS listing
        FROM products p
        LEFT JOIN listings l ON l.product_id = p.id AND l.channel = ?
@@ -35,9 +84,13 @@ export function backlogFor(accountId: number, limit = 5000): BacklogItem[] {
        WHERE p.parent_id IS NULL AND p.sku_ok = 1
          AND EXISTS (SELECT 1 FROM listings x WHERE x.product_id = p.id AND x.status = 'approved')
          AND (t.status IS NULL OR t.status != 'listed')
-       ORDER BY p.id DESC LIMIT ?`,
+         AND NOT EXISTS (SELECT 1 FROM backlog_skips s WHERE s.account_id = ? AND s.product_id = p.id)
+       ORDER BY p.id DESC`,
     )
-    .all(listingKeyFor(a.channel), accountId, limit) as BacklogItem[];
+    .all(listingKeyFor(a.channel), accountId, accountId) as BacklogItem[];
+  const cats = categoryFilter(accountId);
+  const fits = cats ? rows.filter((r) => cats.has(r.category_id ?? NO_CATEGORY)) : rows;
+  return fits.slice(0, limit);
 }
 
 /** Writes the one missing marketplace listing with AI, leaving every other listing as it is. */
@@ -92,14 +145,17 @@ export function backlogCounts(): Map<number, number> {
 }
 
 /** Publishes up to `max` backlog products to a connected account. Products that failed before are skipped unless retry is set. */
-export async function publishBacklog(accountId: number, max = 25, retry = false) {
+export async function publishBacklog(accountId: number, max = 25, retry = false, only?: number[]) {
   const { publishTarget, isConnectable } = await import("./connectors");
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
   if (!a) throw new Error("Account not found");
   if (!isConnectable(a.channel)) throw new Error("This marketplace has no direct connection: use Export for this account.");
   if (!a.connected) throw new Error("Connect this account first.");
   if (!a.active) throw new Error("This account is marked as suspended / not in use.");
-  const items = backlogFor(accountId).filter((i) => retry || i.status !== "error").slice(0, max);
+  const pick = only ? new Set(only) : null;
+  const items = backlogFor(accountId)
+    .filter((i) => (pick ? pick.has(i.id) : retry || i.status !== "error"))
+    .slice(0, max);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   let ok = 0;
   const failed: string[] = [];
@@ -146,13 +202,15 @@ export async function backlogTick() {
 }
 
 /** For marketplaces without a direct connection: gets listings ready (written / approved) so Export includes them. */
-export async function prepareBacklog(accountId: number, max = 25) {
+export async function prepareBacklog(accountId: number, max = 25, only?: number[]) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
   if (!a) throw new Error("Account not found");
   const key = listingKeyFor(a.channel);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
-  for (const i of backlogFor(accountId).filter((x) => x.listing === "approved")) ins.run(i.id, accountId);
-  const items = backlogFor(accountId).filter((i) => i.listing !== "approved").slice(0, max);
+  const pick = only ? new Set(only) : null;
+  const mine = backlogFor(accountId).filter((x) => !pick || pick.has(x.id));
+  for (const i of mine.filter((x) => x.listing === "approved")) ins.run(i.id, accountId);
+  const items = mine.filter((i) => i.listing !== "approved").slice(0, max);
   let ok = 0;
   const failed: string[] = [];
   for (const i of items) {

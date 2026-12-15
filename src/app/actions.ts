@@ -407,7 +407,12 @@ export async function setTargets(f: FormData) {
       }
     }
     const ins = d.prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
-    for (const a of chosen) ins.run(id, a);
+    // Picking an account here takes the product back if it had been left off that account's waiting list.
+    const unskip = d.prepare(`DELETE FROM backlog_skips WHERE product_id = ? AND account_id = ?`);
+    for (const a of chosen) {
+      ins.run(id, a);
+      unskip.run(id, a);
+    }
   })();
   await ensureTitleVariants(id);
   revalidatePath(`/products/${id}`);

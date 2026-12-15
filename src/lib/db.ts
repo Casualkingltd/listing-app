@@ -522,6 +522,19 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now')),
      PRIMARY KEY (product_id, account_id)
    );`,
+  // Which saved products suit each selling account: the categories it sells (none = all),
+  // and products you chose to leave off it, so they never go up there by themselves.
+  `CREATE TABLE account_categories (
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     category_id INTEGER NOT NULL,
+     PRIMARY KEY (account_id, category_id)
+   );
+   CREATE TABLE backlog_skips (
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (account_id, product_id)
+   );`,
 ];
 
 function migrate(db: Database.Database) {
