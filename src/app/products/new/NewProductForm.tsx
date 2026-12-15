@@ -13,6 +13,7 @@ import { useEffect } from "react";
 import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
 import type { ProductDefaults } from "@/lib/settings";
 import { saveProductDefaultsAction } from "@/app/workflow-actions";
+import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { RequiredFields, type ReqAccount } from "./RequiredFields";
 import { VariationBuilder } from "./VariationBuilder";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
@@ -70,7 +71,8 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
     try {
       await saveProductDefaultsAction(d);
       setSavedMsg("Saved. Every new product starts with these.");
-    } catch {
+    } catch (e) {
+      if (isStaleAppError(e) && reloadForUpdate()) return;
       setSavedMsg("Could not save. Try again.");
     }
   };

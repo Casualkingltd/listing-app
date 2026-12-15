@@ -1,3 +1,4 @@
+import { StaleAppWatcher } from "@/components/StaleAppWatcher";
 import "./globals.css";
 import { Suspense, type ReactNode } from "react";
 import { headers } from "next/headers";
@@ -26,6 +27,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <Sidebar userName={user.name} logout={logout} groups={orderGroups().filter((g) => g.kind !== "supplier" || g.count > 0)} />
           </Suspense>
         )}
+        <StaleAppWatcher />
         <main>{user && <BackBar />}{children}</main>
       </body>
     </html>
