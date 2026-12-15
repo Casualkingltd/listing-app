@@ -1,6 +1,7 @@
 import { idFromOrderNo } from "@/lib/orderNo";
 import { parse } from "csv-parse/sync";
 import { db } from "./db";
+import { afterStockMove } from "./stockControl";
 
 // ---------- CSV reading with flexible column names ----------
 
@@ -95,6 +96,7 @@ export function moveStock(productId: number, change: number, reason: string, ref
   const d = db();
   d.prepare(`UPDATE products SET stock_qty = stock_qty + ?, updated_at = datetime('now') WHERE id = ?`).run(change, productId);
   d.prepare(`INSERT INTO stock_moves (product_id, change, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)`).run(productId, change, reason, ref ?? null, userId ?? null);
+  afterStockMove(productId, change, reason);
 }
 
 // ---------- Orders ----------

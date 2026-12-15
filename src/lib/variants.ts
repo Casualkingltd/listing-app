@@ -1,5 +1,6 @@
 import { db, type ProductRow } from "./db";
 import { fitSku, SKU_MAX, skuPart, variantSku } from "./skuParts";
+import { listedQty } from "./stockControl";
 
 // Variations (size, colour...) are child products: each has its own SKU, stock,
 // supplier code and price, so orders, stock and purchase orders work per variation.
@@ -32,9 +33,11 @@ export function createVariants(parentId: number, options: { name: string; values
   for (const o of opts) combos = combos.flatMap((c) => o.values.map((v) => ({ ...c, [o.name]: v })));
   if (combos.length > 100) throw new Error("That makes more than 100 variations. Use fewer values.");
   const existing = new Set(listVariants(parentId).map((v) => JSON.stringify(v.options)));
+  // New variations of a product kept topped up start at its level, like the others.
+  const keep = parent.keep_qty && parent.keep_qty > 0 ? Math.round(parent.keep_qty) : null;
   const ins = db().prepare(
-    `INSERT INTO products (sku, title, parent_id, variant, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, stock_location, weight_g, images, status, created_by, photo_mode)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '[]', 'variant', ?, ?)`,
+    `INSERT INTO products (sku, title, parent_id, variant, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, keep_qty, stock_location, weight_g, images, status, created_by, photo_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${keep ?? 0}, ${keep ?? "NULL"}, ?, ?, '[]', 'variant', ?, ?)`,
   );
   let made = 0;
   db().transaction(() => {
@@ -66,7 +69,7 @@ export function deleteVariant(id: number) {
 
 /** Stock per variation as "SKU:qty|..." so a stock push only happens when something changed. */
 export function stockSignature(parentId: number) {
-  return listVariants(parentId).map((v) => `${v.sku}:${Math.max(0, v.stock_qty)}`).join("|");
+  return listVariants(parentId).map((v) => `${v.sku}:${listedQty(v)}`).join("|");
 }
 
 /** Variations exactly as checked on Add product: options, SKU, supplier SKU, price and quantity per row. */

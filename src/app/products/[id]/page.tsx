@@ -5,7 +5,8 @@ import { publishAllAction, publishOneAction } from "@/app/connector-actions";
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
-import { setPhotoModeAction } from "@/app/workflow-actions";
+import { saveStockRowAction, setPhotoModeAction } from "@/app/workflow-actions";
+import Link from "next/link";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ListingEditor } from "./ListingEditor";
 import { PHOTO_CHANNELS } from "@/lib/imagePresets";
@@ -121,6 +122,24 @@ export default async function ProductPage({
             aiSku={aiSku}
             eanDefault={settings.ean_default || "Does not apply"}
           />
+          <form action={saveStockRowAction} className="row stock-control-row">
+            <input type="hidden" name="id" value={p.id} />
+            <input type="hidden" name="back" value={`/products/${p.id}#skus`} />
+            <input type="hidden" name="has_oos" value="1" />
+            <label className="row" style={{ flexDirection: "row" }}>
+              Keep listed at
+              <input name="keep_qty" inputMode="numeric" defaultValue={p.keep_qty && p.keep_qty > 0 ? p.keep_qty : ""} placeholder="off" style={{ width: 70 }} />
+            </label>
+            <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="supplier_oos" defaultChecked={!!p.supplier_oos} style={{ width: "auto" }} /> Supplier out of stock, show
+              <input name="show_qty" inputMode="numeric" defaultValue={p.manual_qty ?? 0} style={{ width: 60 }} />
+            </label>
+            <button className="secondary">Save stock control</button>
+            <span className="hint">
+              {variants.length ? "For every variation. " : ""}Channels never show less than the level and each sale is reordered.
+              Supplier out of stock: channels show your number, nothing is ordered. <Link href={`/stock?q=${encodeURIComponent(p.sku)}`}>Each SKU on the Stock page</Link>
+            </span>
+          </form>
         </div>
       )}
 

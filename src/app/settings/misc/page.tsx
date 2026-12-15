@@ -11,7 +11,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
   const { saved } = await searchParams;
   const s = getSettings();
   const now = ukNow();
-  const check = (k: "po_auto_send" | "shipping_auto" | "vary_titles", label: string, on = s[k] === "1") => (
+  const check = (k: "po_auto_send" | "shipping_auto" | "vary_titles" | "stock_auto" | "stock_alert_email", label: string, on = s[k] === "1") => (
     <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
       <input type="hidden" name={`has_${k}`} value="1" />
       <input type="checkbox" name={k} defaultChecked={on} style={{ width: "auto" }} /> {label}
@@ -100,7 +100,28 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
                 <select name="pd_weight_unit" defaultValue={s.pd_weight_unit || "g"}>{["g", "kg", "oz", "lb"].map((u) => <option key={u}>{u}</option>)}</select>
               </div>
             </label>
+            <label>
+              Quantity for new listings
+              <input name="pd_quantity" inputMode="numeric" defaultValue={s.pd_quantity || "10"} placeholder="10" />
+              <span className="hint">Every new product and variation starts at this and is kept topped up to it (Stock control below).</span>
+            </label>
           </div>
+        </div>
+
+        <div className="card stack" id="stock-control">
+          <h2 style={{ marginTop: 0 }}>Stock control</h2>
+          <p className="hint" style={{ margin: 0 }}>
+            Each SKU has a <strong>Keep listed at</strong> level. Channels never show less than it, and every sale goes on the supplier&apos;s next purchase order
+            to bring it back. With more than the level in hand, nothing is ordered until it drops below it. Change it for one product on the Stock page or the product&apos;s page.
+          </p>
+          {check("stock_auto", "Follow sales speed: once a day, set each level to the sales of the last few days (fast sellers keep more, slow ones less)")}
+          <div className="grid2">
+            <label>Days of sales to keep listed<input name="stock_cover_days" inputMode="numeric" defaultValue={s.stock_cover_days || "7"} /></label>
+            <label>Lowest level<input name="stock_min" inputMode="numeric" defaultValue={s.stock_min} placeholder={`${s.pd_quantity || "10"} (quantity for new listings)`} /></label>
+            <label>Highest level<input name="stock_max" inputMode="numeric" defaultValue={s.stock_max || "50"} /></label>
+          </div>
+          <span className="hint">Sales of the last 14 days are used. Example with 7 days, lowest 10 and highest 50: sold 14 (1 a day) keeps 10, sold 60 (about 4 a day) keeps 30, sold 200 keeps 50. SKUs set to a fixed level, or whose supplier is out of stock, are left as they are.</span>
+          {check("stock_alert_email", "Email me stock alerts (oversold, supplier out of stock, level changes) at the business email")}
         </div>
 
         <div className="card stack">

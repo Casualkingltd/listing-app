@@ -52,15 +52,18 @@ export function dashboard(days = 14) {
   const yKey = londonDay(new Date(Date.now() - 864e5));
   const y = byDay.get(yKey);
 
-  // Stock: sold beyond what is in hand, or nearly out.
+  // Stock: what channels show is nearly out (SKUs kept topped up never are, unless the supplier is out of stock).
+  const shown = `CASE WHEN p.supplier_oos = 1 THEN MAX(0, COALESCE(p.manual_qty, 0)) WHEN COALESCE(p.keep_qty, 0) > 0 THEN MAX(p.keep_qty, p.stock_qty) ELSE p.stock_qty END`;
   const stock = d
     .prepare(
-      `SELECT p.id, p.sku, p.title, p.stock_qty FROM products p
-       WHERE NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id) AND p.stock_qty <= 2
-       ORDER BY p.stock_qty ASC, p.sku LIMIT 6`,
+      `SELECT * FROM (SELECT p.id, COALESCE(p.parent_id, p.id) AS link_id, p.sku, COALESCE(p.title, pp.title) AS title, ${shown} AS stock_qty, p.supplier_oos FROM products p
+       LEFT JOIN products pp ON pp.id = p.parent_id
+       WHERE NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)) WHERE stock_qty <= 2
+       ORDER BY stock_qty ASC, sku LIMIT 6`,
     )
-    .all() as { id: number; sku: string; title: string | null; stock_qty: number }[];
-  const lowCount = (d.prepare(`SELECT COUNT(*) AS n FROM products p WHERE NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id) AND p.stock_qty <= 2`).get() as { n: number }).n;
+    .all() as { id: number; link_id: number; sku: string; title: string | null; stock_qty: number; supplier_oos: number }[];
+  const lowCount = (d.prepare(`SELECT COUNT(*) AS n FROM products p WHERE NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id) AND ${shown} <= 2`).get() as { n: number }).n;
+  const alertCount = (d.prepare(`SELECT COUNT(*) AS n FROM stock_alerts WHERE dismissed = 0`).get() as { n: number }).n;
 
   const q = poQueues();
   const listings = d
@@ -81,7 +84,7 @@ export function dashboard(days = 14) {
     period: { sales: rep.total.sales, profit: rep.total.profit, orders: rep.total.orders },
     series,
     byAccount: rep.accounts,
-    stock: { low: stock, lowCount },
+    stock: { low: stock, lowCount, alertCount },
     po: { toSend: q.toSend.length, toPay: q.toPay.length, toCollect: q.toCollect.length },
     listings,
     channelProblems,

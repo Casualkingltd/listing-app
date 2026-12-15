@@ -13,6 +13,7 @@ import { autoSend, cancelPO, createPurchaseOrder, emailPurchaseOrder, markPO, re
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
+import { dismissAlerts, setKeepQty, setSupplierOos } from "@/lib/stockControl";
 
 const q = (o: Record<string, string | number>) =>
   "?" + new URLSearchParams(Object.entries(o).map(([k, v]) => [k, String(v)])).toString();
@@ -149,7 +150,7 @@ export async function saveSettingsAction(f: FormData) {
   await requireUser();
   // Each settings page saves only its own boxes; tick boxes only when the page shows them.
   for (const k of SETTING_KEYS) {
-    if (k === "po_auto_send" || k === "shipping_auto" || k === "vary_titles") {
+    if (k === "po_auto_send" || k === "shipping_auto" || k === "vary_titles" || k === "stock_auto" || k === "stock_alert_email") {
       if (f.has(`has_${k}`)) setSetting(k, f.get(k) === "on" ? "1" : "0");
     } else {
       const v = f.get(k);
@@ -166,6 +167,7 @@ export async function saveProductDefaultsAction(d: Record<string, string>) {
   const keys: Record<string, SettingKey> = {
     b_condition: "pd_condition", b_material: "pd_material", b_target: "pd_target", b_care: "pd_care", b_origin: "customs_origin", b_handling_days: "pd_handling_days",
     b_size_l: "pd_size_l", b_size_w: "pd_size_w", b_size_h: "pd_size_h", b_size_unit: "pd_size_unit", b_weight: "pd_weight", b_weight_unit: "pd_weight_unit",
+    stock_qty: "pd_quantity",
   };
   for (const [field, key] of Object.entries(keys)) {
     const v = d[field];
@@ -513,4 +515,71 @@ export async function saveCutoffsAction(f: FormData) {
     }
   })();
   redirect("/purchasing" + q({ msg: "Cut-off times saved." }) + "#cutoffs");
+}
+
+// ---------- Stock control ----------
+
+/** One row of the Stock page (or the whole product, from its page): row, count, keep-at level, supplier out of stock. */
+export async function saveStockRowAction(f: FormData) {
+  const user = await requireUser();
+  const id = Number(f.get("id"));
+  if (!id) return;
+  const d = db();
+  const cur = d.prepare(`SELECT stock_qty, keep_qty, keep_fixed, supplier_oos, manual_qty FROM products WHERE id = ?`).get(id) as
+    | { stock_qty: number; keep_qty: number | null; keep_fixed: number; supplier_oos: number; manual_qty: number | null }
+    | undefined;
+  if (!cur) return;
+  const location = f.get("stock_location");
+  if (typeof location === "string") d.prepare(`UPDATE products SET stock_location = ? WHERE id = ?`).run(location.trim() || null, id);
+  const raw = String(f.get("qty") ?? "").trim();
+  const n = parseInt(raw, 10);
+  if (raw && Number.isFinite(n)) {
+    if (f.get("mode") === "set") {
+      if (n !== cur.stock_qty) moveStock(id, n - cur.stock_qty, "stock count", null, user.id);
+    } else if (n !== 0) moveStock(id, n, String(f.get("reason") || "adjustment"), null, user.id);
+  }
+  if (f.has("keep_qty")) {
+    const k = String(f.get("keep_qty") ?? "").trim();
+    const level = k === "" ? null : parseInt(k, 10);
+    if (level === null || Number.isFinite(level)) {
+      if ((level || null) !== (cur.keep_qty || null)) setKeepQty(id, level, moveStock, user.id);
+    }
+  }
+  if (f.has("has_fixed")) {
+    const fixed = f.get("keep_fixed") === "on" ? 1 : 0;
+    d.prepare(`UPDATE products SET keep_fixed = ? WHERE id = ? OR parent_id = ?`).run(fixed, id, id);
+  }
+  if (f.has("has_oos")) {
+    const on = f.get("supplier_oos") === "on";
+    const show = parseInt(String(f.get("show_qty") ?? "0"), 10);
+    const showQty = Number.isFinite(show) ? Math.max(0, show) : 0;
+    if (on !== !!cur.supplier_oos || (on && showQty !== (cur.manual_qty ?? 0))) setSupplierOos(id, on, showQty);
+  }
+  revalidatePath("/stock");
+  revalidatePath(`/products/${id}`);
+  const back = String(f.get("back") || "");
+  if (back.startsWith("/")) redirect(back);
+}
+
+/** Stock page: give every SKU without a level the "Keep listed at" level. */
+export async function keepAllAction(f: FormData) {
+  const user = await requireUser();
+  const level = parseInt(String(f.get("level") ?? ""), 10);
+  if (!Number.isFinite(level) || level <= 0) return;
+  const ids = (db()
+    .prepare(`SELECT id FROM products p WHERE (p.keep_qty IS NULL OR p.keep_qty <= 0) AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`)
+    .all() as { id: number }[]).map((r) => r.id);
+  for (const id of ids) setKeepQty(id, level, moveStock, user.id);
+  // Parents show the level of their variations.
+  db().prepare(`UPDATE products SET keep_qty = ? WHERE (keep_qty IS NULL OR keep_qty <= 0) AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)`).run(level);
+  revalidatePath("/stock");
+  redirect(`/stock?msg=${encodeURIComponent(`${ids.length} SKU(s) are now kept topped up at ${level}.`)}`);
+}
+
+export async function dismissAlertAction(f: FormData) {
+  await requireUser();
+  const id = String(f.get("id") ?? "");
+  dismissAlerts(id === "all" ? "all" : [Number(id)].filter(Boolean));
+  revalidatePath("/stock");
+  revalidatePath("/");
 }
