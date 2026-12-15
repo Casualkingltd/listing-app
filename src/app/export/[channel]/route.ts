@@ -1,4 +1,5 @@
 import { db, type ListingRow, type ProductRow } from "@/lib/db";
+import { listedQty } from "@/lib/stockControl";
 import { isChannel } from "@/lib/channels";
 import { toCsv } from "@/lib/csv";
 import { imagesForChannel } from "@/lib/products";
@@ -21,13 +22,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
 
   const rows = db()
     .prepare(
-      `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.images, p.channel_main, p.channel_only, p.master, p.ean, s.name AS supplier
+      `SELECT l.data, l.status, p.id AS product_id, p.sku, p.sell_price, p.stock_qty, p.keep_qty, p.supplier_oos, p.manual_qty, p.images, p.channel_main, p.channel_only, p.master, p.ean, s.name AS supplier
        FROM listings l JOIN products p ON p.id = l.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id
        WHERE l.channel = ? ${all ? "" : "AND l.status = 'approved' AND p.sku_ok = 1"}
        ${account ? "AND EXISTS (SELECT 1 FROM listing_targets t WHERE t.product_id = p.id AND t.account_id = ?)" : ""}
        ORDER BY p.sku`,
     )
-    .all(...(account ? [channel, account] : [channel])) as (Pick<ListingRow, "data" | "status"> & Pick<ProductRow, "sku" | "sell_price" | "stock_qty" | "images" | "master"> & { supplier: string | null; product_id: number; ean: string | null })[];
+    .all(...(account ? [channel, account] : [channel])) as (Pick<ListingRow, "data" | "status"> & Pick<ProductRow, "sku" | "sell_price" | "stock_qty" | "keep_qty" | "supplier_oos" | "manual_qty" | "images" | "master"> & { supplier: string | null; product_id: number; ean: string | null })[];
   const acc = account ? (db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(account) as { channel: string } | undefined) : undefined;
   // Each account's own wording of the title (only products that have none yet go to the AI).
   if (acc) for (const r of rows) await ensureTitleVariants(r.product_id, channel);
@@ -40,7 +41,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
     let row: Record<string, unknown> = {
       SKU: r.sku,
       Price: r.sell_price ?? "",
-      Quantity: Math.max(0, r.stock_qty),
+      Quantity: listedQty(r),
       Brand: master.brand ?? "",
       EAN: ean,
       MPN: master.mpn ?? "",
@@ -51,7 +52,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
       const a = listingForAccount({ accountId: account, accountChannel: acc.channel, productId: r.product_id, sellPrice: r.sell_price, masterBrand: master.brand ?? null, listing: data });
       data = a.listing;
       const acs = getAccountSettings(account);
-      row = { SKU: accountSku(r.sku, acs.sku_prefix), Quantity: bufferedQty(r.stock_qty, acs), EAN: ean, MPN: master.mpn ?? "", Status: r.status, ...a.extra };
+      row = { SKU: accountSku(r.sku, acs.sku_prefix), Quantity: bufferedQty(listedQty(r), acs), EAN: ean, MPN: master.mpn ?? "", Status: r.status, ...a.extra };
     }
     for (const [k, v] of Object.entries(data)) {
       if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && "name" in x)) {
@@ -77,7 +78,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
         Variation: variantLabel(k.options),
         ...Object.fromEntries(Object.entries(k.options).map(([n, v]) => [`Variation: ${n}`, v])),
         Price: k.sell_price == null ? row.Price ?? "" : account ? applyPrice(k.sell_price, getAccountSettings(account))?.toFixed(2) ?? "" : k.sell_price,
-        Quantity: account ? bufferedQty(k.stock_qty, getAccountSettings(account)) : Math.max(0, k.stock_qty),
+        Quantity: account ? bufferedQty(listedQty(k), getAccountSettings(account)) : listedQty(k),
         "Supplier code": k.supplier_sku ?? "",
       })),
     ];

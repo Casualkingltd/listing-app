@@ -3,6 +3,8 @@ import { getSettings, ukNow } from "./settings";
 import { autoSend, createPurchaseOrder } from "./purchasing";
 import { createShippingBatch } from "./shipping";
 import { pushStockAll, syncAll } from "./connectors";
+import { applySpeedLevels, emailAlerts } from "./stockControl";
+import { moveStock } from "./orders";
 
 // Runs inside the web server, once a minute. Each job runs at most once per UK day,
 // at or after its cut-off time, and the day it last ran is stored so a restart
@@ -29,6 +31,18 @@ export async function tick(now = new Date()) {
       const id = createPurchaseOrder(sup.id);
       if (id && (await autoSend(id)) === "failed") console.error(`[scheduler] PO ${id} email failed`);
     }
+  }
+
+  // Stock levels that follow sales speed: once a day, early, before the first purchase orders.
+  if (s.stock_auto === "1" && time >= "04:00" && !ranToday("stock-levels", date)) {
+    markRan("stock-levels", date);
+    const n = applySpeedLevels(moveStock);
+    if (n) console.log(`[scheduler] ${n} stock level(s) changed to follow sales speed`);
+  }
+  try {
+    await emailAlerts();
+  } catch (e) {
+    console.error("[scheduler] stock alert email failed", e);
   }
 
   if (s.shipping_auto === "1" && s.dispatch_cutoff && s.dispatch_cutoff <= time && !ranToday("shipping", date)) {

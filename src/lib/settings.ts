@@ -40,6 +40,13 @@ export const SETTING_KEYS = [
   "pd_size_unit",
   "pd_weight",
   "pd_weight_unit",
+  "pd_quantity", // quantity for new listings, also the "Keep listed at" level (empty = 10)
+  // Stock control
+  "stock_auto", // "1": each "Keep listed at" level follows sales speed once a day (fast sellers keep more)
+  "stock_cover_days", // days of sales to keep listed (default 7)
+  "stock_min", // lowest level when it follows sales speed (default 5)
+  "stock_max", // highest level (default 50)
+  "stock_alert_email", // "1": email stock alerts to the business email
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
@@ -54,12 +61,14 @@ export type ProductDefaults = {
   condition: string; material: string; target: string; care: string; origin: string; handling_days: string;
   size: { l: string; w: string; h: string; unit: string };
   weight: { value: string; unit: string };
+  quantity: string;
 };
 export function productDefaults(s = getSettings()): ProductDefaults {
   return {
     condition: s.pd_condition, material: s.pd_material, target: s.pd_target, care: s.pd_care, origin: s.customs_origin, handling_days: s.pd_handling_days,
     size: { l: s.pd_size_l, w: s.pd_size_w, h: s.pd_size_h, unit: s.pd_size_unit || "cm" },
     weight: { value: s.pd_weight, unit: s.pd_weight_unit || "g" },
+    quantity: /^\d+$/.test(s.pd_quantity.trim()) ? s.pd_quantity.trim() : "10",
   };
 }
 

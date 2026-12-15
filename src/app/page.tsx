@@ -131,12 +131,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <h2 style={{ margin: 0 }}>Low stock</h2>
             <Link href="/stock">Stock</Link>
           </div>
+          {d.stock.alertCount > 0 && <p style={{ margin: "6px 0" }}><Link href="/stock#alerts" className="badge error">{d.stock.alertCount} stock alert{d.stock.alertCount === 1 ? "" : "s"}</Link></p>}
           {d.stock.low.length === 0 ? <p className="muted">Nothing at 2 or fewer.</p> : (
             <table className="dash-table">
               <tbody>
                 {d.stock.low.map((p) => (
                   <tr key={p.id}>
-                    <td><Link href={`/products/${p.id}`}>{p.sku}</Link><div className="muted" style={{ fontSize: 13 }}>{p.title}</div></td>
+                    <td><Link href={`/products/${p.link_id}`}>{p.sku}</Link><div className="muted" style={{ fontSize: 13 }}>{p.title}{p.supplier_oos ? " · supplier out of stock" : ""}</div></td>
                     <td className="num"><span className={`badge ${p.stock_qty <= 0 ? "error" : "draft"}`}>{p.stock_qty <= 0 ? (p.stock_qty < 0 ? `${p.stock_qty} (oversold)` : "Out") : `${p.stock_qty} left`}</span></td>
                   </tr>
                 ))}

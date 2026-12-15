@@ -535,6 +535,24 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now')),
      PRIMARY KEY (account_id, product_id)
    );`,
+  // Stock control. keep_qty: channels never show less than this and each sale is reordered to bring it back (NULL = off).
+  // supplier_oos: the supplier is out of stock, so top-ups stop, it is left off purchase orders and channels show manual_qty,
+  // which counts down as it sells. Stored on each SKU that sells (a variation, or a product without variations).
+  `ALTER TABLE products ADD COLUMN keep_qty INTEGER;
+   ALTER TABLE products ADD COLUMN supplier_oos INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE products ADD COLUMN manual_qty INTEGER;
+   -- 1: keep_qty stays as set, even when levels follow sales speed.
+   ALTER TABLE products ADD COLUMN keep_fixed INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE stock_alerts (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL,            -- oversold, supplier_oos, level
+     message TEXT NOT NULL,
+     emailed INTEGER NOT NULL DEFAULT 0,
+     dismissed INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE INDEX stock_alerts_open ON stock_alerts(dismissed, created_at);`,
 ];
 
 function migrate(db: Database.Database) {
@@ -594,6 +612,10 @@ export type ProductRow = {
   photo_drafts?: string | null;
   draft_images?: string | null;
   stock_qty: number;
+  keep_qty?: number | null;
+  supplier_oos?: number;
+  manual_qty?: number | null;
+  keep_fixed?: number;
   stock_location: string | null;
   weight_g: number | null;
   photo_mode: string;

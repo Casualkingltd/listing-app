@@ -56,6 +56,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
+  const [costPrice, setCostPrice] = useState("");
   // New products start with the saved Product defaults (Settings → Miscellaneous); a half-typed product restores over them.
   const [size, setSize] = useState<Size>(defaults.size);
   const [wt, setWt] = useState<Wt>(defaults.weight);
@@ -65,7 +66,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
     const el = document.querySelector("form.add-product") as HTMLFormElement | null;
     if (!el) return;
     const fd = new FormData(el);
-    const keep = ["b_condition", "b_material", "b_target", "b_care", "b_origin", "b_handling_days", "b_size_l", "b_size_w", "b_size_h", "b_size_unit", "b_weight", "b_weight_unit"];
+    const keep = ["stock_qty", "b_condition", "b_material", "b_target", "b_care", "b_origin", "b_handling_days", "b_size_l", "b_size_w", "b_size_h", "b_size_unit", "b_weight", "b_weight_unit"];
     const d = Object.fromEntries(keep.map((k) => [k, String(fd.get(k) ?? "")]));
     setSavedMsg("Saving...");
     try {
@@ -144,7 +145,8 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <div className="grid2">
             <label>
               Cost price inc. VAT (£)
-              <input name="b_cost" inputMode="decimal" placeholder="What you pay the supplier per item" />
+              <input name="b_cost" inputMode="decimal" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="What you pay the supplier per item" />
+              <span className="hint">Variations take this cost unless you change theirs.</span>
             </label>
             <label data-field="price">
               Selling price (£)
@@ -152,9 +154,14 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
               <span className="hint">Type it once here. Each account&apos;s own markup is added on top. Variations take this price unless you change theirs.</span>
             </label>
           </div>
+          <label style={{ maxWidth: 260 }}>
+            Quantity
+            <input name="stock_qty" inputMode="numeric" defaultValue={defaults.quantity} />
+            <span className="hint">Shown on every channel and kept topped up to it: each sale goes on the supplier&apos;s purchase order. Variations start at it too.</span>
+          </label>
           <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
-        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} room={room} />
+        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} room={room} />
         <div className="grid2">
           <label data-field="condition">
             Condition
@@ -201,7 +208,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         </div>
         <div className="row">
           <button type="button" className="secondary" onClick={saveDefaults}>Save as my defaults</button>
-          <span className="hint">{savedMsg || <>Keeps condition, material, parcel size, weight, target customer, country of origin, care and handling time for every new product. Also in <Link href="/settings/misc#product-defaults">Settings → Product defaults</Link>.</>}</span>
+          <span className="hint">{savedMsg || <>Keeps quantity, condition, material, parcel size, weight, target customer, country of origin, care and handling time for every new product. Also in <Link href="/settings/misc#product-defaults">Settings → Product defaults</Link>.</>}</span>
         </div>
 
         <fieldset className="box">

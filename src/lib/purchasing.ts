@@ -12,14 +12,17 @@ export type ShortfallLine = {
   stock_location: string | null;
   stock_qty: number;
   on_order: number;
+  /** "Keep listed at" level (0 = order only what was sold beyond stock) */
+  level: number;
   need: number;
   cost_price: number | null;
 };
 
 /**
- * What to order from a supplier: for each of its SKUs, the units sold beyond
- * stock in hand (negative stock), minus anything already on an open PO.
- * Bulk stock on the shelf absorbs sales, so it is never re-ordered.
+ * What to order from a supplier: for each of its SKUs, enough to bring stock back up to its
+ * "Keep listed at" level (or to zero when it has none: units sold beyond stock in hand),
+ * minus anything already on an open PO. Stock above the level absorbs sales, so nothing is
+ * ordered until it drops below it. SKUs whose supplier is out of stock are left off.
  */
 /** What to order from a supplier. With upTo (UTC ISO time), only customer orders placed up to then count:
  *  units sold after it are added back to stock first. */
@@ -31,13 +34,15 @@ export function shortfall(supplierId: number, upTo?: string | null): ShortfallLi
   const rows = db()
     .prepare(
       `SELECT * FROM (SELECT p.id AS product_id, p.sku, p.supplier_sku, p.title, p.stock_location, p.stock_qty + ${later} AS stock_qty, p.cost_price,
+         MAX(COALESCE(p.keep_qty, 0), 0) AS level,
          COALESCE((SELECT SUM(l.qty - l.received_qty) FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
                    WHERE l.product_id = p.id AND po.status = 'open'), 0) AS on_order
-       FROM products p WHERE p.supplier_id = @sid AND p.stock_qty < 0) WHERE stock_qty < 0`,
+       FROM products p WHERE p.supplier_id = @sid AND p.supplier_oos = 0 AND p.stock_qty < MAX(COALESCE(p.keep_qty, 0), 0)
+         AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)) WHERE stock_qty < level`,
     )
-    .all(upTo ? { sid: supplierId, upTo } : { sid: supplierId }) as Omit<ShortfallLine, "need">[];
+    .all(upTo ? { sid: supplierId, upTo } : { sid: supplierId }) as (Omit<ShortfallLine, "need"> & { level: number })[];
   return rows
-    .map((r) => ({ ...r, need: -r.stock_qty - r.on_order }))
+    .map(({ level, ...r }) => ({ ...r, level, need: level - r.stock_qty - r.on_order }))
     .filter((r) => r.need > 0)
     .sort((a, b) => a.sku.localeCompare(b.sku));
 }

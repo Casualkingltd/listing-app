@@ -23,6 +23,7 @@ import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readV
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
+import { defaultQty, sellingIds, setKeepQty } from "@/lib/stockControl";
 import { cleanSku, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
 
 const str = (f: FormData, k: string) => {
@@ -172,7 +173,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       str(f, "supplier_sku"),
       num(f, "b_cost") ?? num(f, "cost_price"),
       num(f, "b_price") ?? num(f, "sell_price"),
-      num(f, "stock_qty") ?? 0,
+      0,
       str(f, "stock_location"),
       url,
       textParts.join("\n\n---\n\n") || null,
@@ -199,6 +200,18 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
     } catch (e) {
       warnings.push(`Variations: ${e instanceof Error ? e.message : e}`);
     }
+  }
+  // Quantity for new listings (Settings → Product defaults, 10 unless changed): each SKU starts at it and is kept topped up to it.
+  {
+    const dq = defaultQty();
+    const typed = num(f, "stock_qty");
+    const ids = sellingIds(id);
+    for (const sid of ids) {
+      const r = db().prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(sid) as { stock_qty: number };
+      const level = sid === id ? (typed != null && typed >= 0 ? Math.round(typed) : dq) : r.stock_qty > 0 ? r.stock_qty : dq;
+      if (level > 0) setKeepQty(sid, level, moveStock, user.id);
+    }
+    if (!ids.includes(id)) db().prepare(`UPDATE products SET keep_qty = ? WHERE id = ?`).run(dq || null, id);
   }
   const choice = readPromptChoice(f);
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);

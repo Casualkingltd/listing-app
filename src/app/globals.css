@@ -602,3 +602,8 @@ div[data-field="accounts"][data-missing] { outline: 1px solid #f97066; outline-o
 .req-summary { background: #fef3f2; border: 1px solid #fecdca; border-radius: 8px; padding: 10px 14px; margin: 0; }
 .req-summary ul { margin: 6px 0; padding-left: 18px; }
 .req-summary.ok { background: #ecfdf3; border-color: #abefc6; color: var(--ok); }
+
+/* Stock page: one table for every SKU */
+.stock-table td { vertical-align: middle; }
+.stock-table tr.muted-row td { background: #fafafa; }
+.stock-control-row { align-items: center; margin-top: 8px; }
