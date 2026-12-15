@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { saveImage } from "@/lib/images";
 import { downloadImage, fetchPage, parseHtml } from "@/lib/source";
 import { generateListings } from "@/lib/ai";
+import { ensureTitleVariants } from "@/lib/titleVariants";
 import { getProduct, saveGeneration } from "@/lib/products";
 import { isChannel } from "@/lib/channels";
 import { COOKIE } from "@/lib/auth";
@@ -60,6 +61,7 @@ async function runAi(productId: number) {
       sizeChart: parseChart(p.size_chart),
     });
     saveGeneration(productId, gen);
+    await ensureTitleVariants(productId);
   } catch (e) {
     db()
       .prepare(`UPDATE products SET status = 'error', ai_error = ?, updated_at = datetime('now') WHERE id = ?`)
@@ -337,6 +339,8 @@ export async function saveListing(productId: number, channel: string, data: unkn
     )
     .run(productId, channel, JSON.stringify(data), status);
   db().prepare(`UPDATE products SET updated_at = datetime('now') WHERE id = ?`).run(productId);
+  // An approved title gets its per-account versions now, so the account pages show them before publishing.
+  if (status === "approved") await ensureTitleVariants(productId, channel);
   revalidatePath(`/products/${productId}`);
 }
 
@@ -405,6 +409,7 @@ export async function setTargets(f: FormData) {
     const ins = d.prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
     for (const a of chosen) ins.run(id, a);
   })();
+  await ensureTitleVariants(id);
   revalidatePath(`/products/${id}`);
 }
 

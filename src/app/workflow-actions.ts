@@ -149,7 +149,7 @@ export async function saveSettingsAction(f: FormData) {
   await requireUser();
   // Each settings page saves only its own boxes; tick boxes only when the page shows them.
   for (const k of SETTING_KEYS) {
-    if (k === "po_auto_send" || k === "shipping_auto") {
+    if (k === "po_auto_send" || k === "shipping_auto" || k === "vary_titles") {
       if (f.has(`has_${k}`)) setSetting(k, f.get(k) === "on" ? "1" : "0");
     } else {
       const v = f.get(k);

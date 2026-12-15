@@ -4,6 +4,7 @@ import { toCsv } from "@/lib/csv";
 import { imagesForChannel } from "@/lib/products";
 import { eanFor, realEan } from "@/lib/skus";
 import { listVariants, variantLabel } from "@/lib/variants";
+import { ensureTitleVariants } from "@/lib/titleVariants";
 import { accountSku, applyPrice, bufferedQty, getAccountSettings, listingForAccount } from "@/lib/accountSettings";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +29,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ channel:
     )
     .all(...(account ? [channel, account] : [channel])) as (Pick<ListingRow, "data" | "status"> & Pick<ProductRow, "sku" | "sell_price" | "stock_qty" | "images" | "master"> & { supplier: string | null; product_id: number; ean: string | null })[];
   const acc = account ? (db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(account) as { channel: string } | undefined) : undefined;
+  // Each account's own wording of the title (only products that have none yet go to the AI).
+  if (acc) for (const r of rows) await ensureTitleVariants(r.product_id, channel);
 
   const out = rows.flatMap((r) => {
     let data = JSON.parse(r.data) as Record<string, unknown>;

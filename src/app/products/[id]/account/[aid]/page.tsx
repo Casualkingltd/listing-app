@@ -26,7 +26,14 @@ export default async function ProductAccountPage({ params }: { params: Promise<{
       {preview && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>How it will list</h2>
-          <p><strong>{String(preview.listing.title)}</strong></p>
+          <p style={{ marginBottom: 4 }}><strong>{String(preview.listing.title)}</strong></p>
+          <p className="hint" style={{ marginTop: 0 }}>
+            {preview.titleSource === "account"
+              ? "Title typed for this account below."
+              : preview.titleSource === "varied"
+                ? <>Reworded for this account, so it differs from your other {marketplaceLabel(a.channel)} accounts. Listing title: {String(l?.parsed.title ?? "")}. Turn this off in <Link href="/settings/misc#listing-defaults">Listing defaults</Link>.</>
+                : "Listing title."}
+          </p>
           <p>Price: {preview.extra.Price !== "" ? `£${Number(preview.extra.Price).toFixed(2)}` : "not set"} · Brand: {preview.extra.Brand || "none"} · Condition: {String(preview.listing.condition ?? preview.extra.Condition ?? "")}</p>
         </div>
       )}

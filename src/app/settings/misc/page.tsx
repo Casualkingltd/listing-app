@@ -10,10 +10,10 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
   const { saved } = await searchParams;
   const s = getSettings();
   const now = ukNow();
-  const check = (k: "po_auto_send" | "shipping_auto", label: string) => (
+  const check = (k: "po_auto_send" | "shipping_auto" | "vary_titles", label: string, on = s[k] === "1") => (
     <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
       <input type="hidden" name={`has_${k}`} value="1" />
-      <input type="checkbox" name={k} defaultChecked={s[k] === "1"} style={{ width: "auto" }} /> {label}
+      <input type="checkbox" name={k} defaultChecked={on} style={{ width: "auto" }} /> {label}
     </label>
   );
   return (
@@ -45,6 +45,10 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
               <span className="hint">eBay, Etsy, TikTok and the rest. You can type a real EAN for any product or size on its page.</span>
             </label>
           </div>
+          {check("vary_titles", "Give every account a slightly different title", s.vary_titles !== "0")}
+          <p className="hint" style={{ margin: 0 }}>
+            When a product goes to two or more accounts on the same marketplace (e.g. two eBay shops), the first keeps the listing title and the AI rewords it a little for each of the others: same product, facts and search words, within that marketplace&apos;s title limit. A title you type for one account on the product always wins.
+          </p>
           {!s.amazon_brand && <p className="warn" style={{ margin: 0 }}>Add your Amazon brand so Amazon listings use your GTIN exemption.</p>}
         </div>
 
