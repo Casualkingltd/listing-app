@@ -160,6 +160,21 @@ export async function saveSettingsAction(f: FormData) {
   redirect(`${back.startsWith("/settings") ? back : "/settings"}?saved=1`);
 }
 
+/** Add product → "Save as my defaults": keeps the general details for every new product. */
+export async function saveProductDefaultsAction(d: Record<string, string>) {
+  await requireUser();
+  const keys: Record<string, SettingKey> = {
+    b_condition: "pd_condition", b_material: "pd_material", b_target: "pd_target", b_care: "pd_care", b_origin: "customs_origin", b_handling_days: "pd_handling_days",
+    b_size_l: "pd_size_l", b_size_w: "pd_size_w", b_size_h: "pd_size_h", b_size_unit: "pd_size_unit", b_weight: "pd_weight", b_weight_unit: "pd_weight_unit",
+  };
+  for (const [field, key] of Object.entries(keys)) {
+    const v = d[field];
+    if (typeof v === "string") setSetting(key, v.trim().slice(0, 2000));
+  }
+  revalidatePath("/settings/misc");
+  return { ok: true };
+}
+
 // ---------- Message templates ----------
 
 export async function saveTemplateAction(f: FormData) {

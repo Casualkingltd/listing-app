@@ -10,7 +10,10 @@ import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
-import { CONDITIONS } from "@/lib/basics";
+import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
+import type { ProductDefaults } from "@/lib/settings";
+import { saveProductDefaultsAction } from "@/app/workflow-actions";
+import { RequiredFields, type ReqAccount } from "./RequiredFields";
 import { VariationBuilder } from "./VariationBuilder";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
 import type { PostageTable } from "@/lib/profitCalc";
@@ -48,12 +51,28 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, summary }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable } }) {
+export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, summary, defaults, reqAccounts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
-  const [size, setSize] = useState<Size>({ l: "", w: "", h: "", unit: "cm" });
-  const [wt, setWt] = useState<Wt>({ value: "", unit: "g" });
+  // New products start with the saved Product defaults (Settings → Miscellaneous); a half-typed product restores over them.
+  const [size, setSize] = useState<Size>(defaults.size);
+  const [wt, setWt] = useState<Wt>(defaults.weight);
+  const [savedMsg, setSavedMsg] = useState("");
+  const saveDefaults = async () => {
+    const el = document.querySelector("form.add-product") as HTMLFormElement | null;
+    if (!el) return;
+    const fd = new FormData(el);
+    const keep = ["b_condition", "b_material", "b_target", "b_care", "b_origin", "b_handling_days", "b_size_l", "b_size_w", "b_size_h", "b_size_unit", "b_weight", "b_weight_unit"];
+    const d = Object.fromEntries(keep.map((k) => [k, String(fd.get(k) ?? "")]));
+    setSavedMsg("Saving...");
+    try {
+      await saveProductDefaultsAction(d);
+      setSavedMsg("Saved. Every new product starts with these.");
+    } catch {
+      setSavedMsg("Could not save. Try again.");
+    }
+  };
   // Sending failed (the page stayed): keep what was typed for next time.
   useEffect(() => {
     if (state?.error) formNotSent("addproduct");
@@ -63,10 +82,11 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   return (
     <form action={action} className="stack add-product" onSubmit={() => markFormSent("addproduct")}>
       {state?.error && <p className="warn">{state.error}</p>}
+      <p className="hint" style={{ margin: 0 }}>Boxes marked <span className="req-key">Needed by …</span> must be filled for ListFlow or for the channels you list on; they stay red until they are.</p>
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
-        <PhotoDrop room={room} />
+        <div data-field="photos"><PhotoDrop room={room} /></div>
         <label>
           Photos for each channel
           <select name="photo_mode" defaultValue="auto">
@@ -75,7 +95,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           </select>
         </label>
         <div className="grid2">
-          <label>
+          <label data-field="source">
             Supplier or product link
             <input type="url" name="source_url" placeholder="https://..." />
           </label>
@@ -111,7 +131,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
               Cost price inc. VAT (£)
               <input name="b_cost" inputMode="decimal" placeholder="What you pay the supplier per item" />
             </label>
-            <label>
+            <label data-field="price">
               Selling price (£)
               <input name="b_price" inputMode="decimal" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} placeholder="e.g. 19.99" />
               <span className="hint">Type it once here. Each account&apos;s own markup is added on top. Variations take this price unless you change theirs.</span>
@@ -121,31 +141,31 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         </fieldset>
         <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} room={room} />
         <div className="grid2">
-          <label>
+          <label data-field="condition">
             Condition
-            <select name="b_condition" defaultValue="">
+            <select name="b_condition" defaultValue={defaults.condition}>
               <option value="">Account default</option>
               {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
             </select>
           </label>
-          <label>Material<input name="b_material" placeholder="e.g. 80% cotton, 20% polyester" /></label>
-          <label>
-            Size (L × W × H)
+          <label>Material<input name="b_material" defaultValue={defaults.material} placeholder="e.g. 80% cotton, 20% polyester" /></label>
+          <label data-field="size">
+            Parcel size (L × W × H)
             <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
             <span className="hint">Size and weight also fill Shipping &amp; compliance.</span>
           </label>
-          <label>
+          <label data-field="weight">
             Item weight
             <Weight name="b_weight" wt={wt} onChange={setWt} />
           </label>
           <label>
             Target customer
-            <input name="b_target" list="targets" placeholder="e.g. Boys aged 5 to 13" />
+            <input name="b_target" list="targets" defaultValue={defaults.target} placeholder="e.g. Boys aged 5 to 13" />
             <datalist id="targets">{TARGETS.map((t) => <option key={t} value={t} />)}</datalist>
           </label>
-          <label>
+          <label data-field="origin">
             Country of origin
-            <input name="b_origin" list="countries" placeholder="e.g. Turkey" />
+            <input name="b_origin" list="countries" defaultValue={defaults.origin} placeholder="e.g. Turkey" />
             <datalist id="countries">{COUNTRIES.map((c) => <option key={c} value={c} />)}</datalist>
           </label>
           <label>
@@ -153,25 +173,29 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             <textarea name="b_features" rows={4} placeholder={"One per line, e.g.\nBrushed fleece lining\nFront kangaroo pocket"} />
           </label>
           <label>
-            Care
-            <textarea name="b_care" rows={4} placeholder="e.g. Machine wash at 30°C. Do not tumble dry." />
+            Washing and care
+            <textarea name="b_care" rows={4} defaultValue={defaults.care} placeholder="e.g. Machine wash at 30°C. Do not tumble dry." />
           </label>
-          <label>
+          <label data-field="handling">
             Handling time
-            <select name="b_handling_days" defaultValue="">
+            <select name="b_handling_days" defaultValue={defaults.handling_days}>
               <option value="">Account default</option>
-              {["0", "1", "2", "3", "5", "10"].map((d) => <option key={d} value={d}>{d === "0" ? "Same day" : `${d} working day${d === "1" ? "" : "s"}`}</option>)}
+              {HANDLING_DAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </label>
+        </div>
+        <div className="row">
+          <button type="button" className="secondary" onClick={saveDefaults}>Save as my defaults</button>
+          <span className="hint">{savedMsg || <>Keeps condition, material, parcel size, weight, target customer, country of origin, care and handling time for every new product. Also in <Link href="/settings/misc#product-defaults">Settings → Product defaults</Link>.</>}</span>
         </div>
 
         <fieldset className="box">
           <legend>Shipping &amp; compliance</legend>
-          <label>
+          <label data-field="size">
             Package (L × W × H) and weight
             <Dims prefix="pkg" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
           </label>
-          <Weight name="pkg_weight" wt={wt} onChange={setWt} />
+          <div data-field="weight"><Weight name="pkg_weight" wt={wt} onChange={setWt} /></div>
           <span className="hint">Size and weight are the same as in Product basics; change them here or there. Used for postage (Evri band) and sent to channels that ask for it.</span>
         </fieldset>
 
@@ -193,9 +217,10 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
-        <AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} />
+        <div data-field="accounts"><AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} /></div>
       </div>
 
+      <RequiredFields form="form.add-product" accounts={reqAccounts} />
       <div className="row">
         <SubmitButton pending="Writing listings... this takes about a minute">Create listings with AI</SubmitButton>
         <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); window.location.reload(); }}>Clear the form</button>
