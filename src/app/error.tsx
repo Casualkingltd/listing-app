@@ -1,6 +1,30 @@
 "use client";
+import { useEffect, useState } from "react";
+import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  const stale = isStaleAppError(error);
+  const [reloading, setReloading] = useState(false);
+  useEffect(() => {
+    if (stale) setReloading(reloadForUpdate());
+  }, [stale]);
+
+  if (stale) {
+    return (
+      <div className="card narrow stack">
+        <h1>ListFlow was updated</h1>
+        <p className="muted">
+          {reloading
+            ? "Loading the new version... What you typed is kept, but photos and files need adding again."
+            : "A new version is ready. Reload the page and press the button again. What you typed is kept, but photos and files need adding again."}
+        </p>
+        <div className="row">
+          <button onClick={() => { try { sessionStorage.removeItem("stale-reload-at"); } catch {} reloadForUpdate(); }}>Reload</button>
+          <a className="button secondary" href="/">Home</a>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="card narrow stack">
       <h1>Something went wrong</h1>
