@@ -26,6 +26,7 @@ export const SETTING_KEYS = [
   "auto_amazon_grid", // "0" to stop making the Amazon colour-grid main photo (default on)
   "auto_ebay_banner", // "0" off, "main" (default) or "second": the eBay banner photo
   "ebay_banners", // banner words for the eBay photo, one per line
+  "vary_titles", // "0" to give every account the same title (default on: each account gets a slightly different one)
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 

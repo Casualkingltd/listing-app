@@ -77,6 +77,7 @@ export async function writeMissingListing(productId: number, channelKey: string)
   db()
     .prepare(`INSERT INTO listings (product_id, channel, data, status) VALUES (?, ?, ?, 'approved') ON CONFLICT(product_id, channel) DO NOTHING`)
     .run(productId, channelKey, JSON.stringify(data));
+  await (await import("./titleVariants")).ensureTitleVariants(productId, channelKey);
 }
 
 /** Makes sure the product has an approved listing for this marketplace. */

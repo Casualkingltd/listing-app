@@ -1,5 +1,6 @@
 import { db } from "./db";
-import { LIMITS, listingKeyFor, shapeOf } from "./channels";
+import { listingKeyFor } from "./channels";
+import { storedTitle, titleMax } from "./titleVariants";
 
 // Default settings for each selling account, applied to every product listed
 // on it. Any of them can be changed for one product on one account.
@@ -122,11 +123,15 @@ export function listingForAccount(opts: {
   const key = listingKeyFor(opts.accountChannel);
   const out: Listing = { ...opts.listing };
 
-  // Title: product override, else prefix + title + suffix, kept within the channel limit
-  const max = LIMITS[shapeOf(key)]?.title?.[0] ?? 200;
-  let title = s.title || [s.title_prefix, String(out.title ?? ""), s.title_suffix].filter(Boolean).join(" ");
+  // Title: product override, else prefix + title + suffix, kept within the channel limit.
+  // With "different title on each account" on, the account's own wording replaces the listing title.
+  const max = titleMax(key);
+  const listingTitle = String(out.title ?? "");
+  const own = storedTitle(opts.productId, opts.accountId, listingTitle.trim());
+  let title = s.title || [s.title_prefix, own ?? listingTitle, s.title_suffix].filter(Boolean).join(" ");
   if ([...title].length > max) title = [...title].slice(0, max).join("").replace(/\s+\S*$/, "");
   out.title = title;
+  const titleSource: "account" | "varied" | "listing" = s.title ? "account" : own ? "varied" : "listing";
 
   // Description header/footer
   const descKey = "description_html" in out ? "description_html" : "description" in out ? "description" : null;
@@ -140,7 +145,7 @@ export function listingForAccount(opts: {
   // Amazon: every account uses the brand the GTIN exemption is for (Settings → Listing defaults),
   // unless this product on this account has its own brand typed in.
   const amazonBrand = opts.accountChannel === "amazon" ? ((db().prepare(`SELECT value FROM settings WHERE key = 'amazon_brand'`).get() as { value: string } | undefined)?.value?.trim() || "") : "";
-  const own = getTargetOverrides(opts.productId, opts.accountId) as { condition?: string; handling_days?: string };
+  const mine = getTargetOverrides(opts.productId, opts.accountId) as { condition?: string; handling_days?: string };
   // Amazon: the account's own brand (its GTIN exemption brand), else the one in Settings.
   const brand = opts.accountChannel === "amazon" && (s.brand || amazonBrand) ? s.brand || amazonBrand : s.brand_force === "1" ? s.brand : opts.masterBrand || s.brand;
   for (const listKey of ["item_specifics", "attributes"]) {
@@ -159,14 +164,15 @@ export function listingForAccount(opts: {
   // Product basics (typed on Add product) beat the account defaults; a change for this product on this account beats both.
   const prod = db().prepare(`SELECT basics FROM products WHERE id = ?`).get(opts.productId) as { basics: string | null } | undefined;
   const basics = prod?.basics ? (JSON.parse(prod.basics) as { condition?: string; handling_days?: string }) : {};
-  if (basics.condition && !own.condition) s.condition = basics.condition;
-  if (basics.handling_days && !own.handling_days) s.handling_days = basics.handling_days;
+  if (basics.condition && !mine.condition) s.condition = basics.condition;
+  if (basics.handling_days && !mine.handling_days) s.handling_days = basics.handling_days;
   if (s.condition && "condition" in out) out.condition = s.condition;
   if (s.category && "category_suggestion" in out && !out.category_suggestion) out.category_suggestion = s.category;
 
   const price = s.price ? Number(s.price) : applyPrice(opts.sellPrice, s);
   return {
     listing: out,
+    titleSource,
     extra: {
       Brand: brand ?? "",
       Price: price ?? "",

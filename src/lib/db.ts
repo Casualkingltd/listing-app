@@ -513,6 +513,15 @@ const MIGRATIONS: string[] = [
   // Size charts: {"image":"file.jpg","text":"..."} as the default for a category, and as used for one product.
   `ALTER TABLE product_categories ADD COLUMN size_chart TEXT;
    ALTER TABLE products ADD COLUMN size_chart TEXT;`,
+  // A slightly different title for each selling account, made from the listing title (base_title).
+  `CREATE TABLE title_variants (
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     base_title TEXT NOT NULL,
+     title TEXT NOT NULL,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (product_id, account_id)
+   );`,
 ];
 
 function migrate(db: Database.Database) {

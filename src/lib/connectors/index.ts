@@ -5,6 +5,7 @@ import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
 import { accountSku, applyPrice, bufferedQty, getAccountSettings, isFba, listingForAccount } from "../accountSettings";
 import { listVariants, stockSignature } from "../variants";
+import { ensureTitleVariants } from "../titleVariants";
 import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings } from "../settings";
 import { categoryForPublish } from "../categories";
@@ -39,6 +40,8 @@ export async function publishTarget(productId: number, accountId: number): Promi
   const t = db().prepare(`SELECT external_id, offer_id, sku_prefix, status FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(p.id, a.id) as
     | { external_id: string | null; offer_id: string | null; sku_prefix: string | null; status: string | null }
     | undefined;
+  // Each account of the same marketplace gets its own wording of the title (Settings → Listing defaults).
+  await ensureTitleVariants(p.id, listingKeyFor(a.channel));
   const applied = listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed });
   const base = appUrl();
   const kids = listVariants(p.id);
