@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { aiKey } from "./aiKey";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
 import { GenerationSchema, type Generation } from "./channels";
 import { imageForAi } from "./images";
 
@@ -88,28 +89,100 @@ export async function generateListings(input: GenerateInput): Promise<Generation
   content.push({ type: "text", text: lines.join("\n\n") });
 
   try {
-    const response = await client.beta.messages.parse({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      system: SYSTEM,
-      output_config: { effort: "medium", format: betaZodOutputFormat(GenerationSchema) },
-      messages: [{ role: "user", content }],
-    });
-    if (response.stop_reason === "refusal") {
-      throw new Error("The AI declined this product. Check the notes and photos, then try again.");
+    try {
+      const response = await client.beta.messages.parse({
+        model: MODEL,
+        max_tokens: 16000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        system: SYSTEM,
+        output_config: { effort: "medium", format: betaZodOutputFormat(GenerationSchema) },
+        messages: [{ role: "user", content }],
+      });
+      checkStop(response.stop_reason);
+      if (!response.parsed_output) throw new Error("The AI answer could not be read. Please try again.");
+      return response.parsed_output;
+    } catch (err) {
+      // The API compiles the output schema into a grammar and refuses when it is too large.
+      // Then ask for the same JSON in plain text and check it ourselves with the same schema.
+      if (err instanceof Anthropic.BadRequestError && /grammar is too large/i.test(err.message)) {
+        return await generateAsPlainJson(client, content);
+      }
+      throw err;
     }
-    if (response.stop_reason === "max_tokens") {
-      throw new Error("The AI answer was cut off. Try again with shorter notes.");
-    }
-    if (!response.parsed_output) throw new Error("The AI answer could not be read. Please try again.");
-    return response.parsed_output;
   } catch (err) {
     if (err instanceof Anthropic.AuthenticationError) throw new Error("The AI key is wrong or has been revoked.");
     if (err instanceof Anthropic.RateLimitError) throw new Error("Too many AI requests at once. Wait a minute and try again.");
     if (err instanceof Anthropic.BadRequestError) throw new Error(`The AI request was rejected: ${err.message}`);
     if (err instanceof Anthropic.APIError) throw new Error(`AI service error (${err.status}). Try again shortly.`);
     throw err;
+  }
+}
+
+function checkStop(stop: string | null | undefined) {
+  if (stop === "refusal") {
+    throw new Error("The AI declined this product. Check the notes and photos, then try again.");
+  }
+  if (stop === "max_tokens") {
+    throw new Error("The AI answer was cut off. Try again with shorter notes.");
+  }
+}
+
+/** Same request without a strict output format: the schema goes in the prompt and the answer is validated here. */
+async function generateAsPlainJson(
+  client: Anthropic,
+  content: Anthropic.Beta.BetaContentBlockParam[],
+): Promise<Generation> {
+  const schema = JSON.stringify(z.toJSONSchema(GenerationSchema));
+  const system = `${SYSTEM}
+
+OUTPUT: reply with one JSON object only, no other text and no code fences. It must match this JSON Schema exactly (every property required; use null where the schema allows it and the value is unknown; follow each "description"):
+${schema}`;
+
+  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content }];
+  let lastProblem = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system,
+      output_config: { effort: "medium" },
+      messages,
+    });
+    checkStop(response.stop_reason);
+    const text = response.content
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("")
+      .trim();
+    const json = extractJson(text);
+    if (json !== undefined) {
+      const parsed = GenerationSchema.safeParse(json);
+      if (parsed.success) return parsed.data;
+      lastProblem = parsed.error.issues
+        .slice(0, 15)
+        .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+        .join("\n");
+    } else {
+      lastProblem = "The reply was not a single valid JSON object.";
+    }
+    // One repair round: show the AI what was wrong.
+    messages.push(
+      { role: "assistant", content: text || "{}" },
+      { role: "user", content: `That JSON does not match the schema:\n${lastProblem}\nReply with the corrected, complete JSON object only.` },
+    );
+  }
+  throw new Error("The AI answer could not be read. Please try again.");
+}
+
+function extractJson(text: string): unknown {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return undefined;
   }
 }
