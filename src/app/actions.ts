@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
+import { rememberProductDefaults } from "@/lib/settings";
 import { saveImage } from "@/lib/images";
 import { downloadImage, fetchPage, parseHtml } from "@/lib/source";
 import { generateListings } from "@/lib/ai";
@@ -119,6 +120,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   if (!url && !notes && !photos.length && !roomIds.length && !pages.length && !basics.features) {
     return { error: "Add at least one photo, a link, a saved webpage, key features or some notes." };
   }
+  // The general details stay as they were typed for the next new product, until they are changed.
+  rememberProductDefaults((k) => f.get(k));
   const weightG = (pkg?.weight ? toGrams(pkg.weight, pkg.weight_unit) : null) ?? (basics.item_weight ? toGrams(basics.item_weight.value, basics.item_weight.unit) : null);
 
   // Uploaded files and Photo room photos, in the order they were arranged on the page.

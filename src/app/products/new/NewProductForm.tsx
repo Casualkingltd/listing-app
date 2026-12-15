@@ -208,7 +208,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         </div>
         <div className="row">
           <button type="button" className="secondary" onClick={saveDefaults}>Save as my defaults</button>
-          <span className="hint">{savedMsg || <>Keeps quantity, condition, material, parcel size, weight, target customer, country of origin, care and handling time for every new product. Also in <Link href="/settings/misc#product-defaults">Settings → Product defaults</Link>.</>}</span>
+          <span className="hint">{savedMsg || <>Condition, material, parcel size, weight, target customer, country of origin, care and handling time stay as you typed them for the next product, until you change them. The button also keeps the quantity, and saves without creating a product. Also in <Link href="/settings/misc#product-defaults">Settings → Product defaults</Link>.</>}</span>
         </div>
 
         <fieldset className="box">

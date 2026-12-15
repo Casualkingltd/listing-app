@@ -72,6 +72,23 @@ export function productDefaults(s = getSettings()): ProductDefaults {
   };
 }
 
+/** Add product box → the Product default it fills. */
+export const PRODUCT_DEFAULT_FIELDS: Record<string, SettingKey> = {
+  b_condition: "pd_condition", b_material: "pd_material", b_target: "pd_target", b_care: "pd_care", b_origin: "customs_origin", b_handling_days: "pd_handling_days",
+  b_size_l: "pd_size_l", b_size_w: "pd_size_w", b_size_h: "pd_size_h", b_size_unit: "pd_size_unit", b_weight: "pd_weight", b_weight_unit: "pd_weight_unit",
+};
+
+/**
+ * Keeps the general details typed on Add product as the Product defaults, so the next new
+ * product starts with them until they are changed. Boxes that were not sent are left alone.
+ */
+export function rememberProductDefaults(get: (field: string) => unknown, fields = PRODUCT_DEFAULT_FIELDS) {
+  for (const [field, key] of Object.entries(fields)) {
+    const v = get(field);
+    if (typeof v === "string") setSetting(key, v.trim().slice(0, 2000));
+  }
+}
+
 export function setSetting(key: SettingKey, value: string) {
   db()
     .prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)

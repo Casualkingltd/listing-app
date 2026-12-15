@@ -57,7 +57,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
           <h2 style={{ marginTop: 0 }}>Product defaults</h2>
           <p className="hint" style={{ margin: 0 }}>
             Every new product on Add product starts with these, so you only type what is different. You can still change any of them on each product,
-            or press <strong>Save as my defaults</strong> on Add product to keep what you typed there.
+            and whatever you use when you create a product is kept here for the next one, until you change it.
           </p>
           <div className="grid2">
             <label>
