@@ -28,7 +28,7 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
     tiles: [
       { href: "/settings/returns", title: "Returns", text: "Your return address and the returns note printed on every despatch note", icon: "↺", color: "#e03131" },
       { href: "/settings/data", title: "My data", text: "Download your orders, or erase customers' details from old orders", icon: "◫", color: "#a07a2c" },
-      { href: "/settings/misc", title: "Miscellaneous", text: "Daily cut-off times, listing defaults, shipping file defaults and photo settings", icon: "⋯", color: "#94a52b" },
+      { href: "/settings/misc", title: "Miscellaneous", text: "Daily cut-off times, listing and product defaults, shipping file defaults and photo settings", icon: "⋯", color: "#94a52b" },
     ],
   },
 ];

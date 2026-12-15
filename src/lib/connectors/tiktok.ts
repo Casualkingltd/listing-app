@@ -142,7 +142,7 @@ export async function tiktokPublish(p: PublishInput): Promise<PublishResult> {
     main_images: images,
     skus,
     package_weight: { value: ((p.weightG ?? 500) / 1000).toFixed(3), unit: "KILOGRAM" },
-    package_dimensions: { length: "20", width: "15", height: "10", unit: "CENTIMETER" },
+    package_dimensions: { length: String(Math.ceil(p.packageCm?.l ?? 20)), width: String(Math.ceil(p.packageCm?.w ?? 15)), height: String(Math.ceil(p.packageCm?.h ?? 10)), unit: "CENTIMETER" },
   };
   type Created = { product_id: string; skus: { id: string; seller_sku: string }[] };
   const r = p.externalId

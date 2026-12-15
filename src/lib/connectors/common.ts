@@ -82,6 +82,8 @@ export type PublishInput = {
   offerId?: string | null;
   externalId?: string | null;
   weightG?: number | null;
+  /** Parcel size in cm, from the product's Shipping & compliance size. */
+  packageCm?: { l: number; w: number; h: number } | null;
   /** Variations, when the product has them. */
   variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; imageUrl?: string | null }[];
   /** The product's own EAN (or "Does not apply"); empty means use the default. */

@@ -1,6 +1,7 @@
 // Product basics: facts common to every channel, typed once on Add product.
 
 export const CONDITIONS = ["New", "New with tags", "New without tags", "New other (see details)", "Used – like new", "Used – good", "Refurbished"];
+export const HANDLING_DAYS = ["0", "1", "2", "3", "5", "10"].map((d) => [d, d === "0" ? "Same day" : `${d} working day${d === "1" ? "" : "s"}`] as const);
 export const VARIATION_TYPES = [
   ["", "No – single product"],
   ["size", "Size"],

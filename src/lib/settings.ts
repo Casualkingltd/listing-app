@@ -27,6 +27,19 @@ export const SETTING_KEYS = [
   "auto_ebay_banner", // "0" off, "main" (default) or "second": the eBay banner photo
   "ebay_banners", // banner words for the eBay photo, one per line
   "vary_titles", // "0" to give every account the same title (default on: each account gets a slightly different one)
+  // Product defaults: filled in on every new product on Add product (each can still be changed there).
+  // Country of origin uses customs_origin, so it is typed once for listings and customs.
+  "pd_condition",
+  "pd_material",
+  "pd_target",
+  "pd_care",
+  "pd_handling_days",
+  "pd_size_l",
+  "pd_size_w",
+  "pd_size_h",
+  "pd_size_unit",
+  "pd_weight",
+  "pd_weight_unit",
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
@@ -34,6 +47,20 @@ export function getSettings(): Record<SettingKey, string> {
   const rows = db().prepare(`SELECT key, value FROM settings`).all() as { key: string; value: string }[];
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value ?? ""]));
   return Object.fromEntries(SETTING_KEYS.map((k) => [k, map[k] ?? ""])) as Record<SettingKey, string>;
+}
+
+/** The general details every new product starts with on Add product. */
+export type ProductDefaults = {
+  condition: string; material: string; target: string; care: string; origin: string; handling_days: string;
+  size: { l: string; w: string; h: string; unit: string };
+  weight: { value: string; unit: string };
+};
+export function productDefaults(s = getSettings()): ProductDefaults {
+  return {
+    condition: s.pd_condition, material: s.pd_material, target: s.pd_target, care: s.pd_care, origin: s.customs_origin, handling_days: s.pd_handling_days,
+    size: { l: s.pd_size_l, w: s.pd_size_w, h: s.pd_size_h, unit: s.pd_size_unit || "cm" },
+    weight: { value: s.pd_weight, unit: s.pd_weight_unit || "g" },
+  };
 }
 
 export function setSetting(key: SettingKey, value: string) {

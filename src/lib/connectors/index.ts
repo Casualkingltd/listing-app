@@ -27,6 +27,19 @@ export function appKeysReady(channel: string) {
 
 // ---------- Publishing ----------
 
+/** The product's parcel size in cm, or null when any side is missing. */
+function packageCm(raw: string | null | undefined) {
+  try {
+    const k = JSON.parse(raw || "null") as { l: string; w: string; h: string; unit: string } | null;
+    if (!k) return null;
+    const f = k.unit === "mm" ? 0.1 : k.unit === "in" ? 2.54 : 1;
+    const [l, w, h] = [k.l, k.w, k.h].map((x) => Math.round(Number(String(x).replace(",", ".")) * f * 10) / 10);
+    return l > 0 && w > 0 && h > 0 ? { l, w, h } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function publishTarget(productId: number, accountId: number): Promise<PublishResult> {
   const p = getProduct(productId);
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
@@ -62,6 +75,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     offerId: t?.offer_id,
     externalId: t?.external_id,
     weightG: p.weight_g,
+    packageCm: packageCm(p.package),
     ean: p.ean ?? null,
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({

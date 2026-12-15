@@ -589,3 +589,16 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .var-img-box img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; display: block; border: 1px solid #e4e7ec; }
 .var-img-box button { position: absolute; top: -6px; right: -8px; background: #fff; border-radius: 50%; width: 18px; height: 18px; line-height: 16px; text-align: center; border: 1px solid #e4e7ec; }
 input.bad { border-color: #d92d20 !important; background: #fef3f2; }
+
+/* Add product: required boxes (see RequiredFields.tsx) */
+[data-field][data-req] { position: relative; }
+label[data-req]::after, div[data-req]::after { content: attr(data-req); order: -1; align-self: flex-start; font-size: 11px; font-weight: 600; color: var(--accent-dark); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
+div[data-field][data-req] { display: flex; flex-direction: column; gap: 5px; }
+[data-field][data-missing]::after { color: var(--bad); background: #fef3f2; }
+[data-field][data-missing] input:not([type=checkbox]):not([type=radio]), [data-field][data-missing] select, [data-field][data-missing] textarea { border-color: #f97066; background: #fffbfa; }
+[data-field][data-missing] .drop-zone { border-color: #f97066; background: #fffbfa; }
+div[data-field="accounts"][data-missing] { outline: 1px solid #f97066; outline-offset: 6px; border-radius: 6px; }
+.req-key { font-size: 11px; font-weight: 600; color: var(--accent-dark); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
+.req-summary { background: #fef3f2; border: 1px solid #fecdca; border-radius: 8px; padding: 10px 14px; margin: 0; }
+.req-summary ul { margin: 6px 0; padding-left: 18px; }
+.req-summary.ok { background: #ecfdf3; border-color: #abefc6; color: var(--ok); }

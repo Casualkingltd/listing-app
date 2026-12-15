@@ -3,6 +3,7 @@ import { emailConfigured } from "@/lib/email";
 import { saveSettingsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { SettingsShell } from "@/components/SettingsShell";
+import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,56 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
             When a product goes to two or more accounts on the same marketplace (e.g. two eBay shops), the first keeps the listing title and the AI rewords it a little for each of the others: same product, facts and search words, within that marketplace&apos;s title limit. A title you type for one account on the product always wins.
           </p>
           {!s.amazon_brand && <p className="warn" style={{ margin: 0 }}>Add your Amazon brand so Amazon listings use your GTIN exemption.</p>}
+        </div>
+
+        <div className="card stack" id="product-defaults">
+          <h2 style={{ marginTop: 0 }}>Product defaults</h2>
+          <p className="hint" style={{ margin: 0 }}>
+            Every new product on Add product starts with these, so you only type what is different. You can still change any of them on each product,
+            or press <strong>Save as my defaults</strong> on Add product to keep what you typed there.
+          </p>
+          <div className="grid2">
+            <label>
+              Condition
+              <select name="pd_condition" defaultValue={s.pd_condition}>
+                <option value="">Account default</option>
+                {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </label>
+            <label>
+              Handling time
+              <select name="pd_handling_days" defaultValue={s.pd_handling_days}>
+                <option value="">Account default</option>
+                {HANDLING_DAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+            <label>Material<input name="pd_material" defaultValue={s.pd_material} placeholder="e.g. 100% cotton" /></label>
+            <label>
+              Country of origin
+              <input name="customs_origin" defaultValue={s.customs_origin} placeholder="e.g. Turkey" />
+              <span className="hint">Also used on customs forms (Settings → Customs).</span>
+            </label>
+            <label>Target customer<input name="pd_target" defaultValue={s.pd_target} placeholder="e.g. Boys aged 5 to 13" /></label>
+            <label>Washing and care<textarea name="pd_care" rows={3} defaultValue={s.pd_care} placeholder="e.g. Machine wash at 30°C. Do not tumble dry." /></label>
+            <label>
+              Parcel size (L × W × H)
+              <div className="dims">
+                <input name="pd_size_l" inputMode="decimal" placeholder="L" defaultValue={s.pd_size_l} />
+                <span>×</span>
+                <input name="pd_size_w" inputMode="decimal" placeholder="W" defaultValue={s.pd_size_w} />
+                <span>×</span>
+                <input name="pd_size_h" inputMode="decimal" placeholder="H" defaultValue={s.pd_size_h} />
+                <select name="pd_size_unit" defaultValue={s.pd_size_unit || "cm"}>{["cm", "mm", "in"].map((u) => <option key={u}>{u}</option>)}</select>
+              </div>
+            </label>
+            <label>
+              Item weight
+              <div className="wt">
+                <input name="pd_weight" inputMode="decimal" placeholder="e.g. 350" defaultValue={s.pd_weight} />
+                <select name="pd_weight_unit" defaultValue={s.pd_weight_unit || "g"}>{["g", "kg", "oz", "lb"].map((u) => <option key={u}>{u}</option>)}</select>
+              </div>
+            </label>
+          </div>
         </div>
 
         <div className="card stack">
