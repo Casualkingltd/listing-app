@@ -10,8 +10,9 @@ import { AccountSettingsFields } from "@/components/AccountSettingsFields";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { FEE_DEFAULTS, feesFor } from "@/lib/profit";
-import { backlogFor } from "@/lib/backlog";
-import { markUploadedAction, prepareBacklogAction, publishBacklogAction, saveFeesAction, setAutoBacklogAction } from "@/app/profit-actions";
+import { NO_CATEGORY, accountCategories, backlogFor, skippedFor } from "@/lib/backlog";
+import { categoryPath, listProductCategories } from "@/lib/categories";
+import { backlogSelectedAction, backlogSkipAction, backlogUnskipAction, markUploadedAction, prepareBacklogAction, publishBacklogAction, saveAccountCategoriesAction, saveFeesAction, setAutoBacklogAction } from "@/app/profit-actions";
 import { shapeOf } from "@/lib/channels";
 
 export const dynamic = "force-dynamic";
@@ -145,28 +146,85 @@ export default async function AccountSettingsPage({
       <h2 id="backlog">Listings waiting for this account</h2>
       {(() => {
         const items = backlogFor(a.id);
+        const picked = accountCategories(a.id);
+        const cats = listProductCategories();
+        const skipped = skippedFor(a.id);
+        const SHOWN = 200;
         const failed = items.filter((i) => i.status === "error");
         const auto = (getAccountSettings(a.id) as Record<string, string>).auto_backlog === "1";
         return (
           <div className="card stack">
             <p className="hint" style={{ margin: 0 }}>
-              Every listing you make is kept. This is every product you have approved for any marketplace that is not live on this account yet,
-              for example because the account is new or was suspended. Products without a {marketplaceLabel(a.channel)} listing get one written by AI first; unapproved drafts are approved on the way. {a.active ? "" : "This account is marked as not in use (suspended), so nothing is sent to it until you tick In use again on Selling accounts."}
+              Every listing you make is kept. This is every saved product you have approved for any marketplace that is not live on this account yet,
+              for example because the account is new or was suspended. Tick the ones you want and publish them, or publish them all in batches. Products without a {marketplaceLabel(a.channel)} listing get one written by AI first; unapproved drafts are approved on the way. {a.active ? "" : "This account is marked as not in use (suspended), so nothing is sent to it until you tick In use again on Selling accounts."}
             </p>
             <p style={{ margin: 0 }}>
               <b>{items.length}</b> product(s) waiting
               {items.some((i) => i.listing !== "approved") ? ` (${items.filter((i) => i.listing === "missing").length} need a ${marketplaceLabel(a.channel)} listing written, ${items.filter((i) => i.listing === "draft").length} drafts to approve)` : ""}
               {failed.length ? <span className="error">, {failed.length} of them failed last time</span> : null}.
             </p>
+            <details open={!picked.length && items.length > 0}>
+              <summary style={{ cursor: "pointer" }}>
+                Which products suit this account: <b>{picked.length ? picked.map((c) => (c === NO_CATEGORY ? "No category" : categoryPath(c))).filter(Boolean).join(", ") : "every category"}</b>
+              </summary>
+              <form action={saveAccountCategoriesAction} className="stack" style={{ marginTop: 10 }}>
+                <input type="hidden" name="id" value={a.id} />
+                <p className="hint" style={{ margin: 0 }}>
+                  Tick the categories this account sells. Only saved products in them wait for it; ticking a top category takes its sub-categories too. Leave all unticked for every category. Set this before you connect a new account, so automatic publishing only sends what fits.
+                </p>
+                <div className="row" style={{ flexWrap: "wrap", gap: "4px 16px" }}>
+                  {cats.map((c) => (
+                    <label key={c.id} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6, whiteSpace: "nowrap", fontWeight: c.depth ? 400 : 600 }}>
+                      <input type="checkbox" name="category_ids" value={c.id} defaultChecked={picked.includes(c.id)} />
+                      {c.path}
+                    </label>
+                  ))}
+                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6, whiteSpace: "nowrap", fontWeight: 400 }}>
+                    <input type="checkbox" name="category_ids" value={NO_CATEGORY} defaultChecked={picked.includes(NO_CATEGORY)} />
+                    <span className="muted">Products with no category</span>
+                  </label>
+                </div>
+                {!cats.length && <p className="hint" style={{ margin: 0 }}>You have no product categories yet. Add them on <a href="/categories">Categories</a>.</p>}
+                <div><SubmitButton pending="Saving..." className="secondary">Save categories</SubmitButton></div>
+              </form>
+            </details>
             {items.length > 0 && (
-              <div className="mini-list">
-                {items.slice(0, 12).map((i) => (
-                  <a key={i.id} href={`/products/${i.id}`} className="badge" title={i.error ?? ""} style={{ marginRight: 4 }}>
-                    {i.sku}{i.status === "error" ? " ⚠" : ""}
-                  </a>
-                ))}
-                {items.length > 12 && <span className="muted"> and {items.length - 12} more</span>}
-              </div>
+              <form action={backlogSelectedAction} className="stack">
+                <input type="hidden" name="id" value={a.id} />
+                <div style={{ maxHeight: 420, overflow: "auto" }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th style={{ width: 28 }}></th>
+                        <th>SKU</th>
+                        <th>Title</th>
+                        <th>Category</th>
+                        <th>{marketplaceLabel(a.channel)} listing</th>
+                        <th>Last try</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.slice(0, SHOWN).map((i) => (
+                        <tr key={i.id}>
+                          <td><input type="checkbox" name="product_ids" value={i.id} aria-label={`Pick ${i.sku}`} /></td>
+                          <td><a href={`/products/${i.id}`}>{i.sku}</a></td>
+                          <td>{i.title ?? <span className="muted">No title</span>}</td>
+                          <td className="muted">{categoryPath(i.category_id) || "None"}</td>
+                          <td>
+                            {i.listing === "approved" ? <span className="badge approved">Ready</span> : i.listing === "draft" ? <span className="badge">Draft, approved on the way</span> : <span className="badge">AI writes it</span>}
+                          </td>
+                          <td className={i.status === "error" ? "error" : "muted"}>{i.status === "error" ? i.error || "Failed" : "Not tried"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {items.length > SHOWN && <p className="hint" style={{ margin: 0 }}>Showing the newest {SHOWN} of {items.length}. The buttons below the list send the rest.</p>}
+                <div className="row">
+                  <SubmitButton pending={direct ? "Publishing..." : "Writing listings..."}>{direct ? "Publish ticked products" : "Get ticked products ready for export"}</SubmitButton>
+                  <SubmitButton formAction={backlogSkipAction} pending="..." className="secondary">Leave ticked products off this account</SubmitButton>
+                </div>
+              </form>
             )}
             {direct ? (
               <div className="row">
@@ -206,6 +264,23 @@ export default async function AccountSettingsPage({
                   </form>
                 </div>
               </>
+            )}
+            {skipped.length > 0 && (
+              <details>
+                <summary style={{ cursor: "pointer" }}>{skipped.length} product(s) left off this account</summary>
+                <form action={backlogUnskipAction} className="stack" style={{ marginTop: 10 }}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <div className="row" style={{ flexWrap: "wrap", gap: "4px 16px" }}>
+                    {skipped.map((p) => (
+                      <label key={p.id} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6, whiteSpace: "nowrap", fontWeight: 400 }}>
+                        <input type="checkbox" name="product_ids" value={p.id} />
+                        {p.sku}{p.title ? <span className="muted"> {p.title}</span> : null}
+                      </label>
+                    ))}
+                  </div>
+                  <div><SubmitButton pending="..." className="secondary">Put ticked products back on the list</SubmitButton></div>
+                </form>
+              </details>
             )}
             {direct && <p className="hint" style={{ margin: 0 }}>{auto ? "Automatic publishing is on: while this account is connected and in use, about 5 listings go up each minute until none are left." : "Turn on automatic publishing and the moment this account is connected and in use, the whole backlog goes up by itself."}</p>}
           </div>

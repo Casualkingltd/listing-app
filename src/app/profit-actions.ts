@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { FEE_KEYS, POSTAGE_KEYS, savePostageCosts, type PostageKey } from "@/lib/profit";
-import { markBacklogUploaded, prepareBacklog, publishBacklog } from "@/lib/backlog";
+import { markBacklogUploaded, prepareBacklog, publishBacklog, setAccountCategories, skipBacklog, unskipBacklog } from "@/lib/backlog";
+import { isConnectable } from "@/lib/connectors";
 
 const money = (v: FormDataEntryValue | null) => {
   const t = String(v ?? "").replace(/[^0-9.]/g, "");
@@ -122,4 +123,65 @@ export async function markUploadedAction(f: FormData) {
   const id = Number(f.get("id"));
   const n = markBacklogUploaded(id);
   redirect(`/accounts/${id}?msg=${encodeURIComponent(`${n} listing(s) marked as live on this account.`)}#backlog`);
+}
+
+/** The categories that suit this account: only saved products in them wait for it. None ticked = every category. */
+export async function saveAccountCategoriesAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const ids = f.getAll("category_ids").map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+  setAccountCategories(id, ids);
+  redirect(`/accounts/${id}?msg=${encodeURIComponent(ids.length ? `Saved: only products in the ${ids.length} ticked categor${ids.length === 1 ? "y" : "ies"} wait for this account.` : "Saved: products in every category wait for this account.")}#backlog`);
+}
+
+function tickedProducts(f: FormData) {
+  const id = Number(f.get("id"));
+  const ids = f.getAll("product_ids").map(Number).filter(Boolean);
+  if (!ids.length) redirect(`/accounts/${id}?error=${encodeURIComponent("Tick at least one product first.")}#backlog`);
+  return { id, ids };
+}
+
+/** The ticked products on an account's waiting list go up now (or, with no direct connection, get ready for export). */
+export async function backlogSelectedAction(f: FormData) {
+  await requireUser();
+  const { id, ids } = tickedProducts(f);
+  let msg = "";
+  let bad = false;
+  const a = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(id) as { channel: string } | undefined;
+  try {
+    if (a && isConnectable(a.channel)) {
+      const r = await publishBacklog(id, 25, true, ids);
+      msg = `Listed ${r.ok} product(s).${r.failed.length ? ` ${r.failed.length} need attention: ${r.failed.slice(0, 3).join(" | ")}${r.failed.length > 3 ? " …" : ""}` : ""}${ids.length > 25 ? " Up to 25 go at a time: press again for the rest." : ""}`;
+      bad = !!r.failed.length && !r.ok;
+    } else {
+      const r = await prepareBacklog(id, 25, ids);
+      msg = `${r.ok} listing(s) written and ready for the export file.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed.slice(0, 2).join(" | ")}` : ""} Download the export file below.`;
+      bad = !r.ok && !!r.failed.length;
+    }
+  } catch (e) {
+    msg = e instanceof Error ? e.message : String(e);
+    bad = true;
+  }
+  revalidatePath("/accounts");
+  redirect(`/accounts/${id}?${bad ? "error" : "msg"}=${encodeURIComponent(msg)}#backlog`);
+}
+
+/** The ticked products are left off this account: they stop waiting for it and never go up there by themselves. */
+export async function backlogSkipAction(f: FormData) {
+  await requireUser();
+  const { id, ids } = tickedProducts(f);
+  skipBacklog(id, ids);
+  // Drop any unpublished request for these products on this account, so nothing sends them later.
+  const del = db().prepare(`DELETE FROM listing_targets WHERE account_id = ? AND product_id = ? AND (status IS NULL OR status != 'listed')`);
+  for (const p of ids) del.run(id, p);
+  revalidatePath("/accounts");
+  redirect(`/accounts/${id}?msg=${encodeURIComponent(`${ids.length} product(s) left off this account. You can put them back below the list.`)}#backlog`);
+}
+
+export async function backlogUnskipAction(f: FormData) {
+  await requireUser();
+  const { id, ids } = tickedProducts(f);
+  unskipBacklog(id, ids);
+  revalidatePath("/accounts");
+  redirect(`/accounts/${id}?msg=${encodeURIComponent(`${ids.length} product(s) back on this account's waiting list.`)}#backlog`);
 }
