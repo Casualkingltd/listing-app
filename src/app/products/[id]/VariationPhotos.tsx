@@ -1,12 +1,14 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { setColourPhotosAction, uploadColourPhotosAction } from "@/app/product-actions";
-import { colourGallery, COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
+import { setColourPhotosAction, setMainImagesAction, uploadColourPhotosAction } from "@/app/product-actions";
+import { colourGallery, COLOUR_PHOTO_MAX, MAIN_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
 import { shrink } from "@/components/PhotoDrop";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 
 const DRAG_KEY = "application/x-listflow-colour-photo";
+/** The listing's own photos (all colours), shown first in the list like a colour. */
+const MAIN = "\u0000main";
 
 /** Picks one of the product's photos out of a drag from the photos above (or any of its photos on the page). */
 function photoFromDrop(e: React.DragEvent, known: string[]): string | null {
@@ -26,9 +28,15 @@ function photoFromDrop(e: React.DragEvent, known: string[]): string | null {
  * chosen colour a big Main photo (that colour's own photo) followed by its other photos (the detail shots).
  * Drag to reorder, × to delete from that colour, Add to upload or pick more. Saved straight away.
  */
-export function VariationPhotos({ productId, colours, images, skuPhotos, initial }: { productId: number; colours: string[]; images: string[]; skuPhotos: Record<string, string>; initial: ColourPhotos }) {
+export function VariationPhotos({ productId, colours, images: initialImages, channelOnly = [], skuPhotos, initial }: { productId: number; colours: string[]; images: string[]; channelOnly?: string[]; skuPhotos: Record<string, string>; initial: ColourPhotos }) {
   const [map, setMap] = useState<ColourPhotos>(initial);
-  const [current, setCurrent] = useState(colours[0]);
+  const [mainList, setMainList] = useState<string[]>(initialImages);
+  const [current, setCurrent] = useState(MAIN);
+  const isMain = current === MAIN;
+  const label = isMain ? "Main images" : current;
+  const max = isMain ? MAIN_PHOTO_MAX : COLOUR_PHOTO_MAX;
+  // Photos made for one channel only are not shared with the colours.
+  const images = mainList.filter((i) => !channelOnly.includes(i));
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [over, setOver] = useState<number | "end" | null>(null);
   const [picker, setPicker] = useState(false);
@@ -38,10 +46,10 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
   const fileRef = useRef<HTMLInputElement>(null);
 
   const galleryOf = (c: string, m = map) => colourGallery(c, m, images, skuPhotos);
-  const { photos, custom } = galleryOf(current);
-  const full = photos.length >= COLOUR_PHOTO_MAX;
+  const { photos, custom } = isMain ? { photos: mainList, custom: false } : galleryOf(current);
+  const full = photos.length >= max;
   // Photos that can be added to this colour: the product's photos and the SKU photos not already in it.
-  const known = [...new Set([...images, ...Object.values(skuPhotos)])];
+  const known = [...new Set([...mainList, ...Object.values(skuPhotos), ...Object.values(map).flatMap((v) => (Array.isArray(v) ? v : [v]))])];
   const addable = known.filter((n) => !photos.includes(n));
 
   const save = (next: ColourPhotos, note: string) => {
@@ -56,27 +64,40 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
       }
     });
   };
-  const setList = (list: string[], note: string) => save({ ...map, [current]: [...new Set(list)].slice(0, COLOUR_PHOTO_MAX) }, note);
+  const setList = (list: string[], note: string) => {
+    if (!isMain) return save({ ...map, [current]: [...new Set(list)].slice(0, COLOUR_PHOTO_MAX) }, note);
+    const next = [...new Set(list)].slice(0, MAIN_PHOTO_MAX);
+    setMainList(next);
+    start(async () => {
+      try {
+        await setMainImagesAction(productId, next);
+        setStatus({ ok: true, text: note });
+      } catch (e) {
+        if (isStaleAppError(e) && reloadForUpdate()) return;
+        setStatus({ ok: false, text: "Could not save. Please try again." });
+      }
+    });
+  };
 
   const move = (from: number, to: number) => {
     if (from === to) return;
     const list = [...photos];
     const [x] = list.splice(from, 1);
     list.splice(to > from ? to - 1 : to, 0, x);
-    setList(list, to === 0 ? `${current}: new main photo.` : `${current}: order saved.`);
+    setList(list, to === 0 ? `${label}: new main photo.` : `${label}: order saved.`);
   };
   const insert = (name: string, at: number) => {
     const list = photos.filter((n) => n !== name);
     list.splice(Math.min(at, list.length), 0, name);
-    if (list.length > COLOUR_PHOTO_MAX) return setStatus({ ok: false, text: `${current} already has ${COLOUR_PHOTO_MAX} photos. Delete one first.` });
-    setList(list, at === 0 ? `${current}: new main photo.` : `${current}: photo added.`);
+    if (list.length > max) return setStatus({ ok: false, text: `${label} already has ${max} photos. Delete one first.` });
+    setList(list, at === 0 ? `${label}: new main photo.` : `${label}: photo added.`);
   };
 
   const upload = async (files: File[], at = photos.length) => {
     const imgs = files.filter((f) => f.type.startsWith("image/") || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name));
     if (!imgs.length) return;
-    const room = COLOUR_PHOTO_MAX - photos.length;
-    if (room <= 0) return setStatus({ ok: false, text: `${current} already has ${COLOUR_PHOTO_MAX} photos. Delete one first.` });
+    const room = max - photos.length;
+    if (room <= 0) return setStatus({ ok: false, text: `${label} already has ${max} photos. Delete one first.` });
     setUploading(true);
     setStatus(null);
     try {
@@ -86,7 +107,7 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
       if (!r.ok) return setStatus({ ok: false, text: r.error });
       const list = [...photos];
       list.splice(at, 0, ...r.names);
-      setList(list, `${current}: ${r.names.length} photo(s) added${imgs.length > room ? ` (only ${room} fitted, ${COLOUR_PHOTO_MAX} is the most)` : ""}.`);
+      setList(list, `${label}: ${r.names.length} photo(s) added${imgs.length > room ? ` (only ${room} fitted, ${max} is the most)` : ""}.`);
     } catch (e) {
       if (isStaleAppError(e) && reloadForUpdate()) return;
       setStatus({ ok: false, text: "Could not upload. Please try again." });
@@ -130,17 +151,21 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
     save(next, `Every colour now has its own main photo followed by these ${rest.length} photo(s).`);
   };
 
-  const empties = Math.max(0, COLOUR_PHOTO_MAX - photos.length - (full ? 0 : 1));
+  const empties = Math.max(0, (isMain ? Math.max(COLOUR_PHOTO_MAX, photos.length + 1) : COLOUR_PHOTO_MAX) - photos.length - (full ? 0 : 1));
 
   return (
     <div className="card stack" id="variation-photos">
       <h3 style={{ margin: 0 }}>Add variation photos</h3>
       <p className="hint" style={{ margin: 0 }}>
-        Change photos in your listing based on colour. This decides which photos buyers see when they pick a colour. The first photo is that colour&apos;s own photo;
-        drag photos to change the order, × deletes a photo from this colour only, and Add uploads more or picks from your photos.
+        Main images are the listing&apos;s own photos, shown before a buyer picks a colour. Each colour then has its own photos: the first is that colour&apos;s own photo.
+        Drag photos to change the order, × deletes a photo from that list only, and Add uploads more or picks from your photos.
       </p>
       <div className="var-photos">
         <div className="var-colours">
+          <button type="button" className={isMain ? "on" : ""} onClick={() => { setCurrent(MAIN); setPicker(false); setStatus(null); }} title="The listing's own photos, shown before a buyer picks a colour">
+            <span>Main images</span>
+            <span className="hint">({mainList.length}/{MAIN_PHOTO_MAX} photos)</span>
+          </button>
           {colours.map((c) => (
             <button key={c} type="button" className={c === current ? "on" : ""} onClick={() => { setCurrent(c); setPicker(false); setStatus(null); }}>
               <span>{c}</span>
@@ -162,11 +187,11 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
                 }}
                 onDragEnd={() => { setDragFrom(null); setOver(null); }}
                 {...dropProps(i)}
-                title={i === 0 ? `Main photo for ${current}. Drag another photo here to make it the main one.` : "Drag to change the order"}
+                title={i === 0 ? `Main photo for ${label}. Drag another photo here to make it the main one.` : "Drag to change the order"}
               >
                 <img src={`/files/${img}`} alt="" draggable={false} />
                 {i === 0 && <span className="var-main-tag">Main</span>}
-                <button type="button" className="var-del" title={`Delete from ${current}`} onClick={() => setList(photos.filter((n) => n !== img), `${current}: photo deleted.`)}>×</button>
+                <button type="button" className="var-del" title={`Delete from ${label}`} onClick={() => setList(photos.filter((n) => n !== img), `${label}: photo deleted.`)}>×</button>
               </div>
             ))}
             {!full && (
@@ -180,14 +205,14 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
           {picker && !full && (
             <div className="var-picker stack">
               <div className="row">
-                <button type="button" className="secondary" onClick={() => fileRef.current?.click()} disabled={uploading}>{uploading ? "Uploading..." : `Upload photos for ${current}`}</button>
+                <button type="button" className="secondary" onClick={() => fileRef.current?.click()} disabled={uploading}>{uploading ? "Uploading..." : `Upload photos for ${label}`}</button>
                 <input ref={fileRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { const fs = e.target.files ? [...e.target.files] : []; e.target.value = ""; void upload(fs); }} />
-                <span className="hint">or click one of this product&apos;s photos to add it to {current}. You can also drop photo files on the grid.</span>
+                <span className="hint">or click one of this product&apos;s photos to add it to {label}. You can also drop photo files on the grid.</span>
               </div>
               {addable.length > 0 && (
                 <div className="var-picker-grid">
                   {addable.map((n) => (
-                    <button type="button" key={n} onClick={() => insert(n, photos.length)} title={`Add to ${current}`}>
+                    <button type="button" key={n} onClick={() => insert(n, photos.length)} title={`Add to ${label}`}>
                       <img src={`/files/${n}`} alt="" loading="lazy" />
                     </button>
                   ))}
@@ -196,7 +221,7 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
             </div>
           )}
           <div className="row">
-            {colours.length > 1 && photos.length > 1 && (
+            {!isMain && colours.length > 1 && photos.length > 1 && (
               <button type="button" className="secondary" onClick={copyToAll} disabled={pending} title="Each colour keeps its own main photo">Use these photos for every colour</button>
             )}
             {custom && <button type="button" className="linklike" onClick={() => save(Object.fromEntries(Object.entries(map).filter(([k]) => k !== current)), `${current}: back to its own photo and the general photos.`)}>Start {current} again</button>}
