@@ -8,9 +8,6 @@ export type ColourPhotos = Record<string, string | string[]>;
 /** eBay shows up to 12 photos per variation in its photo manager. */
 export const COLOUR_PHOTO_MAX = 12;
 
-/** The listing's main photos (shown before a colour is picked): eBay takes up to 24. */
-export const MAIN_PHOTO_MAX = 24;
-
 export const colourOf = (o: Record<string, string>) => Object.entries(o).find(([n]) => /colou?r/i.test(n))?.[1] ?? "";
 
 export function parseColourPhotos(raw: string | null | undefined): ColourPhotos {
