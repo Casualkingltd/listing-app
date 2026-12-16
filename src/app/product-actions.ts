@@ -9,7 +9,7 @@ import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { getProduct } from "@/lib/products";
 import { saveImage } from "@/lib/images";
-import { COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
+import { COLOUR_PHOTO_MAX, MAIN_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
@@ -54,6 +54,16 @@ export async function setColourPhotosAction(id: number, map: ColourPhotos) {
     else if (Array.isArray(v)) clean[k] = [...new Set(v.filter((x) => typeof x === "string" && PHOTO_NAME.test(x)))].slice(0, COLOUR_PHOTO_MAX);
   }
   db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(Object.keys(clean).length ? JSON.stringify(clean) : null, id);
+  revalidatePath(`/products/${id}`);
+}
+
+/** Saves the listing's main photos (all colours), in order: Photos tab → Variation photos → Main images. */
+export async function setMainImagesAction(id: number, list: string[]) {
+  await requireUser();
+  const p = getProduct(id);
+  if (!p) return;
+  const clean = [...new Set((list ?? []).filter((x) => typeof x === "string" && PHOTO_NAME.test(x)))].slice(0, MAIN_PHOTO_MAX);
+  db().prepare(`UPDATE products SET images = ? WHERE id = ?`).run(JSON.stringify(clean), id);
   revalidatePath(`/products/${id}`);
 }
 
