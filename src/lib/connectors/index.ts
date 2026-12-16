@@ -15,7 +15,7 @@ import { categoryForPublish } from "../categories";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
 import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
-import { amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
+import { amazonCheckFamily, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys } from "../shippingAccounts";
@@ -137,6 +137,19 @@ export async function publishTarget(productId: number, accountId: number): Promi
     log(a.id, "publish", `${p.sku}: ${msg}`, false);
     throw e;
   }
+}
+
+/** Asks Amazon how a product's listing stands: ASINs, variations linked to the main listing, problems. */
+export async function checkAmazonListing(productId: number, accountId: number) {
+  const p = getProduct(productId);
+  const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
+  if (!p || !a || a.channel !== "amazon") throw new Error("Not an Amazon listing.");
+  const t = db().prepare(`SELECT sku_prefix FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(p.id, a.id) as { sku_prefix: string | null } | undefined;
+  const prefix = t?.sku_prefix ?? getAccountSettings(a.id).sku_prefix ?? "";
+  const kids = listVariants(p.id).map((k) => ({ sku: accountSku(k.sku, prefix), label: `${accountSku(k.sku, prefix)} (${Object.values(k.options).join(" / ")})` }));
+  const r = await amazonCheckFamily(a.id, accountSku(p.sku, prefix), kids);
+  log(a.id, "check", `${p.sku}: ${r}`);
+  return r;
 }
 
 /** Publishes a product to every selected, connected account. */

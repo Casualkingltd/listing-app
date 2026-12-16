@@ -2,6 +2,7 @@ import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishI
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
+import { toAccepted } from "../valueMatch";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
 // Amazon Selling Partner API, UK marketplace, as a private (own-use) app.
@@ -487,9 +488,18 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   // The parent holds the title, text and photos; it is never bought itself, so no price, stock or barcode.
   const parent: Item = { key: "_parent", sku: parentSku, parent: true, attrs: { ...base, ...imageAttrs(p.imageUrls, mp), ...themeAttr, parentage_level: [{ value: "parent", marketplace_id: mp }] } };
   // One child per variation, linked to the parent, with its own price, stock, barcode and colour photos.
+  // Where Amazon's category has a list of values for a variation detail, use its value (e.g. Gray → Grey).
+  const accepted: Record<string, Record<string, string>> = {};
+  for (const n of names) {
+    const attr = ATTR_FOR[dimOf(n)] ?? n.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const vp = (ts.props[attr] as { items?: { properties?: { value?: { enum?: unknown[] } } } } | undefined)?.items?.properties?.value;
+    const list = (vp?.enum ?? []).map(String);
+    if (list.length) accepted[n] = await toAccepted("amazon", productType, attr, [...new Set(variants.map((x) => x.options[n]).filter(Boolean))], list);
+  }
   const children: Item[] = variants.map((x) => {
     const own: Record<string, unknown> = {};
-    for (const [n, val] of Object.entries(x.options)) {
+    for (const [n, raw] of Object.entries(x.options)) {
+      const val = accepted[n]?.[raw] ?? raw;
       const d = dimOf(n);
       const attr = ATTR_FOR[d] ?? n.toLowerCase().replace(/[^a-z0-9]+/g, "_");
       own[attr] = NUMERIC.has(d) ? [{ value: Number(val) || val, marketplace_id: mp }] : [{ value: val, language_tag: mk.lang, marketplace_id: mp }];
@@ -531,6 +541,65 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
     throw new Error(`Amazon took the main listing but ${problems.length} of ${variants.length} variations need changes. ${problems.join(" | ")}`.slice(0, 1500));
   }
   return { externalId: parentId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(parentSku)}`, offerId: productType };
+}
+
+
+// ---------- Checking a variation family on Amazon ----------
+
+type ItemView = {
+  sku: string;
+  summaries?: { asin?: string; status?: string[]; itemName?: string }[];
+  issues?: Issue[];
+  relationships?: { relationships?: { type?: string; parentSkus?: string[]; childSkus?: string[]; variationTheme?: { theme?: string } }[] }[];
+  attributes?: Record<string, { value?: unknown }[]>;
+};
+
+async function getItem(accountId: number, sku: string): Promise<ItemView | null> {
+  const mk = market(accountId);
+  try {
+    return await call<ItemView>(
+      accountId,
+      `/listings/2021-08-01/items/${seller(accountId)}/${encodeURIComponent(sku)}?marketplaceIds=${mk.id}&issueLocale=${mk.lang}&includedData=summaries,issues,relationships,attributes`,
+    );
+  } catch (e) {
+    if ((e as { status?: number }).status === 404) return null;
+    throw e;
+  }
+}
+
+/** What Amazon holds now for a parent and its children: ASINs, links to the parent, the theme and any problems. */
+export async function amazonCheckFamily(accountId: number, parentSku: string, children: { sku: string; label: string }[]) {
+  const lines: string[] = [];
+  const parent = await getItem(accountId, parentSku);
+  if (!parent) return `Amazon has no listing with the main SKU ${parentSku} yet. Press Publish again.`;
+  const rel = parent.relationships?.flatMap((r) => r.relationships ?? []) ?? [];
+  const theme = rel.find((r) => r.variationTheme?.theme)?.variationTheme?.theme ?? (parent.attributes?.variation_theme?.[0] as { name?: string } | undefined)?.name;
+  const pAsin = parent.summaries?.[0]?.asin;
+  const pErr = (parent.issues ?? []).filter((i) => i.severity === "ERROR");
+  lines.push(`Main listing ${parentSku}: ${pAsin ? `ASIN ${pAsin}` : "no ASIN yet (still being processed)"}${theme ? `, variation theme ${theme}` : ", no variation theme"}${pErr.length ? `. Problems: ${pErr.map((i) => i.message).join("; ")}` : ""}.`);
+  let linked = 0;
+  let withAsin = 0;
+  const missing: string[] = [];
+  const notLinked: string[] = [];
+  const problems = new Map<string, string[]>();
+  for (const c of children) {
+    const it = await getItem(accountId, c.sku);
+    if (!it) {
+      missing.push(c.label);
+      continue;
+    }
+    if (it.summaries?.[0]?.asin) withAsin++;
+    const parents = (it.relationships ?? []).flatMap((r) => r.relationships ?? []).flatMap((r) => r.parentSkus ?? []);
+    if (parents.includes(parentSku)) linked++;
+    else notLinked.push(c.label);
+    for (const i of (it.issues ?? []).filter((x) => x.severity === "ERROR")) problems.set(i.message, [...(problems.get(i.message) ?? []), c.label]);
+  }
+  lines.push(`${children.length} variations: ${withAsin} have an ASIN, ${linked} are linked to the main listing.`);
+  if (missing.length) lines.push(`Not on Amazon: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? ` and ${missing.length - 8} more` : ""}.`);
+  if (notLinked.length && notLinked.length !== missing.length) lines.push(`Not linked yet: ${notLinked.filter((x) => !missing.includes(x)).slice(0, 8).join(", ")}.`);
+  for (const [m, who] of problems) lines.push(`${m} (${who.length === children.length ? "all variations" : who.slice(0, 5).join(", ") + (who.length > 5 ? "..." : "")})`);
+  if (!problems.size && !pErr.length && linked < children.length && !missing.length) lines.push("No problems reported: Amazon is usually still linking them. Check again in an hour.");
+  return lines.join(" ");
 }
 
 // ---------- Stock ----------

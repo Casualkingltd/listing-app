@@ -567,6 +567,15 @@ const MIGRATIONS: string[] = [
      value TEXT NOT NULL,
      PRIMARY KEY (channel, category, field)
    );`,
+  // A value changed to the one a marketplace category accepts (eBay Size XXL → 2XL), kept so it is the same every time.
+  `CREATE TABLE value_maps (
+     channel TEXT NOT NULL,
+     category TEXT NOT NULL,
+     aspect TEXT NOT NULL,
+     value TEXT NOT NULL,
+     mapped TEXT NOT NULL,
+     PRIMARY KEY (channel, category, aspect, value)
+   );`,
 ];
 
 function migrate(db: Database.Database) {
