@@ -1,6 +1,8 @@
 import { api, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
+import { db } from "../db";
+import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
 // Amazon Selling Partner API, UK marketplace, as a private (own-use) app.
 // App keys from hosting settings: AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET.
@@ -173,14 +175,169 @@ function imageAttrs(urls: string[], mp: string) {
   return attrs;
 }
 
-async function putItem(accountId: number, sku: string, mk: Market, productType: string, attributes: Record<string, unknown>) {
+type PutResult = { submissionId: string; errors: Issue[]; status: string };
+
+async function putItem(accountId: number, sku: string, mk: Market, productType: string, attributes: Record<string, unknown>): Promise<PutResult> {
   const r = await call<{ status: string; submissionId: string; issues?: Issue[] }>(
     accountId,
     `/listings/2021-08-01/items/${seller(accountId)}/${encodeURIComponent(sku)}?marketplaceIds=${mk.id}&issueLocale=${mk.lang}`,
     { method: "PUT", json: { productType, requirements: "LISTING", attributes } },
   );
-  const errors = (r.issues ?? []).filter((i) => i.severity === "ERROR");
-  if (r.status !== "ACCEPTED" || errors.length) throw new Error(errors.map((e) => e.message).join("; ") || r.status);
+  return { submissionId: r.submissionId, status: r.status, errors: (r.issues ?? []).filter((i) => i.severity === "ERROR") };
+}
+
+// ---------- Amazon's required details for the product type ----------
+
+type TypeSchema = { themes: string[]; required: string[]; props: Record<string, unknown> };
+const schemaCache = new Map<string, { at: number; s: TypeSchema }>();
+
+/** The product type's listing schema from Amazon: which details are required, their shape, and the variation themes. Cached for a day. */
+async function typeSchema(accountId: number, mk: Market, productType: string): Promise<TypeSchema> {
+  const key = `${mk.id}:${productType}`;
+  const hit = schemaCache.get(key);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.s;
+  let s: TypeSchema = { themes: [], required: [], props: {} };
+  try {
+    const d = await call<{ schema?: { link?: { resource?: string } } }>(
+      accountId,
+      `/definitions/2020-09-01/productTypes/${encodeURIComponent(productType)}?marketplaceIds=${mk.id}&requirements=LISTING&locale=${mk.lang}`,
+    );
+    const link = d.schema?.link?.resource;
+    if (link) {
+      const schema = await api<{ required?: string[]; properties?: Record<string, { items?: { properties?: { name?: { enum?: string[] } } } }> }>(link);
+      s = { themes: schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [], required: schema.required ?? [], props: schema.properties ?? {} };
+    }
+  } catch {
+    // No schema (or no access to it): Amazon's own replies still name anything missing, and that is filled then.
+  }
+  schemaCache.set(key, { at: Date.now(), s });
+  return s;
+}
+
+/** Sent by ListFlow itself from the product, prices and photos: never written by the AI. */
+const MANAGED = new Set([
+  "item_name", "brand", "bullet_point", "product_description", "generic_keyword", "condition_type", "purchasable_offer", "fulfillment_availability",
+  "externally_assigned_product_identifier", "supplier_declared_has_product_identifier_exemption", "merchant_suggested_asin", "main_product_image_locator",
+  ...Array.from({ length: 8 }, (_, i) => `other_product_image_locator_${i + 1}`), "swatch_product_image_locator", "parentage_level", "child_parent_sku_relationship", "variation_theme",
+]);
+/** What only a buyable item has: the parent of a variation family never carries these. */
+const OFFER_ONLY = new Set(["purchasable_offer", "fulfillment_availability", "externally_assigned_product_identifier", "supplier_declared_has_product_identifier_exemption", "merchant_suggested_asin", "list_price", "skip_offer", "max_order_quantity", "merchant_shipping_group", "product_tax_code", "gift_options", "merchant_release_date"]);
+
+type Item = { key: string; sku: string; attrs: Record<string, unknown>; parent?: boolean };
+type Ctx = { p: PublishInput; mk: Market; productType: string; ts: TypeSchema; /** Details Amazon asked for again during this publish, already filled. */ refilled: Set<string> };
+
+const optionsKey = (o: Record<string, string>) => Object.values(o).filter(Boolean).join(" / ") || "item";
+
+function loadFill(productId: number, productType: string): AmazonFill {
+  const row = db().prepare(`SELECT amazon_attrs FROM products WHERE id = ?`).get(productId) as { amazon_attrs: string | null } | undefined;
+  try {
+    const all = JSON.parse(row?.amazon_attrs || "{}") as Record<string, AmazonFill>;
+    return { common: all[productType]?.common ?? {}, per_sku: all[productType]?.per_sku ?? {}, learned: all[productType]?.learned ?? [] };
+  } catch {
+    return { common: {}, per_sku: {}, learned: [] };
+  }
+}
+function saveFill(productId: number, productType: string, fill: AmazonFill) {
+  const row = db().prepare(`SELECT amazon_attrs FROM products WHERE id = ?`).get(productId) as { amazon_attrs: string | null } | undefined;
+  let all: Record<string, AmazonFill> = {};
+  try {
+    all = JSON.parse(row?.amazon_attrs || "{}");
+  } catch {}
+  all[productType] = fill;
+  db().prepare(`UPDATE products SET amazon_attrs = ? WHERE id = ?`).run(JSON.stringify(all), productId);
+}
+
+/** Everything ListFlow knows about the product, for the AI to fill Amazon's details from. */
+function factsOf(p: PublishInput) {
+  const l = p.listing;
+  const b = p.basics ?? {};
+  const lines = [
+    `Title: ${l.title ?? ""}`,
+    `Brand: ${p.extra.Brand || "Generic"}`,
+    `Condition: ${p.extra.Condition || "New"}`,
+    Array.isArray(l.bullet_points) ? `Bullet points:\n- ${(l.bullet_points as string[]).join("\n- ")}` : null,
+    l.description ? `Description: ${String(l.description).slice(0, 2500)}` : null,
+    Array.isArray(l.attributes) && l.attributes.length ? `Listing attributes: ${(l.attributes as { name: string; value: string }[]).map((a) => `${a.name}: ${a.value}`).join("; ")}` : null,
+    b.material ? `Material / fabric (from the seller): ${b.material}` : null,
+    b.origin ? `Country of origin (from the seller): ${b.origin}` : null,
+    b.care ? `Care (from the seller): ${b.care}` : null,
+    b.target ? `Target customer (from the seller): ${b.target}` : null,
+    b.features ? `Key features (from the seller): ${b.features}` : null,
+    b.size ? `Item size: ${JSON.stringify(b.size)}` : null,
+    p.weightG ? `Shipping weight: ${p.weightG} g` : null,
+    p.packageCm ? `Parcel size: ${p.packageCm.l} x ${p.packageCm.w} x ${p.packageCm.h} cm` : null,
+    p.master ? `Product record: ${JSON.stringify(p.master).slice(0, 2500)}` : null,
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+/** Puts marketplace and language on each value where the schema has them. */
+function stamp(val: unknown, schema: unknown, mk: Market) {
+  const arr = Array.isArray(val) ? val : [val];
+  const props = ((schema as { items?: { properties?: Record<string, unknown> } })?.items?.properties ?? {}) as Record<string, unknown>;
+  return arr.map((x) => {
+    if (!x || typeof x !== "object") return { value: x, marketplace_id: mk.id };
+    const o = { ...(x as Record<string, unknown>) };
+    if ((props.marketplace_id || !Object.keys(props).length) && o.marketplace_id === undefined) o.marketplace_id = mk.id;
+    if (props.language_tag && o.language_tag === undefined) o.language_tag = mk.lang;
+    return o;
+  });
+}
+
+function neededFor(ctx: Ctx, it: Item, store?: AmazonFill) {
+  // A detail that differs by variation (e.g. apparel size) belongs on the children, not the parent.
+  const perVariation = (k: string) => !!store && Object.entries(store.per_sku).some(([key, m]) => key !== "_parent" && m[k] !== undefined);
+  return [...new Set([...ctx.ts.required, ...(store?.learned ?? [])])].filter((k) => !(k in it.attrs) && !MANAGED.has(k) && !(it.parent && (OFFER_ONLY.has(k) || perVariation(k))));
+}
+
+/** Adds every required detail Amazon wants that ListFlow does not send itself: kept ones first, the rest written by the AI once.
+ *  `refill` asks again for details Amazon refused or said were missing (item key → detail → Amazon's message). */
+async function completeItems(ctx: Ctx, items: Item[], refill: Record<string, Record<string, string>> = {}, also: string[] = []) {
+  const { p, productType, ts, mk } = ctx;
+  const store = loadFill(p.productId, productType);
+  const asks = new Map<string, FieldAsk>();
+  for (const it of items) {
+    for (const k of neededFor(ctx, it, store)) if (store.per_sku[it.key]?.[k] === undefined && store.common[k] === undefined) asks.set(k, { name: k, schema: ts.props[k] ?? {} });
+    for (const [k, problem] of Object.entries(refill[it.key] ?? {})) {
+      asks.set(k, { name: k, schema: ts.props[k] ?? {}, problem });
+      if (!ts.required.includes(k) && !store.learned!.includes(k)) store.learned!.push(k);
+      delete store.common[k];
+      if (store.per_sku[it.key]) delete store.per_sku[it.key][k];
+    }
+  }
+  if (asks.size) {
+    const variants = (p.variants ?? []).map((v) => ({ sku: optionsKey(v.options), options: v.options }));
+    const got = await aiAmazonFields({ productType, facts: factsOf(p), fields: [...asks.values()], variants });
+    Object.assign(store.common, got.common);
+    for (const [k, m] of Object.entries(got.per_sku ?? {})) store.per_sku[k] = { ...store.per_sku[k], ...m };
+    saveFill(p.productId, productType, store);
+  }
+  for (const it of items) {
+    for (const k of new Set([...neededFor(ctx, it, store), ...Object.keys(refill[it.key] ?? {}), ...also])) {
+      const val = store.per_sku[it.key]?.[k] ?? store.common[k];
+      if (val !== undefined && val !== null) it.attrs[k] = stamp(val, ts.props[k], mk);
+    }
+  }
+}
+
+/** Sends one item; if Amazon names details missing or wrong, fills them and sends it once more. */
+async function sendItem(ctx: Ctx, it: Item) {
+  const { p, mk, productType } = ctx;
+  await completeItems(ctx, [it]);
+  let r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
+  if (r.errors.length) {
+    const fix: Record<string, string> = {};
+    for (const e of r.errors) for (const n of e.attributeNames ?? []) if (!MANAGED.has(n) && !(it.parent && OFFER_ONLY.has(n))) fix[n] = e.message;
+    if (Object.keys(fix).length) {
+      // Missing here but already filled for an earlier item of this family: use that. Anything else is asked again.
+      const reuse = Object.keys(fix).filter((n) => ctx.refilled.has(n) && !(n in it.attrs));
+      for (const n of reuse) delete fix[n];
+      for (const n of Object.keys(fix)) ctx.refilled.add(n);
+      await completeItems(ctx, [it], { [it.key]: fix }, reuse);
+      r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
+    }
+  }
+  if (r.status !== "ACCEPTED" || r.errors.length) throw new Error(r.errors.map((e) => e.message).join("; ") || r.status);
   return r.submissionId;
 }
 
@@ -189,13 +346,18 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   const mk = market(p.accountId);
   const productType = productTypeOf(p);
   if (p.price == null) throw new Error("Set a selling price first.");
-  const attrs = {
-    ...textAttrs(p, mk),
-    ...offerAttrs(p, mk, { price: p.price, quantity: p.quantity, ean: p.ean ?? (p.master?.gtin as string | null | undefined), images: p.imageUrls }),
+  const ctx: Ctx = { p, mk, productType, ts: await typeSchema(p.accountId, mk, productType), refilled: new Set() };
+  const item: Item = {
+    key: "item",
+    sku: p.sku,
+    attrs: {
+      ...textAttrs(p, mk),
+      ...offerAttrs(p, mk, { price: p.price, quantity: p.quantity, ean: p.ean ?? (p.master?.gtin as string | null | undefined), images: p.imageUrls }),
+    },
   };
   let submissionId: string;
   try {
-    submissionId = await putItem(p.accountId, p.sku, mk, productType, attrs);
+    submissionId = await sendItem(ctx, item);
   } catch (e) {
     throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e}`);
   }
@@ -219,31 +381,6 @@ const ATTR_FOR: Record<string, string> = { SIZE: "size", COLOR: "color", STYLE: 
 const NUMERIC = new Set(["ITEM_PACKAGE_QUANTITY", "NUMBER_OF_ITEMS"]);
 const norm = (t: string) => t.toUpperCase().replace(/_NAME\b/g, "").replace(/COLOUR/g, "COLOR");
 
-const themeCache = new Map<string, { at: number; themes: string[] }>();
-
-/** The variation themes Amazon allows for a product type (from its listing schema), cached for a day. */
-async function allowedThemes(accountId: number, mk: Market, productType: string): Promise<string[]> {
-  const key = `${mk.id}:${productType}`;
-  const hit = themeCache.get(key);
-  if (hit && Date.now() - hit.at < 86_400_000) return hit.themes;
-  let themes: string[] = [];
-  try {
-    const d = await call<{ schema?: { link?: { resource?: string } } }>(
-      accountId,
-      `/definitions/2020-09-01/productTypes/${encodeURIComponent(productType)}?marketplaceIds=${mk.id}&requirements=LISTING&locale=${mk.lang}`,
-    );
-    const link = d.schema?.link?.resource;
-    if (link) {
-      const schema = await api<{ properties?: Record<string, { items?: { properties?: { name?: { enum?: string[] } } } }> }>(link);
-      themes = schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [];
-    }
-  } catch {
-    // No schema (or no access to it): fall back to the usual theme names below.
-  }
-  themeCache.set(key, { at: Date.now(), themes });
-  return themes;
-}
-
 /** Picks the allowed theme whose parts match the product's variation names (Size and Colour → SIZE/COLOR). */
 export function pickTheme(dims: string[], allowed: string[]): string | null {
   const want = [...new Set(dims)].sort().join("|");
@@ -261,36 +398,24 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   const productType = productTypeOf(p);
   const variants = p.variants!;
   const names = [...new Set(variants.flatMap((x) => Object.keys(x.options)))];
-  const dims = names.map(dimOf);
-  const allowed = await allowedThemes(p.accountId, mk, productType);
-  const theme = pickTheme(dims, allowed);
+  const ts = await typeSchema(p.accountId, mk, productType);
+  const theme = pickTheme(names.map(dimOf), ts.themes);
   if (!theme) {
     throw new Error(
-      `Amazon's ${productType} category does not allow variations by ${names.join(" and ")}. It allows: ${allowed.join(", ") || "none"}. Change the variation names or the Amazon category.`,
+      `Amazon's ${productType} category does not allow variations by ${names.join(" and ")}. It allows: ${ts.themes.join(", ") || "none"}. Change the variation names or the Amazon category.`,
     );
   }
   for (const x of variants) if (x.price == null && p.price == null) throw new Error(`Set a price for variation ${x.sku}.`);
+  const ctx: Ctx = { p, mk, productType, ts, refilled: new Set() };
 
   const base = textAttrs(p, mk);
   const themeAttr = { variation_theme: [{ name: theme }] };
   const parentSku = p.sku;
-  const problems: string[] = [];
 
-  // 1. The parent: holds the title, text and photos; it is never bought itself, so no price, stock or barcode.
-  let parentId = "";
-  try {
-    parentId = await putItem(p.accountId, parentSku, mk, productType, {
-      ...base,
-      ...imageAttrs(p.imageUrls, mp),
-      ...themeAttr,
-      parentage_level: [{ value: "parent", marketplace_id: mp }],
-    });
-  } catch (e) {
-    throw new Error(`Amazon needs changes on the main (parent) listing: ${e instanceof Error ? e.message : e}`);
-  }
-
-  // 2. One child per variation, linked to the parent, with its own price, stock, barcode and colour photos.
-  for (const x of variants) {
+  // The parent holds the title, text and photos; it is never bought itself, so no price, stock or barcode.
+  const parent: Item = { key: "_parent", sku: parentSku, parent: true, attrs: { ...base, ...imageAttrs(p.imageUrls, mp), ...themeAttr, parentage_level: [{ value: "parent", marketplace_id: mp }] } };
+  // One child per variation, linked to the parent, with its own price, stock, barcode and colour photos.
+  const children: Item[] = variants.map((x) => {
     const own: Record<string, unknown> = {};
     for (const [n, val] of Object.entries(x.options)) {
       const d = dimOf(n);
@@ -298,19 +423,36 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
       own[attr] = NUMERIC.has(d) ? [{ value: Number(val) || val, marketplace_id: mp }] : [{ value: val, language_tag: mk.lang, marketplace_id: mp }];
     }
     const label = Object.values(x.options).filter(Boolean).join(", ");
-    const title = `${String(p.listing.title)}${label ? ` (${label})` : ""}`.slice(0, 200);
-    try {
-      await putItem(p.accountId, x.sku, mk, productType, {
+    return {
+      key: optionsKey(x.options),
+      sku: x.sku,
+      attrs: {
         ...base,
-        item_name: [{ value: title, language_tag: mk.lang, marketplace_id: mp }],
+        item_name: [{ value: `${String(p.listing.title)}${label ? ` (${label})` : ""}`.slice(0, 200), language_tag: mk.lang, marketplace_id: mp }],
         ...own,
         ...offerAttrs(p, mk, { price: (x.price ?? p.price)!, quantity: x.quantity, ean: x.ean, images: x.imageUrls?.length ? x.imageUrls : x.imageUrl ? [x.imageUrl, ...p.imageUrls] : p.imageUrls }),
         ...themeAttr,
         parentage_level: [{ value: "child", marketplace_id: mp }],
         child_parent_sku_relationship: [{ child_relationship_type: "variation", parent_sku: parentSku, marketplace_id: mp }],
-      });
+      },
+    };
+  });
+
+  // Every required detail for the whole family is worked out in one go, before anything is sent.
+  await completeItems(ctx, [parent, ...children]);
+
+  let parentId = "";
+  try {
+    parentId = await sendItem(ctx, parent);
+  } catch (e) {
+    throw new Error(`Amazon needs changes on the main (parent) listing: ${e instanceof Error ? e.message : e}`);
+  }
+  const problems: string[] = [];
+  for (const c of children) {
+    try {
+      await sendItem(ctx, c);
     } catch (e) {
-      problems.push(`${x.sku}${label ? ` (${label})` : ""}: ${e instanceof Error ? e.message : e}`);
+      problems.push(`${c.sku} (${c.key}): ${e instanceof Error ? e.message : e}`);
     }
   }
   if (problems.length) {

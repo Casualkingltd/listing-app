@@ -23,6 +23,7 @@ import { productProfit } from "@/lib/profit";
 import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction } from "@/app/product-actions";
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
+import { AmazonDetails } from "./AmazonDetails";
 import { ProductTabs } from "./ProductTabs";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
@@ -236,6 +237,7 @@ export default async function ProductPage({
             <SubmitButton pending="Listing...">List on the ticked accounts</SubmitButton>
             <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
           </form>
+          {accounts.some((a) => targets[a.id] && a.channel === "amazon") && <AmazonDetails productId={p.id} raw={p.amazon_attrs} />}
         </div>
       )}
 
@@ -723,6 +725,7 @@ export default async function ProductPage({
             <SubmitButton pending="Listing...">List on the ticked accounts</SubmitButton>
             <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
           </form>
+          {accounts.some((a) => targets[a.id] && a.channel === "amazon") && <AmazonDetails productId={p.id} raw={p.amazon_attrs} />}
         </div>
       )}
 

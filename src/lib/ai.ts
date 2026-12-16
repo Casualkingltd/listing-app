@@ -180,7 +180,7 @@ ${schema}`;
   throw new Error("The AI answer could not be read. Please try again.");
 }
 
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) return undefined;

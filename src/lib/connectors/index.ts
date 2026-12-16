@@ -8,7 +8,8 @@ import { listVariants, stockSignature } from "../variants";
 import { listedQty } from "../stockControl";
 import { ensureTitleVariants } from "../titleVariants";
 import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
-import { getSettings } from "../settings";
+import { getSettings, productDefaults } from "../settings";
+import { parseJson, type Basics } from "../basics";
 import { categoryForPublish } from "../categories";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
 import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
@@ -40,6 +41,13 @@ function packageCm(raw: string | null | undefined) {
   } catch {
     return null;
   }
+}
+
+/** The product's basics, with Settings → Product defaults (e.g. country of origin) for any left empty. */
+function basicsWithDefaults(raw: string | null | undefined): PublishInput["basics"] {
+  const b = parseJson<Basics>(raw ?? null) ?? {};
+  const d = productDefaults();
+  return { material: b.material || d.material, origin: b.origin || d.origin, care: b.care || d.care, target: b.target || d.target, features: b.features, size: b.size };
 }
 
 export async function publishTarget(productId: number, accountId: number): Promise<PublishResult> {
@@ -99,6 +107,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     weightG: p.weight_g,
     packageCm: packageCm(p.package),
     ean: p.ean ?? null,
+    basics: basicsWithDefaults(p.basics),
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
       sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
