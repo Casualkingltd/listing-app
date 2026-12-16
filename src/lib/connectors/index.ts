@@ -3,6 +3,7 @@ import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
 import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
+import { channelImage } from "../imagePresets";
 import { accountSku, applyPrice, bufferedQty, getAccountSettings, isFba, listingForAccount } from "../accountSettings";
 import { listVariants, stockSignature } from "../variants";
 import { listedQty } from "../stockControl";
@@ -41,6 +42,17 @@ function packageCm(raw: string | null | undefined) {
     return l > 0 && w > 0 && h > 0 ? { l, w, h } : null;
   } catch {
     return null;
+  }
+}
+
+/** Makes the channel-ready version of each photo (a few at a time), so marketplaces get them at once. */
+async function warmPhotos(urls: string[]) {
+  const todo = [...new Set(urls)]
+    .map((u) => u.match(/\/files\/([^/]+)\/([^/?#]+)$/))
+    .filter((m): m is RegExpMatchArray => !!m)
+    .map((m) => [m[1], decodeURIComponent(m[2])] as const);
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(([ch, name]) => channelImage(ch, name).catch(() => null)));
   }
 }
 
@@ -117,6 +129,9 @@ export async function publishTarget(productId: number, accountId: number): Promi
       imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),
   };
+  // Marketplaces fetch every photo at once and give up on slow ones (eBay: error 25001), so the
+  // channel-ready versions are made here first and are then served straight from disk.
+  await warmPhotos([...input.imageUrls, ...(input.variants ?? []).flatMap((v) => [...(v.imageUrls ?? []), ...(v.imageUrl ? [v.imageUrl] : [])])]);
   try {
     const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : a.channel === "tiktok" ? await tiktokPublish(input) : await amazonPublish(input);
     db()

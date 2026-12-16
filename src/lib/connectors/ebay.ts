@@ -82,7 +82,17 @@ async function call<T>(accountId: number, path: string, init: RequestInit & { js
   headers.set("accept-language", "en-GB");
   headers.set("x-ebay-c-marketplace-id", MARKETPLACE);
   try {
-    return await api<T>(`${API}${path}`, { ...init, headers });
+    // eBay's "A system error has occurred" (25001) and server errors are usually passing: wait and try again, up to 3 times.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await api<T>(`${API}${path}`, { ...init, headers });
+      } catch (e) {
+        const ids = e instanceof ApiError ? ((e.body as { errors?: { errorId?: number }[] } | null)?.errors ?? []).map((x) => x.errorId) : [];
+        const passing = e instanceof ApiError && (ids.includes(25001) || (e.status ?? 0) >= 500 || e.status === 429);
+        if (!passing || attempt >= 3) throw e;
+        await new Promise((r) => setTimeout(r, [2000, 5000, 10000][attempt]));
+      }
+    }
   } catch (e) {
     // Say which call eBay refused, with eBay's error number, so a general "The request has errors" can be traced.
     if (e instanceof ApiError) {
