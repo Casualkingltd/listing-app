@@ -79,7 +79,34 @@ async function call<T>(accountId: number, path: string, init: RequestInit & { js
   headers.set("content-language", "en-GB");
   headers.set("accept-language", "en-GB");
   headers.set("x-ebay-c-marketplace-id", MARKETPLACE);
-  return api<T>(`${API}${path}`, { ...init, headers });
+  try {
+    return await api<T>(`${API}${path}`, { ...init, headers });
+  } catch (e) {
+    // Say which call eBay refused, with eBay's error number, so a general "The request has errors" can be traced.
+    if (e instanceof ApiError) {
+      const ids = (((e.body as { errors?: { errorId?: number }[] } | null)?.errors ?? []).map((x) => x.errorId).filter(Boolean) as number[]);
+      const what = whatCall(init.method ?? "GET", path);
+      const err = new ApiError(`${what}: ${e.message}${ids.length ? ` [eBay error ${ids.join(", ")}]` : ""}`, e.status, e.body);
+      console.error(`eBay ${init.method ?? "GET"} ${path} -> ${e.status}`, JSON.stringify(e.body)?.slice(0, 2000));
+      throw err;
+    }
+    throw e;
+  }
+}
+
+/** Plain words for an eBay API call, for error messages. */
+function whatCall(method: string, path: string) {
+  const p = path.split("?")[0];
+  const id = decodeURIComponent(p.split("/").pop() ?? "");
+  if (p.includes("/inventory_item_group/")) return `eBay refused the variation group ${id}`;
+  if (p.includes("/inventory_item/")) return `eBay refused the item ${id}`;
+  if (p.includes("publish_by_inventory_item_group")) return "eBay refused publishing the listing";
+  if (p.endsWith("/publish")) return "eBay refused publishing the listing";
+  if (p.includes("/offer")) return method === "GET" ? "eBay could not look up the offer" : "eBay refused the offer (price, policies, category or location)";
+  if (p.includes("/location")) return "eBay refused the stock location (check the item location and postcode in the account's default settings)";
+  if (p.includes("_policy")) return "eBay could not read the business policies";
+  if (p.includes("/taxonomy/")) return "eBay could not read the category";
+  return `eBay ${method} ${p}`;
 }
 
 // ---------- Publishing ----------
@@ -166,7 +193,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
       ...ebayPackage(p.weightG, p.packageCm),
       product: {
         title: String(l.title).slice(0, 80),
-        description: String(l.description_html ?? ""),
+        description: itemDescription(String(l.description_html ?? "")),
         aspects: cleanAspects(aspects),
         imageUrls: p.imageUrls.slice(0, 24),
         ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
@@ -199,7 +226,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
   let offerId = p.offerId ?? null;
   if (!offerId) {
     const existing = await call<{ offers?: { offerId: string }[] }>(p.accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(p.sku)}&marketplace_id=${MARKETPLACE}`).catch(
-      (e: ApiError) => (e.status === 404 ? { offers: [] } : Promise.reject(e)),
+      (e: ApiError) => (noOffer(e) ? { offers: [] } : Promise.reject(e)),
     );
     offerId = existing.offers?.[0]?.offerId ?? null;
   }
@@ -210,12 +237,27 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
   return { externalId: pub.listingId, offerId, url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
 }
 
+/** An inventory item's own description may be at most 4,000 characters (the listing itself takes the full one,
+ *  from the offer or the variation group). Long ones, e.g. with a size guide table, go as plain text, shortened. */
+export function itemDescription(html: string) {
+  if (html.length <= 4000) return html;
+  const text = html.replace(/<(br|\/p|\/li|\/tr|\/h\d)[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
+  return text.length <= 4000 ? text : text.slice(0, 3990).replace(/\s+\S*$/, "") + "...";
+}
+
+/** eBay answers "no offer for this SKU yet" with 404, or 400 and error 25713. */
+function noOffer(e: ApiError) {
+  const ids = ((e.body as { errors?: { errorId?: number }[] } | null)?.errors ?? []).map((x) => x.errorId);
+  return e.status === 404 || ids.includes(25713) || ids.includes(25702);
+}
+
 /** Says which part of the listing eBay refused (e.g. "variation SW-1-BLK-S: ..."). */
 async function step<T>(what: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {
-    throw new Error(`eBay refused ${what}: ${e instanceof Error ? e.message : e}`);
+    const m = e instanceof Error ? e.message : String(e);
+    throw new Error(m.startsWith("eBay ") ? m : `eBay refused ${what}: ${m}`);
   }
 }
 
@@ -255,7 +297,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
         ...ebayPackage(v.weightG ?? p.weightG, p.packageCm),
         product: {
           title,
-          description,
+          description: itemDescription(description),
           imageUrls: (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)] : p.imageUrls).slice(0, 24),
           aspects: cleanAspects({ ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) }),
           ean: [eanFor(v.ean ?? p.ean, null)],
@@ -298,7 +340,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
     };
     const existing = await call<{ offers?: { offerId: string }[] }>(p.accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(v.sku)}&marketplace_id=${MARKETPLACE}`).catch(
-      (e: ApiError) => (e.status === 404 ? { offers: [] } : Promise.reject(e)),
+      (e: ApiError) => (noOffer(e) ? { offers: [] } : Promise.reject(e)),
     );
     const id = existing.offers?.[0]?.offerId;
     await step(`the offer for ${v.sku}`, () =>
