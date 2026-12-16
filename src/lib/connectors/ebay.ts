@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { api, ApiError, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
@@ -161,6 +161,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
     json: {
       availability: { shipToLocationAvailability: { quantity: Math.max(0, p.quantity) } },
       condition: conditionEnum(l.condition ?? p.extra.Condition),
+      ...ebayPackage(p.weightG, p.packageCm),
       product: {
         title: String(l.title).slice(0, 80),
         description: String(l.description_html ?? ""),
@@ -228,6 +229,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       json: {
         availability: { shipToLocationAvailability: { quantity: Math.max(0, v.quantity) } },
         condition,
+        ...ebayPackage(v.weightG ?? p.weightG, p.packageCm),
         product: {
           title,
           description,

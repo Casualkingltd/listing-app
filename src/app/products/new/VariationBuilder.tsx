@@ -1,13 +1,13 @@
 "use client";
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { VARIATION_TYPES } from "@/lib/basics";
+import { VARIATION_TYPES, toGrams } from "@/lib/basics";
 import { shortSku, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
 
-type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string };
+type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
 const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
 
 const NAMES: Record<string, string[]> = { size: ["Size"], colour: ["Colour"], size_colour: ["Colour", "Size"], pack: ["Pack size"], style: ["Style"], material: ["Material"] };
@@ -15,7 +15,8 @@ const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolea
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 /** Variations are finished here, before anything else: typed in, or read by the AI from the link or a screenshot. */
-export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", defaultQty = "10", room = [] }: { code: string; supplierId: string; sellPrice: string; costPrice?: string; defaultQty?: string; room?: (RoomGroup & { supplier_id?: number | null })[] }) {
+export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", defaultQty = "10", room = [], weight }: { code: string; supplierId: string; sellPrice: string; costPrice?: string; defaultQty?: string; room?: (RoomGroup & { supplier_id?: number | null })[]; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
+  const weightG = weight?.value ? String(toGrams(weight.value, weight.unit) ?? "") : "";
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
   const [otherName, setOtherName] = useState("");
@@ -39,6 +40,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
   const [pending, start] = useTransition();
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
+  const [bulkWeight, setBulkWeight] = useState("");
   // Keep the table when leaving the page and coming back (cleared once the product is created).
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -72,6 +74,11 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
   useEffect(() => {
     setRows((rs) => rs.map((r) => (r.costSet ? r : { ...r, cost: costPrice })));
   }, [costPrice]);
+  // Weights follow the product's weight in the same way, until changed on a row (a bigger size or a set weighs more).
+  useEffect(() => {
+    if (!loaded) return;
+    setRows((rs) => rs.map((r) => (r.weightSet ? r : { ...r, weight: weightG })));
+  }, [weightG, loaded]);
 
   const main = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
   // Variation SKU = main SKU + short colour code + size (AY-FLC-JOG-GRY-S): short, no word twice, every one different.
@@ -112,7 +119,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     ns.forEach((n, i) => (combos = combos.flatMap((c) => lists[i].map((v) => ({ ...c, [n]: v })))));
     if (combos.length > 100) return setMsg({ ok: false, text: "That makes more than 100 variations. Use fewer values." });
     setNames(ns);
-    setRows(withSkus(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: "", cost: costPrice, price: sellPrice, qty: defaultQty, touched: false, image: imgFor(o) })), ns, main));
+    setRows(withSkus(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: "", cost: costPrice, price: sellPrice, qty: defaultQty, weight: weightG, touched: false, image: imgFor(o) })), ns, main));
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
   }
 
@@ -145,7 +152,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
       const list = r.read.variants.length
         ? r.read.variants.map((v, k) => {
             const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
-            return { key: `a${k}`, options: o, supplier_sku: v.supplier_sku ?? "", sku: "", cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : costPrice, costSet: v.price_gbp != null, price: sellPrice, qty: defaultQty, touched: false, image: imgFor(o, r.colourImages ?? {}) };
+            return { key: `a${k}`, options: o, supplier_sku: v.supplier_sku ?? "", sku: "", cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : costPrice, costSet: v.price_gbp != null, price: sellPrice, qty: defaultQty, weight: weightG, touched: false, image: imgFor(o, r.colourImages ?? {}) };
           })
         : [];
       setColourImgs(r.colourImages ?? {});
@@ -156,9 +163,10 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     });
   }
 
-  const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}), ...(k === "price" ? { priceSet: true } : {}), ...(k === "cost" ? { costSet: v.trim() !== "" } : {}) } : r)));
+  const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}), ...(k === "price" ? { priceSet: true } : {}), ...(k === "cost" ? { costSet: v.trim() !== "" } : {}), ...(k === "weight" ? { weightSet: v.trim() !== "" } : {}) } : r)));
   // A cost left empty is saved as the cost price above, never blank.
-  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, cost, price, qty, image }) => ({ options, supplier_sku, sku, cost: cost.trim() || costPrice, price, qty: qty.trim() || defaultQty, image: image ?? "" }))), [rows, costPrice, defaultQty]);
+  // A weight left empty is saved as the product's weight.
+  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, cost, price, qty, image, weight: w }) => ({ options, supplier_sku, sku, cost: cost.trim() || costPrice, price, qty: qty.trim() || defaultQty, weight: (w ?? "").trim() || weightG, image: image ?? "" }))), [rows, costPrice, defaultQty, weightG]);
   const dupes = new Set(rows.map((r) => r.sku).filter((s, i, a) => s && a.indexOf(s) !== i));
 
   return (
@@ -239,11 +247,13 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
               <button type="button" className="secondary" onClick={() => setRows((rs) => rs.map((r) => ({ ...r, price: applyPriceFormula(r.price, bulkPrice) ?? r.price, priceSet: true })))}>Apply</button>
               <label style={{ flex: 1 }}>All quantities<input value={bulkQty} onChange={(e) => setBulkQty(e.target.value)} placeholder={`e.g. ${defaultQty}`} /></label>
               <button type="button" className="secondary" onClick={() => /^\d+$/.test(bulkQty) && setRows((rs) => rs.map((r) => ({ ...r, qty: bulkQty })))}>Apply</button>
+              <label style={{ flex: 1 }}>All weights (g)<input value={bulkWeight} onChange={(e) => setBulkWeight(e.target.value)} inputMode="decimal" placeholder={weightG ? `e.g. ${weightG}` : "e.g. 350"} /></label>
+              <button type="button" className="secondary" onClick={() => /^\d+(\.\d+)?$/.test(bulkWeight) && setRows((rs) => rs.map((r) => ({ ...r, weight: bulkWeight, weightSet: true })))}>Apply</button>
             </div>
           </div>
           <div className="table-scroll">
             <table className="sku-table">
-              <thead><tr><th>Image</th>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Cost (£)</th><th>Price (£)</th><th>Quantity</th><th></th></tr></thead>
+              <thead><tr><th>Image</th>{names.map((n) => <th key={n}>{n}</th>)}<th>Supplier SKU</th><th>Your SKU</th><th>Cost (£)</th><th>Price (£)</th><th>Quantity</th><th title="Shipping weight with packaging, for postage and shipping compliance. It is not written into the listing.">Weight (g)</th><th></th></tr></thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.key}>
@@ -261,6 +271,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
                     <td><input value={r.cost} onChange={(e) => set(r.key, "cost", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={costPrice || "cost"} /></td>
                     <td><input value={r.price} onChange={(e) => set(r.key, "price", e.target.value)} inputMode="decimal" style={{ width: 80 }} /></td>
                     <td><input value={r.qty} onChange={(e) => set(r.key, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
+                    <td><input value={r.weight ?? ""} onChange={(e) => set(r.key, "weight", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={weightG || "g"} className={(r.weight ?? "").trim() && !(Number(r.weight) > 0) ? "bad" : ""} /></td>
                     <td><button type="button" className="linklike" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>Delete</button></td>
                   </tr>
                 ))}
@@ -268,7 +279,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
             </table>
           </div>
           {dupes.size > 0 && <p className="warn" style={{ margin: 0 }}>Some SKUs are the same. Every SKU must be different.</p>}
-          <span className="hint">You can still change all of this on the next page before anything is listed.</span>
+          <span className="hint">Weight (g) is each variation&apos;s shipping weight with packaging: it starts as the product&apos;s weight, so change it where a size or colour weighs more or less. It is used for postage labels and the channels&apos; shipping fields only, never written into the listing. You can still change all of this on the next page before anything is listed.</span>
         </>
       )}
     </fieldset>

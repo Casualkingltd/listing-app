@@ -8,7 +8,7 @@ import { useRef } from "react";
 // One table for SKU, EAN, photo, stock and price: the numbers here go to every channel
 // (each account's own price markup is added on top when it is listed).
 
-export type SkuTableRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; options: Record<string, string> };
+export type SkuTableRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; options: Record<string, string>; /** Shipping weight in grams (postage only, never in the listing). */ weight?: string };
 
 
 /** "19.99" sets the price, "+10%" or "-5%" changes it by a percentage, "+2" or "-1.50" adds or takes off pounds, "x1.2" multiplies. */
@@ -134,7 +134,7 @@ export function SkuTable({
   }
 
   const payload = useMemo(() => {
-    const out = shown.map((r) => ({ id: r.id, sku: r.sku, ean: r.ean, image: r.image, qty: r.qty, price: r.price }));
+    const out = shown.map((r) => ({ id: r.id, sku: r.sku, ean: r.ean, image: r.image, qty: r.qty, price: r.price, ...(hasVariants ? { weight: r.weight ?? "" } : {}) }));
     if (hasVariants) out.unshift({ id: main.id, sku: mainSku, ean: mainEan, image: "", qty: "", price: "" });
     return JSON.stringify(out);
   }, [shown, hasVariants, main.id, mainSku, mainEan]);
@@ -210,6 +210,7 @@ export function SkuTable({
               {optionNames.map((n) => <th key={n}>{n}</th>)}
               <th>Quantity</th>
               <th>Price (£)</th>
+              {hasVariants && <th title="Shipping weight with packaging, for postage and shipping compliance. It is not written into the listing.">Weight (g)</th>}
             </tr>
           </thead>
           <tbody>
@@ -230,13 +231,14 @@ export function SkuTable({
                 {optionNames.map((n) => <td key={n}>{r.options[n] ?? ""}</td>)}
                 <td><input value={r.qty} onChange={(e) => set(r.id, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
                 <td><input value={r.price} onChange={(e) => set(r.id, "price", e.target.value)} inputMode="decimal" style={{ width: 90 }} /></td>
+                {hasVariants && <td><input value={r.weight ?? ""} onChange={(e) => set(r.id, "weight", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="g" /></td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p className="hint" style={{ margin: 0 }}>
-        Quantity and price here are used on every channel. Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
+        Quantity and price here are used on every channel.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging, used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
       </p>
       <div className="row">
         {!approved && <span onClickCapture={() => approveRef.current && (approveRef.current.value = "1")}><SubmitButton pending="Saving...">Save and approve SKUs</SubmitButton></span>}

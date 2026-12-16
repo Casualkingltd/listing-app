@@ -101,7 +101,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     ean: p.ean ?? null,
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
-      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
+      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
       imageUrl: galleryOf(k)[0] ? urlOf(galleryOf(k)[0]) : null,
       imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),

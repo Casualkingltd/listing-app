@@ -96,13 +96,12 @@ export function basicsForAi(b: Basics | null, pkg: Package | null): string {
   if (b?.condition) lines.push(`Condition: ${b.condition}`);
   if (b?.material) lines.push(`Material: ${b.material}`);
   if (b?.size && (b.size.l || b.size.w || b.size.h)) lines.push(`Product size (L × W × H): ${[b.size.l, b.size.w, b.size.h].map((x) => x || "?").join(" × ")} ${b.size.unit}`);
-  if (b?.item_weight) lines.push(`Item weight: ${b.item_weight.value} ${b.item_weight.unit}`);
+  // Weight is for postage and shipping compliance only: it is never given to the AI, so it never appears in a listing.
   if (b?.target) lines.push(`Target customer: ${b.target}`);
   if (b?.features) lines.push(`Key features:\n${b.features}`);
   if (b?.care) lines.push(`Care: ${b.care}`);
   if (b?.origin) lines.push(`Country of origin: ${b.origin}`);
-  if (pkg && (pkg.l || pkg.weight)) lines.push(`Package (for postage, not the product): ${[pkg.l, pkg.w, pkg.h].filter(Boolean).join(" × ")} ${pkg.l ? pkg.unit : ""}${pkg.weight ? `, ${pkg.weight} ${pkg.weight_unit}` : ""}`.trim());
-  return lines.length ? `PRODUCT BASICS FROM THE SELLER (facts: use them, and put condition, material, size, weight, care and country of origin into item specifics and attributes where the channel has them):\n${lines.join("\n")}` : "";
+  return lines.length ? `PRODUCT BASICS FROM THE SELLER (facts: use them, and put condition, material, size, care and country of origin into item specifics and attributes where the channel has them):\n${lines.join("\n")}` : "";
 }
 
 export const parseJson = <T,>(s: string | null | undefined): T | null => {

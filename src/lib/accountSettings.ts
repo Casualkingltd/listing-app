@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { listingKeyFor } from "./channels";
+import { isWeightName, listingKeyFor } from "./channels";
 import { storedTitle, titleMax } from "./titleVariants";
 
 // Default settings for each selling account, applied to every product listed
@@ -149,6 +149,8 @@ export function listingForAccount(opts: {
   // Amazon: the account's own brand (its GTIN exemption brand), else the one in Settings.
   const brand = opts.accountChannel === "amazon" && (s.brand || amazonBrand) ? s.brand || amazonBrand : s.brand_force === "1" ? s.brand : opts.masterBrand || s.brand;
   for (const listKey of ["item_specifics", "attributes"]) {
+    // Weight is for postage only: never an item specific or attribute (also for listings written before this rule).
+    if (Array.isArray(out[listKey])) out[listKey] = (out[listKey] as { name: string; value: string }[]).filter((x) => !isWeightName(String(x.name ?? "")));
     const arr = out[listKey];
     if (brand && Array.isArray(arr)) {
       const rest = (arr as { name: string; value: string }[]).filter((x) => x.name.toLowerCase() !== "brand");

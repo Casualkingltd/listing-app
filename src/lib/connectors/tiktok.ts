@@ -152,7 +152,8 @@ export async function tiktokPublish(p: PublishInput): Promise<PublishResult> {
     category_id: await categoryId(p.accountId, title, p.extra, p.category?.marketplace),
     main_images: images,
     skus,
-    package_weight: { value: ((p.weightG ?? 500) / 1000).toFixed(3), unit: "KILOGRAM" },
+    // TikTok takes one package weight per product: the heaviest variation, so no parcel is under-declared.
+    package_weight: { value: ((Math.max(0, ...(p.variants ?? []).map((v) => v.weightG ?? 0)) || p.weightG || 500) / 1000).toFixed(3), unit: "KILOGRAM" },
     package_dimensions: { length: String(Math.ceil(p.packageCm?.l ?? 20)), width: String(Math.ceil(p.packageCm?.w ?? 15)), height: String(Math.ceil(p.packageCm?.h ?? 10)), unit: "CENTIMETER" },
   };
   type Created = { product_id: string; skus: { id: string; seller_sku: string }[] };

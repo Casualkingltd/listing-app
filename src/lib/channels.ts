@@ -17,7 +17,7 @@ export const MasterSchema = z.object({
   condition: z.string().describe("New, Used, Refurbished etc. Default New"),
   summary: z.string().describe("Two or three sentence factual summary"),
   key_features: z.array(z.string()).describe("5 to 8 key features, factual"),
-  specifications: z.array(NameValue).describe("Colour, size, material, dimensions, weight, power, compatibility, quantity, etc."),
+  specifications: z.array(NameValue).describe("Colour, size, material, dimensions, power, compatibility, quantity, etc. Never weight: it is for postage only"),
   package_contents: z.array(z.string()),
   suggested_price_gbp: z.number().nullable().describe("Only if the sources or the seller notes support it"),
   needs_checking: z
@@ -29,7 +29,7 @@ export const EbaySchema = z.object({
   title: z.string().describe("Max 80 characters. Keywords buyers search for, most important first. No ALL CAPS, no symbols like !!! or ***"),
   category_suggestion: z.string().describe("Best eBay UK category path, e.g. 'Home, Furniture & DIY > Kitchen > Utensils'"),
   condition: z.string().describe("eBay condition name, e.g. 'New with tags', 'New', 'Used'"),
-  item_specifics: z.array(NameValue).describe("eBay UK item specifics: Brand, Type, Colour, Material, Size, MPN, etc. Use 'Unbranded' and 'Does not apply' where right"),
+  item_specifics: z.array(NameValue).describe("eBay UK item specifics: Brand, Type, Colour, Material, Size, MPN, etc. Use 'Unbranded' and 'Does not apply' where right. Never weight: it is for postage only"),
   description_html: z.string().describe("Clean HTML using <p>, <ul>, <li>, <strong>, <h3>. No scripts, no external links, no contact details"),
 });
 
@@ -39,7 +39,7 @@ export const AmazonSchema = z.object({
   description: z.string().describe("Plain text, max 2000 characters"),
   search_terms: z.string().describe("Backend keywords separated by spaces, max 250 bytes, no brand names, no repeats of title words, no commas"),
   product_type_suggestion: z.string().describe("Amazon product type, e.g. KITCHEN, TOY_FIGURE, CELLULAR_PHONE_CASE"),
-  attributes: z.array(NameValue).describe("Colour, size, material, item weight, number of items, etc."),
+  attributes: z.array(NameValue).describe("Colour, size, material, number of items, etc. Never weight: it is for postage only"),
 });
 
 export const EtsySchema = z.object({
@@ -135,3 +135,50 @@ export function listingKeyFor(marketplace: string): ChannelKey {
 }
 /** Which built-in listing shape a channel uses (your own channels use the general one). */
 export const shapeOf = (k: string): ChannelKey => (isCustomKey(k) ? "other" : (k as ChannelKey));
+
+// ---------- Weight is for postage only ----------
+// The item's weight is used for shipping compliance (labels, channel package fields), never shown
+// in a listing. The AI is told so; this also removes anything that slips through.
+
+/** A spec or attribute name about weight ("Item weight", "Net Weight", "Weight (g)"). */
+const WEIGHT_NAME = /\bweight\b/i;
+/** Text that states a weight, e.g. "Weight: 350 g", "Item weight - 1.2kg", "weighs 500g". "Lightweight" is kept. */
+const WEIGHT_TEXT = /(\b(item |product |net |gross |package |parcel |shipping |total )?weight\s*[:\-–(=]|\bweigh(s|ing)?\s+(only\s+|just\s+|about\s+|approx\.?\s+|approximately\s+|around\s+)?\d|\bweight\s+(of\s+|is\s+|approx\.?\s+)?\d)/i;
+
+export const isWeightName = (name: string) => WEIGHT_NAME.test(name);
+export const mentionsWeight = (text: string) => WEIGHT_TEXT.test(text);
+
+function dropWeightPairs<T extends { name: string }>(list: T[] | undefined): T[] {
+  return (list ?? []).filter((x) => !isWeightName(x.name));
+}
+function dropWeightLines(list: string[] | undefined): string[] {
+  return (list ?? []).filter((x) => !mentionsWeight(x));
+}
+/** Plain text: removes the lines that state a weight. */
+export function stripWeightText(text: string): string {
+  if (!mentionsWeight(text)) return text;
+  return text
+    .split("\n")
+    .filter((l) => !mentionsWeight(l))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+}
+/** HTML: removes list items, table rows and paragraphs that state a weight. */
+export function stripWeightHtml(html: string): string {
+  if (!mentionsWeight(html)) return html;
+  return html.replace(/<(li|tr|p)\b[^>]*>[\s\S]*?<\/\1>/gi, (m) => (mentionsWeight(m.replace(/<[^>]+>/g, " ")) ? "" : m));
+}
+
+/** Takes weight out of every attribute, item specific, bullet and description the AI wrote. */
+export function stripWeight(g: Generation): Generation {
+  return {
+    ...g,
+    master: { ...g.master, specifications: dropWeightPairs(g.master.specifications), key_features: dropWeightLines(g.master.key_features), summary: stripWeightText(g.master.summary) },
+    ebay: { ...g.ebay, item_specifics: dropWeightPairs(g.ebay.item_specifics), description_html: stripWeightHtml(g.ebay.description_html) },
+    amazon: { ...g.amazon, attributes: dropWeightPairs(g.amazon.attributes), bullet_points: dropWeightLines(g.amazon.bullet_points), description: stripWeightText(g.amazon.description) },
+    etsy: { ...g.etsy, description: stripWeightText(g.etsy.description) },
+    tiktok: { ...g.tiktok, attributes: dropWeightPairs(g.tiktok.attributes), description: stripWeightText(g.tiktok.description) },
+    other: { ...g.other, bullet_points: dropWeightLines(g.other.bullet_points), description: stripWeightText(g.other.description) },
+    custom_channels: g.custom_channels.map((c) => ({ ...c, attributes: dropWeightPairs(c.attributes), bullet_points: dropWeightLines(c.bullet_points), description: stripWeightText(c.description) })),
+  };
+}
