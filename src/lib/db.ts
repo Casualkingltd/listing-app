@@ -553,6 +553,8 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now'))
    );
    CREATE INDEX stock_alerts_open ON stock_alerts(dismissed, created_at);`,
+  // Variation photos: one photo per colour, {"Black": "file.jpg"}. Other colours' photos are left out of each colour's gallery.
+  `ALTER TABLE products ADD COLUMN colour_photos TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -625,6 +627,7 @@ export type ProductRow = {
   created_by: number | null;
   channel_main: string | null;
   channel_only: string | null;
+  colour_photos?: string | null;
   parent_id: number | null;
   variant: string | null;
   source_url: string | null;

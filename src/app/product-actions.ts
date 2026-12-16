@@ -40,6 +40,14 @@ export async function setChannelMainAction(f: FormData) {
   revalidatePath(`/products/${id}`);
 }
 
+/** Saves the photo picked for each colour (Photos tab → Variation photos). */
+export async function setColourPhotosAction(id: number, map: Record<string, string>) {
+  await requireUser();
+  const clean = Object.fromEntries(Object.entries(map).filter(([k, v]) => k.trim() && typeof v === "string" && v));
+  db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(Object.keys(clean).length ? JSON.stringify(clean) : null, id);
+  revalidatePath(`/products/${id}`);
+}
+
 // ---------- Variations ----------
 
 export async function createVariantsAction(f: FormData) {

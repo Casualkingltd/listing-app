@@ -85,7 +85,7 @@ export type PublishInput = {
   /** Parcel size in cm, from the product's Shipping & compliance size. */
   packageCm?: { l: number; w: number; h: number } | null;
   /** Variations, when the product has them. */
-  variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; imageUrl?: string | null }[];
+  variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; imageUrl?: string | null; /** This variation's own photo first, then the product's general photos (infographics), never other colours' photos. */ imageUrls?: string[] }[];
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
   /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */

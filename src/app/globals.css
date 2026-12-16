@@ -613,3 +613,14 @@ div[data-field="accounts"][data-missing] { outline: 1px solid #f97066; outline-o
 .main-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .main-drop-label { font-size: 11px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
 .main-drop img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border-radius: 6px; }
+
+/* Variation photos (one photo per colour, then the general photos) */
+.var-photos { display: grid; grid-template-columns: 240px 1fr; gap: 18px; }
+.var-colours { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.var-colours button { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--accent); text-align: left; cursor: pointer; font: inherit; border-radius: 0; }
+.var-colours button.on { background: #9ca3af; color: #fff; font-weight: 600; }
+.var-colours button.on .hint { color: #fff; }
+.var-gallery { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.var-main { width: 200px; height: 222px; }
+.var-thumb { width: 104px; height: 104px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; cursor: grab; }
+@media (max-width: 800px) { .var-photos { grid-template-columns: 1fr; } }
