@@ -111,19 +111,22 @@ function whatCall(method: string, path: string) {
 
 // ---------- Publishing ----------
 
+// eBay's Inventory API condition names (ConditionEnum). It has no NEW_WITH_TAGS / NEW_WITHOUT_TAGS:
+// in clothing "New with tags" is NEW (1000), "New without tags" is NEW_OTHER (1500) and
+// "New with defects" is NEW_WITH_DEFECTS (1750); used clothing starts at USED_EXCELLENT (3000).
 const CONDITIONS: [RegExp, string][] = [
-  [/new with tags/i, "NEW_WITH_TAGS"],
-  [/new without tags/i, "NEW_WITHOUT_TAGS"],
   [/new with (defects|imperfections)/i, "NEW_WITH_DEFECTS"],
-  [/open box|other/i, "NEW_OTHER"],
+  [/new without tags|new without box|open box|new other|\bother\b/i, "NEW_OTHER"],
+  [/new with tags|new with box/i, "NEW"],
   [/refurb/i, "SELLER_REFURBISHED"],
-  [/like new/i, "LIKE_NEW"],
-  [/used.*(excellent)/i, "USED_EXCELLENT"],
-  [/used/i, "USED_GOOD"],
   [/parts|not working/i, "FOR_PARTS_OR_NOT_WORKING"],
+  [/like new|used.*excellent/i, "USED_EXCELLENT"],
+  [/used.*very good/i, "USED_VERY_GOOD"],
+  [/used.*acceptable/i, "USED_ACCEPTABLE"],
+  [/used|pre-?owned/i, "USED_GOOD"],
   [/new/i, "NEW"],
 ];
-const conditionEnum = (s: unknown) => CONDITIONS.find(([re]) => re.test(String(s ?? "")))?.[1] ?? "NEW";
+export const conditionEnum = (s: unknown) => CONDITIONS.find(([re]) => re.test(String(s ?? "")))?.[1] ?? "NEW";
 
 async function categoryId(accountId: number, listing: Record<string, unknown>, extra: Record<string, string | number>, mapped?: string): Promise<string> {
   const direct = [listing.category_id, mapped, extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v));
