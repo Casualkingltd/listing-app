@@ -35,8 +35,19 @@ export function summarise(data: unknown): string {
   if (!data) return "";
   if (typeof data === "string") return data.slice(0, 300);
   const d = data as Record<string, unknown>;
-  const errs = (d.errors ?? d.Errors ?? d.issues) as { message?: string; longMessage?: string; Message?: string }[] | undefined;
-  if (Array.isArray(errs) && errs.length) return errs.map((e) => e.longMessage || e.message || e.Message).filter(Boolean).join("; ").slice(0, 500);
+  const errs = (d.errors ?? d.Errors ?? d.issues) as { message?: string; longMessage?: string; Message?: string; parameters?: { name?: string; value?: string }[] }[] | undefined;
+  if (Array.isArray(errs) && errs.length) {
+    // eBay's general "The request has errors" names the faulty field only in its parameters.
+    return errs
+      .map((e) => {
+        const text = e.longMessage || e.message || e.Message || "";
+        const params = (e.parameters ?? []).map((x) => [x.name, x.value].filter(Boolean).join(": ")).filter(Boolean);
+        return params.length ? `${text} (${params.join("; ")})` : text;
+      })
+      .filter(Boolean)
+      .join("; ")
+      .slice(0, 800);
+  }
   if (typeof d.error_description === "string") return d.error_description;
   if (typeof d.error === "string") return d.error;
   if (typeof d.message === "string") return d.message;
