@@ -60,7 +60,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
   const applied = listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed });
   const base = appUrl();
   const kids = listVariants(p.id);
-  if (kids.length && a.channel !== "ebay" && a.channel !== "tiktok") throw new Error(`This product has variations. Direct publishing of variations works for eBay and TikTok now; for ${a.channel === "etsy" ? "Etsy" : "Amazon"} use Export for the moment.`);
+  if (kids.length && a.channel === "etsy") throw new Error("This product has variations. Direct publishing of variations works for eBay, Amazon and TikTok now; for Etsy use Export for the moment.");
   const accSettings = getAccountSettings(a.id);
   // A listing keeps the SKU prefix it was first published with; new listings use the account's current one.
   const prefix = t?.status === "listed" && t.sku_prefix != null ? t.sku_prefix : accSettings.sku_prefix ?? "";
@@ -181,7 +181,7 @@ export async function pushStock(accountId: number) {
   const acc = getAccountSettings(accountId);
   const items = [
     ...singles.map((r) => ({ sku: accountSku(r.sku, r.sku_prefix), quantity: bufferedQty(listedQty(r), acc), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
-    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" ? g.external_id ?? "" : "", productType: null }))),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null }))),
   ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
   else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);
