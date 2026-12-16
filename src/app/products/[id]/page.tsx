@@ -23,6 +23,7 @@ import { productProfit } from "@/lib/profit";
 import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction } from "@/app/product-actions";
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
+import { AutoRefresh } from "@/components/AutoRefresh";
 import { AmazonDetails } from "./AmazonDetails";
 import { ChannelFields } from "@/components/ChannelFields";
 import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
@@ -196,6 +197,7 @@ export default async function ProductPage({
       {Object.keys(targets).length > 0 && (
         <div className="card stack" id="where">
           <h2 style={{ marginTop: 0 }}>{isParent ? "Step 3: Start listing" : "Publish"}</h2>
+          {Object.values(targets).some((t) => t.publishing) && <AutoRefresh />}
           {!skuOk && <p className="warn">Approve the SKUs in step 1 first. Nothing is listed until then.</p>}
           {msg && <p className={bad ? "warn" : "ok"}>{msg}</p>}
           <table>
@@ -214,14 +216,15 @@ export default async function ProductPage({
                 return (
                   <tr key={a.id}>
                     <td>{a.channelLabel}: {a.name}</td>
-                    <td><span className={`badge ${t.status}`}>{t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
-                    <td className={t.status === "error" ? "error" : "muted"}>
-                      {t.status === "error" && t.error}
-                      {t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}</>}
-                      {t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
+                    <td><span className={`badge ${t.publishing ? "publishing" : t.status}`}>{t.publishing ? "Publishing..." : t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
+                    <td className={t.status === "error" && !t.publishing ? "error" : "muted"}>
+                      {t.publishing ? "Sending the listing, its photos and every variation. This page updates by itself." : null}
+                      {!t.publishing && t.status === "error" && t.error}
+                      {!t.publishing && t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}{t.error && <span className="error" style={{ display: "block" }}>Last update failed: {t.error}</span>}</>}
+                      {!t.publishing && t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
                     </td>
                     <td>
-                      {direct && !!info?.connected && (
+                      {direct && !!info?.connected && !t.publishing && (
                         <form action={publishOneAction}>
                           <input type="hidden" name="product_id" value={p.id} />
                           <input type="hidden" name="account_id" value={a.id} />
@@ -701,6 +704,7 @@ export default async function ProductPage({
       {Object.keys(targets).length > 0 && (
         <div className="card stack" id="where">
           <h2 style={{ marginTop: 0 }}>{isParent ? "Step 3: Start listing" : "Publish"}</h2>
+          {Object.values(targets).some((t) => t.publishing) && <AutoRefresh />}
           {!skuOk && <p className="warn">Approve the SKUs in step 1 first. Nothing is listed until then.</p>}
           {msg && <p className={bad ? "warn" : "ok"}>{msg}</p>}
           <table>
@@ -719,14 +723,15 @@ export default async function ProductPage({
                 return (
                   <tr key={a.id}>
                     <td>{a.channelLabel}: {a.name}</td>
-                    <td><span className={`badge ${t.status}`}>{t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
-                    <td className={t.status === "error" ? "error" : "muted"}>
-                      {t.status === "error" && t.error}
-                      {t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}</>}
-                      {t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
+                    <td><span className={`badge ${t.publishing ? "publishing" : t.status}`}>{t.publishing ? "Publishing..." : t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
+                    <td className={t.status === "error" && !t.publishing ? "error" : "muted"}>
+                      {t.publishing ? "Sending the listing, its photos and every variation. This page updates by itself." : null}
+                      {!t.publishing && t.status === "error" && t.error}
+                      {!t.publishing && t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}{t.error && <span className="error" style={{ display: "block" }}>Last update failed: {t.error}</span>}</>}
+                      {!t.publishing && t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
                     </td>
                     <td>
-                      {direct && !!info?.connected && (
+                      {direct && !!info?.connected && !t.publishing && (
                         <form action={publishOneAction}>
                           <input type="hidden" name="product_id" value={p.id} />
                           <input type="hidden" name="account_id" value={a.id} />

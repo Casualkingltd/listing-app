@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { log } from "@/lib/connectors/common";
-import { checkAmazonListing, clickDropFetchTracking, publishAll, publishTarget, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
+import { checkAmazonListing, clickDropFetchTracking, startPublish, startPublishAll, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const enc = encodeURIComponent;
@@ -65,28 +65,21 @@ export async function syncNowAction(f: FormData) {
 export async function publishAllAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("product_id"));
-  const r = await publishAll(id);
-  const ok = r.filter((x) => x.ok).length;
+  const n = startPublishAll(id);
   const waiting = (db().prepare(`SELECT COUNT(*) AS n FROM listing_targets WHERE product_id = ? AND queued = 1 AND (status IS NULL OR status != 'listed')`).get(id) as { n: number }).n;
   const wait = waiting ? ` ${waiting} account(s) are not live yet: it will be listed there by itself when they go live.` : "";
-  const msg = r.length ? `Listed on ${ok} of ${r.length} live account(s).${ok < r.length ? " See the errors below." : ""}${wait}` : waiting ? `None of the ticked accounts are live yet. It will be listed on all ${waiting} by itself when they go live.` : "None of the ticked accounts are live yet.";
-  redirect(`/products/${id}?msg=${enc(msg)}${ok < r.length || (!r.length && !waiting) ? "&bad=1" : ""}#where`);
+  const msg = n
+    ? `Publishing to ${n} account(s), one after another. Products with many variations take a few minutes; this page updates by itself.${wait}`
+    : waiting ? `None of the ticked accounts are live yet. It will be listed on all ${waiting} by itself when they go live.` : "None of the ticked accounts are live yet, or they are already publishing.";
+  redirect(`/products/${id}?msg=${enc(msg)}${!n && !waiting ? "&bad=1" : ""}#where`);
 }
 
 export async function publishOneAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("product_id"));
   const aid = Number(f.get("account_id"));
-  let msg = "Listed.";
-  let bad = "";
-  try {
-    await publishTarget(id, aid);
-  } catch (e) {
-    if (isRedirect(e)) throw e;
-    msg = msgOf(e);
-    bad = "&bad=1";
-  }
-  redirect(`/products/${id}?msg=${enc(msg)}${bad}#where`);
+  const started = startPublish(id, aid);
+  redirect(`/products/${id}?msg=${enc(started ? "Publishing... products with many variations take a few minutes; this page updates by itself." : "Already publishing to this account.")}#where`);
 }
 
 export async function sendToClickDropAction(f: FormData) {

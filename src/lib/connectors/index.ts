@@ -167,6 +167,67 @@ export async function checkAmazonListing(productId: number, accountId: number) {
   return r;
 }
 
+// ---------- Publishing in the background ----------
+// A product with many variations takes minutes (every photo, item and offer), longer than a web
+// request may wait. Publish starts the work here and the product page follows it.
+
+const running = new Set<string>();
+
+/** Keeps a publish error on the listing (publishTarget saves the marketplace's own; this also keeps checks
+ *  like "Approve the listing first"). A live listing stays live, with the error shown under it. */
+function saveStartError(productId: number, accountId: number, e: unknown) {
+  const msg = e instanceof Error ? e.message : String(e);
+  db()
+    .prepare(`UPDATE listing_targets SET error = ?, status = CASE WHEN status = 'listed' THEN status ELSE 'error' END WHERE product_id = ? AND account_id = ?`)
+    .run(msg, productId, accountId);
+}
+
+/** Starts publishing to one account in the background. False if it is already running. */
+export function startPublish(productId: number, accountId: number): boolean {
+  const key = `${productId}:${accountId}`;
+  if (running.has(key)) return false;
+  running.add(key);
+  db()
+    .prepare(`INSERT INTO listing_targets (product_id, account_id, publishing_at) VALUES (?, ?, datetime('now')) ON CONFLICT(product_id, account_id) DO UPDATE SET publishing_at = excluded.publishing_at`)
+    .run(productId, accountId);
+  void publishTarget(productId, accountId)
+    .catch((e) => saveStartError(productId, accountId, e))
+    .finally(() => {
+      running.delete(key);
+      db().prepare(`UPDATE listing_targets SET publishing_at = NULL WHERE product_id = ? AND account_id = ?`).run(productId, accountId);
+    });
+  return true;
+}
+
+/** Starts publishing to every ticked, live account, one after another, in the background. Returns how many. */
+export function startPublishAll(productId: number) {
+  db()
+    .prepare(
+      `UPDATE listing_targets SET queued = 1 WHERE product_id = ? AND (status IS NULL OR status != 'listed')
+       AND account_id IN (SELECT id FROM accounts WHERE channel IN ('ebay','etsy','amazon','tiktok') AND (connected = 0 OR active = 0))`,
+    )
+    .run(productId);
+  const rows = (db()
+    .prepare(
+      `SELECT t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id
+       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon','tiktok')`,
+    )
+    .all(productId) as { account_id: number }[]).filter((r) => !running.has(`${productId}:${r.account_id}`));
+  const mark = db().prepare(`UPDATE listing_targets SET publishing_at = datetime('now') WHERE product_id = ? AND account_id = ?`);
+  for (const r of rows) {
+    running.add(`${productId}:${r.account_id}`);
+    mark.run(productId, r.account_id);
+  }
+  void (async () => {
+    for (const r of rows) {
+      await publishTarget(productId, r.account_id).catch((e) => saveStartError(productId, r.account_id, e));
+      running.delete(`${productId}:${r.account_id}`);
+      db().prepare(`UPDATE listing_targets SET publishing_at = NULL WHERE product_id = ? AND account_id = ?`).run(productId, r.account_id);
+    }
+  })();
+  return rows.length;
+}
+
 /** Publishes a product to every selected, connected account. */
 export async function publishAll(productId: number) {
   // Ticked accounts that are not live yet (not connected, or switched off) wait in a queue

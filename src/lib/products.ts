@@ -78,11 +78,12 @@ export function listAccounts(activeOnly = false): Account[] {
     .all() as Account[];
 }
 
-export type Target = { account_id: number; status: string; error: string | null; external_id: string | null; published_at: string | null; queued?: number };
+export type Target = { account_id: number; status: string; error: string | null; external_id: string | null; published_at: string | null; queued?: number; publishing?: number };
 
 export function getTargets(productId: number): Record<number, Target> {
   const rows = db()
-    .prepare(`SELECT account_id, status, error, external_id, published_at, queued FROM listing_targets WHERE product_id = ?`)
+    // A background publish counts as running for up to 30 minutes (after a restart it is simply over).
+    .prepare(`SELECT account_id, status, error, external_id, published_at, queued, (publishing_at IS NOT NULL AND publishing_at > datetime('now', '-30 minutes')) AS publishing FROM listing_targets WHERE product_id = ?`)
     .all(productId) as Target[];
   return Object.fromEntries(rows.map((r) => [r.account_id, r]));
 }

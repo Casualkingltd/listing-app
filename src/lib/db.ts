@@ -576,6 +576,8 @@ const MIGRATIONS: string[] = [
      mapped TEXT NOT NULL,
      PRIMARY KEY (channel, category, aspect, value)
    );`,
+  // When a publish to this account started in the background (cleared when it ends).
+  `ALTER TABLE listing_targets ADD COLUMN publishing_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
