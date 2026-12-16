@@ -367,7 +367,7 @@ export default async function ProductPage({
               <h3>Photos for each channel <a className="hint" href="/settings/photos">(default settings)</a></h3>
               <form action={setPhotoModeAction} className="row">
                 <input type="hidden" name="id" value={p.id} />
-                <select name="photo_mode" defaultValue={p.photo_mode} style={{ width: 330 }}>
+                <select key={p.photo_mode} name="photo_mode" defaultValue={p.photo_mode} style={{ width: 330 }}>
                   <option value="auto">Make channel-ready versions</option>
                   <option value="original">Keep my original photos as they are</option>
                 </select>
@@ -518,7 +518,7 @@ export default async function ProductPage({
               <h3>Photos for each channel <a className="hint" href="/settings/photos">(default settings)</a></h3>
               <form action={setPhotoModeAction} className="row">
                 <input type="hidden" name="id" value={p.id} />
-                <select name="photo_mode" defaultValue={p.photo_mode} style={{ width: 330 }}>
+                <select key={p.photo_mode} name="photo_mode" defaultValue={p.photo_mode} style={{ width: 330 }}>
                   <option value="auto">Make channel-ready versions</option>
                   <option value="original">Keep my original photos as they are</option>
                 </select>

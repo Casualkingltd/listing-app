@@ -325,6 +325,9 @@ export async function setPhotoModeAction(f: FormData) {
   const id = Number(f.get("id"));
   const mode = f.get("photo_mode") === "original" ? "original" : "auto";
   db().prepare(`UPDATE products SET photo_mode = ? WHERE id = ?`).run(mode, id);
+  // Variations follow their product, and new products start with this choice until it is changed.
+  db().prepare(`UPDATE products SET photo_mode = ? WHERE parent_id = ?`).run(mode, id);
+  setSetting("pd_photo_mode", mode);
   revalidatePath(`/products/${id}`);
 }
 
