@@ -39,6 +39,8 @@ export type GenerateInput = {
   variantText?: string;
   /** The product's size chart: a picture (screenshot) and/or the sizes as text. */
   sizeChart?: { image?: string | null; text?: string | null } | null;
+  /** Details the seller's channel defaults already fill (brand, barcode), so the AI does not ask for them. */
+  defaultsText?: string;
 };
 
 const SIZE_GUIDE = `SIZE CHART: the seller has given this product's size chart. Read every size and measurement exactly, as an expert UK fashion lister would, and add a clear size guide to every channel listing:
@@ -72,6 +74,7 @@ export async function generateListings(input: GenerateInput): Promise<Generation
     input.sellPrice ? `Seller's selling price: £${input.sellPrice}` : null,
     input.sourceUrl ? `Source link: ${input.sourceUrl}` : null,
     input.notes ? `SELLER NOTES AND INSTRUCTIONS:\n${input.notes}` : null,
+    input.defaultsText || null,
     input.categoryText ? `CATEGORY INSTRUCTIONS (apply to every channel):\n${input.categoryText}` : null,
     ...Object.entries(input.channelText ?? {}).map(([k, t]) => `INSTRUCTIONS FOR THE ${k.toUpperCase()} LISTING ONLY:\n${t}`),
     input.variantText

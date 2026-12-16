@@ -23,6 +23,7 @@ import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice 
 import { createVariantRows, createVariants, listVariants, variantLabel, variantSummary } from "@/lib/variants";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
+import { defaultsForAi } from "@/lib/listingDefaults";
 import { photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { defaultQty, sellingIds, setKeepQty } from "@/lib/stockControl";
@@ -62,6 +63,7 @@ async function runAi(productId: number) {
       customChannels: listCustomChannels().map((c) => ({ key: c.key, label: c.label, titleLimit: c.title_limit })),
       variantText: variantSummary(variants),
       sizeChart: parseChart(p.size_chart),
+      defaultsText: defaultsForAi(p.id),
     });
     saveGeneration(productId, gen);
     await ensureTitleVariants(productId);

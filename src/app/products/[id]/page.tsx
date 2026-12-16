@@ -31,6 +31,7 @@ import { VariationPhotos } from "./VariationPhotos";
 import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
 import { shopCode, uniqueSku, withCode } from "@/lib/skus";
+import { coveredField, coveredNote, defaultsCover } from "@/lib/listingDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,11 @@ export default async function ProductPage({
   );
   const m = p.master;
   const choice = p.prompt_choice ? (JSON.parse(p.prompt_choice) as PromptChoice) : null;
+  // Brand and barcode notes are hidden when the account defaults already fill them in.
+  const cover = defaultsCover(p.id);
+  const checks = m ? m.needs_checking.filter((n) => !coveredNote(n, cover)) : [];
+  const hiddenChecks = m ? m.needs_checking.length - checks.length : 0;
+  const required = requiredFor(choice).filter((r) => !coveredField(r, cover));
   const channelsList = listingChannels();
   const variants = listVariants(p.id);
   // Colours of the variations, in the table's order, for the Variation photos section.
@@ -165,7 +171,7 @@ export default async function ProductPage({
 
       <div className="card" id="edit">
         <h2 style={{ marginTop: 0 }}>Channel listings</h2>
-        <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={requiredFor(choice)} />
+        <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={required} />
       </div>
 
       <form action={setTargets} className="card stack">
@@ -286,11 +292,16 @@ export default async function ProductPage({
       {m && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Master product record</h2>
-          {m.needs_checking.length > 0 && (
+          {checks.length > 0 && (
             <div className="warn" style={{ marginBottom: 12 }}>
               <strong>Check before publishing:</strong>
-              <ul className="plain">{m.needs_checking.map((n, i) => <li key={i}>{n}</li>)}</ul>
+              <ul className="plain">{checks.map((n, i) => <li key={i}>{n}</li>)}</ul>
             </div>
+          )}
+          {hiddenChecks > 0 && (
+            <p className="hint" style={{ marginTop: 0 }}>
+              Brand and barcode are filled from your <a href="/accounts">account defaults</a> and <a href="/settings/misc#listing-defaults">listing defaults</a>, so {hiddenChecks === 1 ? "1 note about them is" : `${hiddenChecks} notes about them are`} not shown.
+            </p>
           )}
           <p>{m.summary}</p>
           <div className="grid2">
@@ -607,11 +618,16 @@ export default async function ProductPage({
       {m && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Master product record</h2>
-          {m.needs_checking.length > 0 && (
+          {checks.length > 0 && (
             <div className="warn" style={{ marginBottom: 12 }}>
               <strong>Check before publishing:</strong>
-              <ul className="plain">{m.needs_checking.map((n, i) => <li key={i}>{n}</li>)}</ul>
+              <ul className="plain">{checks.map((n, i) => <li key={i}>{n}</li>)}</ul>
             </div>
+          )}
+          {hiddenChecks > 0 && (
+            <p className="hint" style={{ marginTop: 0 }}>
+              Brand and barcode are filled from your <a href="/accounts">account defaults</a> and <a href="/settings/misc#listing-defaults">listing defaults</a>, so {hiddenChecks === 1 ? "1 note about them is" : `${hiddenChecks} notes about them are`} not shown.
+            </p>
           )}
           <p>{m.summary}</p>
           <div className="grid2">
@@ -642,7 +658,7 @@ export default async function ProductPage({
 
       <div className="card" id="edit">
         <h2 style={{ marginTop: 0 }}>Channel listings</h2>
-        <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={requiredFor(choice)} />
+        <ListingEditor productId={p.id} listings={listings} channels={channelsList} required={required} />
       </div>
 
       <form action={setTargets} className="card stack">
