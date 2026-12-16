@@ -2,7 +2,7 @@
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
-import { shortSku, variantSkus } from "@/lib/skuParts";
+import { shortSku, sizeKey, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
@@ -163,6 +163,14 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     });
   }
 
+  // A weight typed on one row goes to every colour of the same size.
+  const setWeight = (key: string, v: string) =>
+    setRows((rs) => {
+      const row = rs.find((r) => r.key === key);
+      if (!row) return rs;
+      const same = colourOf(row.options) && Object.keys(row.options).length > 1 ? sizeKey(row.options) : null;
+      return rs.map((r) => (r.key === key || (same !== null && colourOf(r.options) && sizeKey(r.options) === same) ? { ...r, weight: v, weightSet: v.trim() !== "" } : r));
+    });
   const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}), ...(k === "price" ? { priceSet: true } : {}), ...(k === "cost" ? { costSet: v.trim() !== "" } : {}), ...(k === "weight" ? { weightSet: v.trim() !== "" } : {}) } : r)));
   // A cost left empty is saved as the cost price above, never blank.
   // A weight left empty is saved as the product's weight.
@@ -271,7 +279,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
                     <td><input value={r.cost} onChange={(e) => set(r.key, "cost", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={costPrice || "cost"} /></td>
                     <td><input value={r.price} onChange={(e) => set(r.key, "price", e.target.value)} inputMode="decimal" style={{ width: 80 }} /></td>
                     <td><input value={r.qty} onChange={(e) => set(r.key, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
-                    <td><input value={r.weight ?? ""} onChange={(e) => set(r.key, "weight", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={weightG || "g"} className={(r.weight ?? "").trim() && !(Number(r.weight) > 0) ? "bad" : ""} /></td>
+                    <td><input value={r.weight ?? ""} onChange={(e) => setWeight(r.key, e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={weightG || "g"} className={(r.weight ?? "").trim() && !(Number(r.weight) > 0) ? "bad" : ""} /></td>
                     <td><button type="button" className="linklike" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>Delete</button></td>
                   </tr>
                 ))}
@@ -279,7 +287,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
             </table>
           </div>
           {dupes.size > 0 && <p className="warn" style={{ margin: 0 }}>Some SKUs are the same. Every SKU must be different.</p>}
-          <span className="hint">Weight (g) is each variation&apos;s shipping weight with packaging: it starts as the product&apos;s weight, so change it where a size or colour weighs more or less. It is used for postage labels and the channels&apos; shipping fields only, never written into the listing. You can still change all of this on the next page before anything is listed.</span>
+          <span className="hint">Weight (g) is each variation&apos;s shipping weight with packaging: it starts as the product&apos;s weight. Type it once for a size and every colour of that size gets the same weight. It is used for postage labels and the channels&apos; shipping fields only, never written into the listing. You can still change all of this on the next page before anything is listed.</span>
         </>
       )}
     </fieldset>

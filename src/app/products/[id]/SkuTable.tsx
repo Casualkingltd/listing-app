@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { saveSkuTableAction } from "@/app/product-actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { SKU_MAX, variantSku } from "@/lib/skuParts";
+import { SKU_MAX, sizeKey, variantSku } from "@/lib/skuParts";
 import { useRef } from "react";
 
 // One table for SKU, EAN, photo, stock and price: the numbers here go to every channel
@@ -67,6 +67,15 @@ export function SkuTable({
   const allSel = shown.length > 0 && shown.every((r) => sel.has(r.id));
   const targets = () => (sel.size ? shown.filter((r) => sel.has(r.id)) : shown);
   const set = (id: number, k: keyof SkuTableRow, v: string) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, [k]: v } : r)));
+  const hasColour = (o: Record<string, string>) => Object.keys(o).some((k) => /colou?r/i.test(k));
+  // A weight typed on one row goes to every colour of the same size.
+  const setWeight = (id: number, v: string) =>
+    setRows((rs) => {
+      const row = rs.find((r) => r.id === id);
+      if (!row) return rs;
+      const same = hasColour(row.options) && Object.keys(row.options).length > 1 ? sizeKey(row.options) : null;
+      return rs.map((r) => (r.id === id || (same !== null && hasColour(r.options) && sizeKey(r.options) === same) ? { ...r, weight: v } : r));
+    });
 
   function renameMain(next: string) {
     const prev = mainSku;
@@ -231,14 +240,14 @@ export function SkuTable({
                 {optionNames.map((n) => <td key={n}>{r.options[n] ?? ""}</td>)}
                 <td><input value={r.qty} onChange={(e) => set(r.id, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
                 <td><input value={r.price} onChange={(e) => set(r.id, "price", e.target.value)} inputMode="decimal" style={{ width: 90 }} /></td>
-                {hasVariants && <td><input value={r.weight ?? ""} onChange={(e) => set(r.id, "weight", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="g" /></td>}
+                {hasVariants && <td><input value={r.weight ?? ""} onChange={(e) => setWeight(r.id, e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="g" /></td>}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p className="hint" style={{ margin: 0 }}>
-        Quantity and price here are used on every channel.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging, used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
+        Quantity and price here are used on every channel.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging (type it once for a size and every colour of that size gets it), used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
       </p>
       <div className="row">
         {!approved && <span onClickCapture={() => approveRef.current && (approveRef.current.value = "1")}><SubmitButton pending="Saving...">Save and approve SKUs</SubmitButton></span>}

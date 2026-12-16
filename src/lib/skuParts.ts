@@ -153,3 +153,6 @@ export function variantSkus(base: string, list: Record<string, string>[], names:
     return sku;
   });
 }
+
+/** The options other than colour (the size): one size weighs the same in every colour. */
+export const sizeKey = (o: Record<string, string>) => JSON.stringify(Object.entries(o).filter(([k]) => !/colou?r/i.test(k)).map(([k, v]) => [k.toLowerCase(), v.trim().toLowerCase()]).sort());
