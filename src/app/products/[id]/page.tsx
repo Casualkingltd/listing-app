@@ -392,7 +392,7 @@ export default async function ProductPage({
               mains={mains}
               rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
             />
-            {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={p.images} channelOnly={Object.keys(parseJson<Record<string, string>>(p.channel_only) ?? {})} skuPhotos={skuPhotos} initial={colourPhotos} />}
+            {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={sharedImages} skuPhotos={skuPhotos} initial={colourPhotos} />}
           </>
         )}
       </div>
