@@ -555,6 +555,8 @@ const MIGRATIONS: string[] = [
    CREATE INDEX stock_alerts_open ON stock_alerts(dismissed, created_at);`,
   // Variation photos: one photo per colour, {"Black": "file.jpg"}. Other colours' photos are left out of each colour's gallery.
   `ALTER TABLE products ADD COLUMN colour_photos TEXT;`,
+  // Amazon's required details for the product's Amazon category, filled once (from the product's facts, else by the AI) and reused: {"SHIRT": {"common": {...}, "per_sku": {...}}}.
+  `ALTER TABLE products ADD COLUMN amazon_attrs TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -628,6 +630,7 @@ export type ProductRow = {
   channel_main: string | null;
   channel_only: string | null;
   colour_photos?: string | null;
+  amazon_attrs?: string | null;
   parent_id: number | null;
   variant: string | null;
   source_url: string | null;

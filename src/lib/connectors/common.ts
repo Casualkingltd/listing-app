@@ -86,6 +86,8 @@ export type PublishInput = {
   packageCm?: { l: number; w: number; h: number } | null;
   /** Variations, when the product has them. */
   variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; /** This variation's shipping weight in grams (its own, else the product's). */ weightG?: number | null; imageUrl?: string | null; /** This variation's own photo first, then the product's general photos (infographics), never other colours' photos. */ imageUrls?: string[] }[];
+  /** Product basics (material, country of origin, care...), with Settings → Product defaults for any left empty. */
+  basics?: { material?: string; origin?: string; care?: string; target?: string; features?: string; size?: unknown } | null;
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
   /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */

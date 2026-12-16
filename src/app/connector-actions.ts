@@ -113,3 +113,11 @@ export async function clickDropTrackingAction() {
   }
   redirect(`/shipping?msg=${enc(msg)}`);
 }
+
+/** Forgets the Amazon details filled for a product, so the next Publish works them out again. */
+export async function clearAmazonDetailsAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("product_id"));
+  db().prepare(`UPDATE products SET amazon_attrs = NULL WHERE id = ?`).run(id);
+  redirect(`/products/${id}?msg=${enc("Amazon details cleared. They are filled again on the next Publish.")}#where`);
+}
