@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { getSettings } from "../settings";
 import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -163,15 +164,36 @@ const pick = (list: Policy[], name: unknown, kind: string) => {
   return p.id;
 };
 
+/** UK postcode and town from an address like "Unit 2, 10 High St, Birmingham, B10 0AA". */
+export function parseUkLocation(text: string): { postcode: string; city: string } | null {
+  const flat = text.replace(/\s*\n\s*/g, ", ").trim();
+  const m = flat.match(/\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/i) ?? flat.match(/\b[A-Z]{1,2}\d[A-Z\d]?\b/i);
+  if (!m) return null;
+  const postcode = (m[2] ? `${m[1]} ${m[2]}` : m[0]).toUpperCase();
+  // The town is the last part before the postcode that is not a number or a street line.
+  const parts = flat.slice(0, m.index).split(",").map((x) => x.trim()).filter((x) => x && !/\d/.test(x) && !/^(uk|united kingdom|england|gb)$/i.test(x));
+  return { postcode, city: parts.pop() || "" };
+}
+
 async function locationKey(accountId: number, extra: Record<string, string | number>): Promise<string> {
   const r = await call<{ locations?: { merchantLocationKey: string }[] }>(accountId, `/sell/inventory/v1/location?limit=20`);
   if (r.locations?.length) return r.locations[0].merchantLocationKey;
-  const loc = String(extra["Item location"] || "");
-  const postcode = loc.match(/\b[A-Z]{1,2}\d[A-Z\d]?(\s*\d[A-Z]{2})?\b/i)?.[0];
-  if (!postcode) throw new Error("Set the item location (with postcode) in this account's default settings, so the app can create an eBay stock location.");
+  // The account's Item location, else the trading address (Settings → Company details).
+  const s = getSettings();
+  const found = [String(extra["Item location"] || ""), s.business_address || "", s.return_address || ""].map(parseUkLocation).find(Boolean);
+  if (!found) {
+    throw new Error(
+      "eBay needs the address your items are sent from. Open Settings → Channels and integration → this eBay account → Default settings → Item location and type the town and postcode (e.g. Birmingham, B10 0AA), or fill in your trading address in Settings → Company address. Then press Publish again.",
+    );
+  }
   await call(accountId, `/sell/inventory/v1/location/main`, {
     method: "POST",
-    json: { location: { address: { postalCode: postcode, country: "GB", city: loc.split(",")[0].trim() } }, locationTypes: ["WAREHOUSE"], merchantLocationStatus: "ENABLED", name: "Main" },
+    json: {
+      location: { address: { postalCode: found.postcode, country: "GB", ...(found.city ? { city: found.city } : {}) } },
+      locationTypes: ["WAREHOUSE"],
+      merchantLocationStatus: "ENABLED",
+      name: "Main",
+    },
   });
   return "main";
 }
