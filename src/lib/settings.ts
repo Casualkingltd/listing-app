@@ -40,6 +40,7 @@ export const SETTING_KEYS = [
   "pd_size_unit",
   "pd_weight",
   "pd_weight_unit",
+  "pd_photo_mode", // "original" or "auto": photos choice new products start with (the last one chosen)
   "pd_quantity", // quantity for new listings, also the "Keep listed at" level (empty = 10)
   // Stock control
   "stock_auto", // "1": each "Keep listed at" level follows sales speed once a day (fast sellers keep more)
@@ -62,6 +63,7 @@ export type ProductDefaults = {
   size: { l: string; w: string; h: string; unit: string };
   weight: { value: string; unit: string };
   quantity: string;
+  photo_mode: "auto" | "original";
 };
 export function productDefaults(s = getSettings()): ProductDefaults {
   return {
@@ -69,6 +71,7 @@ export function productDefaults(s = getSettings()): ProductDefaults {
     size: { l: s.pd_size_l, w: s.pd_size_w, h: s.pd_size_h, unit: s.pd_size_unit || "cm" },
     weight: { value: s.pd_weight, unit: s.pd_weight_unit || "g" },
     quantity: /^\d+$/.test(s.pd_quantity.trim()) ? s.pd_quantity.trim() : "10",
+    photo_mode: s.pd_photo_mode === "original" ? "original" : "auto",
   };
 }
 

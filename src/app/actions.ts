@@ -1,5 +1,6 @@
 "use server";
 
+import { setSetting } from "@/lib/settings";
 import { categoryPath, readProductCategory } from "@/lib/categories";
 import { copyImage, parseChart, readSizeChart } from "@/lib/sizeCharts";
 import { makeAutoMainPhotos } from "@/lib/autoPhotos";
@@ -183,6 +184,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       f.get("photo_mode") === "original" ? "original" : "auto",
     );
   const id = Number(res.lastInsertRowid);
+  setSetting("pd_photo_mode", f.get("photo_mode") === "original" ? "original" : "auto");
   db().prepare(`UPDATE products SET basics = ?, package = ?, photo_drafts = ?, weight_g = COALESCE(?, weight_g) WHERE id = ?`).run(
     Object.keys(basics).length ? JSON.stringify(basics) : null, pkg ? JSON.stringify(pkg) : null, drafts ? JSON.stringify(drafts) : null, weightG, id);
   if (varRows.length) {

@@ -105,7 +105,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         <div data-field="photos"><PhotoDrop room={room} /></div>
         <label>
           Photos for each channel
-          <select name="photo_mode" defaultValue="auto">
+          <select name="photo_mode" defaultValue={defaults.photo_mode}>
             <option value="auto">Make channel-ready versions (sharpen, enhance, resize, white background)</option>
             <option value="original">Keep my original photos as they are</option>
           </select>
