@@ -339,16 +339,28 @@ async function completeItems(ctx: Ctx, items: Item[], refill: Record<string, Rec
     for (const [k, problem] of Object.entries(refill[it.key] ?? {})) {
       asks.set(k, { name: k, schema: ts.props[k] ?? {}, problem });
       if (!ts.required.includes(k) && !store.learned!.includes(k)) store.learned!.push(k);
-      delete store.common[k];
       if (store.per_sku[it.key]) delete store.per_sku[it.key][k];
     }
   }
   if (asks.size) {
-    const variants = (p.variants ?? []).map((v) => ({ sku: optionsKey(v.options), options: v.options }));
+    const refillOnly = Object.keys(refill).length ? new Set(Object.keys(refill)) : null;
+    const variants = (p.variants ?? []).map((v) => ({ sku: optionsKey(v.options), options: v.options })).filter((v) => !refillOnly || refillOnly.has(v.sku) || items.length > 1);
     const got = await aiAmazonFields({ productType, facts: factsOf(p), fields: [...asks.values()], variants });
     // Only what was asked is taken, and typed details always win.
     for (const [k, v] of Object.entries(got.common ?? {})) if (asks.has(k)) store.common[k] = v;
-    for (const [key, m] of Object.entries(got.per_sku ?? {})) for (const [k, v] of Object.entries(m ?? {})) if (asks.has(k)) (store.per_sku[key] ??= {})[k] = v;
+    // The AI may name a variation by its SKU or write "grey/s" for "Grey / S": match it to the variation either way.
+    const flat = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const keyOf = new Map<string, string>();
+    for (const v of p.variants ?? []) {
+      keyOf.set(flat(optionsKey(v.options)), optionsKey(v.options));
+      keyOf.set(flat(v.sku), optionsKey(v.options));
+    }
+    keyOf.set(flat("_parent"), "_parent");
+    const answers = Object.entries(got.per_sku ?? {});
+    for (const [raw, m] of answers) {
+      const key = keyOf.get(flat(raw)) ?? (answers.length === 1 && items.length === 1 ? items[0].key : raw);
+      for (const [k, v] of Object.entries(m ?? {})) if (asks.has(k)) (store.per_sku[key] ??= {})[k] = v;
+    }
     for (const [k, v] of typed) store.common[k] = [{ value: castValue(v, ts.props[k]) }];
     saveFill(p.productId, productType, store);
   }
@@ -362,21 +374,40 @@ async function completeItems(ctx: Ctx, items: Item[], refill: Record<string, Rec
 }
 
 /** Sends one item; if Amazon names details missing or wrong, fills them and sends it once more. */
+/** The details an Amazon refusal is about: its attributeNames, else the names in its message ('Special Size' is required...) matched to the schema's titles. */
+function refusedFields(ctx: Ctx, it: Item, errors: Issue[]) {
+  const titles = Object.entries(ctx.ts.props).map(([k, v]) => [k, String((v as { title?: string }).title ?? "").toLowerCase()] as const);
+  const fix: Record<string, string> = {};
+  for (const e of errors) {
+    const names = [...(e.attributeNames ?? [])];
+    if (!names.length) {
+      for (const m of e.message.matchAll(/'([^']+)'/g)) {
+        const t = m[1].toLowerCase();
+        const k = titles.find(([, title]) => title === t)?.[0] ?? t.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+        if (k) names.push(k);
+      }
+    }
+    for (const n of names) if (!MANAGED.has(n) && !(it.parent && OFFER_ONLY.has(n))) fix[n] = e.message;
+  }
+  return fix;
+}
+
+/** Sends one item; if Amazon names details missing or wrong, fills them and sends it again (up to twice). */
 async function sendItem(ctx: Ctx, it: Item) {
   const { p, mk, productType } = ctx;
   await completeItems(ctx, [it]);
   let r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
-  if (r.errors.length) {
-    const fix: Record<string, string> = {};
-    for (const e of r.errors) for (const n of e.attributeNames ?? []) if (!MANAGED.has(n) && !(it.parent && OFFER_ONLY.has(n))) fix[n] = e.message;
-    if (Object.keys(fix).length) {
-      // Missing here but already filled for an earlier item of this family: use that. Anything else is asked again.
-      const reuse = Object.keys(fix).filter((n) => ctx.refilled.has(n) && !(n in it.attrs));
-      for (const n of reuse) delete fix[n];
-      for (const n of Object.keys(fix)) ctx.refilled.add(n);
-      await completeItems(ctx, [it], { [it.key]: fix }, reuse);
-      r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
-    }
+  for (let round = 0; round < 2 && r.errors.length; round++) {
+    const fix = refusedFields(ctx, it, r.errors);
+    if (!Object.keys(fix).length) break;
+    // Missing here but already filled for the family (a value for every variation, or one for all): use it.
+    // Anything else, or anything Amazon refused, is asked again for this item.
+    const store = loadFill(p.productId, productType);
+    const reuse = round === 0 ? Object.keys(fix).filter((n) => ctx.refilled.has(n) && !(n in it.attrs) && (store.per_sku[it.key]?.[n] ?? store.common[n]) !== undefined) : [];
+    for (const n of reuse) delete fix[n];
+    for (const n of Object.keys(fix)) ctx.refilled.add(n);
+    await completeItems(ctx, [it], Object.keys(fix).length ? { [it.key]: fix } : {}, reuse);
+    r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
   }
   if (r.status !== "ACCEPTED" || r.errors.length) throw new Error(r.errors.map((e) => e.message).join("; ") || r.status);
   return r.submissionId;

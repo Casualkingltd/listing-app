@@ -167,7 +167,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
       product: {
         title: String(l.title).slice(0, 80),
         description: String(l.description_html ?? ""),
-        aspects,
+        aspects: cleanAspects(aspects),
         imageUrls: p.imageUrls.slice(0, 24),
         ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
         ...(master.mpn ? { mpn: String(master.mpn) } : {}),
@@ -210,6 +210,26 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
   return { externalId: pub.listingId, offerId, url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
 }
 
+/** Says which part of the listing eBay refused (e.g. "variation SW-1-BLK-S: ..."). */
+async function step<T>(what: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    throw new Error(`eBay refused ${what}: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/** eBay's limits on item specifics: names up to 65 characters, values up to 65, no empty ones. */
+export function cleanAspects(a: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [k, vals] of Object.entries(a)) {
+    const name = k.trim().slice(0, 65);
+    const v = [...new Set(vals.map((x) => String(x ?? "").trim()).filter(Boolean).map((x) => (x.length > 65 ? x.slice(0, 65).replace(/[\s,;/]+\S*$/, "").trim() || x.slice(0, 65) : x)))];
+    if (name && v.length) out[name] = v.slice(0, 30);
+  }
+  return out;
+}
+
 /** A product with variations: one inventory item per variation, grouped, then published as one listing. */
 async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const l = p.listing;
@@ -227,7 +247,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
 
   for (const v of variants) {
     if (v.price == null) throw new Error(`Set a price for variation ${v.sku}.`);
-    await call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(v.sku)}`, {
+    await step(`variation ${v.sku}`, () => call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(v.sku)}`, {
       method: "PUT",
       json: {
         availability: { shipToLocationAvailability: { quantity: Math.max(0, v.quantity) } },
@@ -237,23 +257,23 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
           title,
           description,
           imageUrls: (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)] : p.imageUrls).slice(0, 24),
-          aspects: { ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) },
+          aspects: cleanAspects({ ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) }),
           ean: [eanFor(v.ean ?? p.ean, null)],
         },
       },
-    });
+    }));
   }
-  await call(p.accountId, `/sell/inventory/v1/inventory_item_group/${encodeURIComponent(p.sku)}`, {
+  await step("the variation group", () => call(p.accountId, `/sell/inventory/v1/inventory_item_group/${encodeURIComponent(p.sku)}`, {
     method: "PUT",
     json: {
       title,
       description,
       imageUrls: p.imageUrls.slice(0, 24),
-      aspects,
+      aspects: cleanAspects(aspects),
       variantSKUs: variants.map((v) => v.sku),
       variesBy: { specifications: names.map((n) => ({ name: n, values: [...new Set(variants.map((v) => v.options[n]).filter(Boolean))] })) },
     },
-  });
+  }));
 
   const pol = await policies(p.accountId);
   const categoryIdValue = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
@@ -281,13 +301,14 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       (e: ApiError) => (e.status === 404 ? { offers: [] } : Promise.reject(e)),
     );
     const id = existing.offers?.[0]?.offerId;
-    if (id) await call(p.accountId, `/sell/inventory/v1/offer/${id}`, { method: "PUT", json: offer });
-    else await call(p.accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer });
+    await step(`the offer for ${v.sku}`, () =>
+      id ? call(p.accountId, `/sell/inventory/v1/offer/${id}`, { method: "PUT", json: offer }) : call(p.accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer }),
+    );
   }
-  const pub = await call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/publish_by_inventory_item_group`, {
+  const pub = await step("publishing", () => call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/publish_by_inventory_item_group`, {
     method: "POST",
     json: { inventoryItemGroupKey: p.sku, marketplaceId: MARKETPLACE },
-  });
+  }));
   return { externalId: pub.listingId, offerId: "group", url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
 }
 
