@@ -220,12 +220,6 @@ export function SkuTable({
                 <td>
                   <div className="sku-photo">
                     {(r.image || images[0]) ? <img src={`/files/${r.image || images[0]}`} alt="" /> : <div className="preview-noimg">No photo</div>}
-                    {images.length > 1 && (
-                      <select value={r.image} onChange={(e) => set(r.id, "image", e.target.value)} title="Photo for this row">
-                        <option value="">Main</option>
-                        {images.map((img, i) => <option key={img} value={img}>Photo {i + 1}</option>)}
-                      </select>
-                    )}
                   </div>
                 </td>
                 <td>
