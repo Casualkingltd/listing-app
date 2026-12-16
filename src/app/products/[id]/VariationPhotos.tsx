@@ -137,7 +137,7 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
       <h3 style={{ margin: 0 }}>Add variation photos</h3>
       <p className="hint" style={{ margin: 0 }}>
         Change photos in your listing based on colour. This decides which photos buyers see when they pick a colour. The first photo is that colour&apos;s own photo;
-        drag photos to change the order, × deletes a photo from this colour only, and Add uploads more or picks from your photos.
+        drag photos to change the order (or press Make main on one), × deletes a photo from this colour only, and Add uploads more or picks from your photos.
       </p>
       <div className="var-photos">
         <div className="var-colours">
@@ -165,7 +165,9 @@ export function VariationPhotos({ productId, colours, images, skuPhotos, initial
                 title={i === 0 ? `Main photo for ${current}. Drag another photo here to make it the main one.` : "Drag to change the order"}
               >
                 <img src={`/files/${img}`} alt="" draggable={false} />
-                {i === 0 && <span className="var-main-tag">Main</span>}
+                {i === 0 ? <span className="var-main-tag">Main</span> : (
+                  <button type="button" className="var-make-main" title={`Make this the main photo for ${current}`} onClick={() => move(i, 0)}>Make main</button>
+                )}
                 <button type="button" className="var-del" title={`Delete from ${current}`} onClick={() => setList(photos.filter((n) => n !== img), `${current}: photo deleted.`)}>×</button>
               </div>
             ))}
