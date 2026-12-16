@@ -17,6 +17,7 @@ import { amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking,
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys } from "../shippingAccounts";
+import { colourGallery, colourOf, parseColourPhotos, skuPhotosByColour } from "../colourPhotos";
 
 export const CONNECTABLE = ["ebay", "etsy", "amazon", "tiktok"] as const;
 export type Connectable = (typeof CONNECTABLE)[number];
@@ -67,17 +68,22 @@ export async function publishTarget(productId: number, accountId: number): Promi
   // shows its own photo first, then only the general photos (infographics, size guide, all-colour shots).
   const channelKey = listingKeyFor(a.channel);
   const channelImgs = imagesForChannel(p, channelKey);
-  // Photos picked per colour on the Photos tab win; a photo picked on a SKU row still counts.
-  let colourPhotos: Record<string, string> = {};
+  // Photos for each colour (Photos tab → Variation photos): that colour's own photo first, then its detail photos.
+  // A colour not arranged there gets its SKU photo, then only the general photos (never other colours' photos).
+  let only: Record<string, string> = {};
   try {
-    colourPhotos = p.colour_photos ? JSON.parse(p.colour_photos) : {};
+    only = p.channel_only ? JSON.parse(p.channel_only) : {};
   } catch {}
-  const colourOf = (o: Record<string, string>) => Object.entries(o).find(([n]) => /colou?r/i.test(n))?.[1] ?? "";
-  const photoOf = (k: { image?: string | null; options: Record<string, string> }) => colourPhotos[colourOf(k.options)] || k.image || null;
-  const colourImgs = new Set([...Object.values(colourPhotos), ...kids.map((k) => k.image)].filter((i): i is string => !!i));
-  const general = channelImgs.filter((n) => !colourImgs.has(n));
+  const colourMap = parseColourPhotos(p.colour_photos);
+  const skuPhotos = skuPhotosByColour(kids);
+  const kidImgs = new Set(kids.map((k) => k.image).filter((i): i is string => !!i));
   const urlOf = (n: string) => `${base}/files/${channelKey}/${n}`;
-  const variantImages = (img: string | null | undefined) => (img ? [img, ...general] : channelImgs).map(urlOf);
+  const galleryOf = (k: { image?: string | null; options: Record<string, string> }) => {
+    const c = colourOf(k.options);
+    if (!c) return k.image ? [k.image, ...channelImgs.filter((n) => !kidImgs.has(n))] : channelImgs;
+    const g = colourGallery(c, colourMap, channelImgs, skuPhotos).photos.filter((n) => !only[n] || only[n] === channelKey);
+    return g.length ? g : channelImgs;
+  };
   const input: PublishInput = {
     accountId: a.id,
     productId: p.id,
@@ -96,8 +102,8 @@ export async function publishTarget(productId: number, accountId: number): Promi
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
       sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
-      imageUrl: photoOf(k) ? urlOf(photoOf(k)!) : null,
-      imageUrls: variantImages(photoOf(k)),
+      imageUrl: galleryOf(k)[0] ? urlOf(galleryOf(k)[0]) : null,
+      imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),
   };
   try {

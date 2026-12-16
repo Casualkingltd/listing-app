@@ -28,6 +28,7 @@ import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
 import { VariationPhotos } from "./VariationPhotos";
+import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
 import { shopCode, uniqueSku, withCode } from "@/lib/skus";
 
@@ -58,7 +59,8 @@ export default async function ProductPage({
     const only: Record<string, string> = parseJson<Record<string, string>>(p.channel_only) ?? {};
     return p.images.filter((i) => !only[i]);
   })();
-  const colourPhotos = parseJson<Record<string, string>>(p.colour_photos ?? null) ?? {};
+  const colourPhotos = parseColourPhotos(p.colour_photos);
+  const skuPhotos = skuPhotosByColour(variants);
   const mains: Record<string, string> = p.channel_main ? JSON.parse(p.channel_main) : {};
   const photoRows = [...PHOTO_CHANNELS.map((c) => ({ key: c.key as string, label: c.label as string })), ...channelsList.filter((c) => c.custom).map((c) => ({ key: c.key, label: c.label }))];
   const targets = getTargets(p.id);
@@ -390,7 +392,7 @@ export default async function ProductPage({
               mains={mains}
               rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
             />
-            {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={sharedImages} initial={colourPhotos} />}
+            {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={sharedImages} skuPhotos={skuPhotos} initial={colourPhotos} />}
           </>
         )}
       </div>
