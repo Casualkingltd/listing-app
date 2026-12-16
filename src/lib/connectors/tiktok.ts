@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { api, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
 import { channelImage } from "../imagePresets";
 import type { NormalOrder } from "../orders";
 
@@ -146,10 +146,13 @@ export async function tiktokPublish(p: PublishInput): Promise<PublishResult> {
           })),
       }))
     : [{ seller_sku: p.sku, price: { amount: p.price.toFixed(2), currency: "GBP" }, inventory: [{ warehouse_id: wh, quantity: Math.max(0, p.quantity) }] }];
+  const cat = await categoryId(p.accountId, title, p.extra, p.category?.marketplace);
+  const attrs = await productAttributes(p.accountId, cat, p.channelFields?.tiktok);
   const body = {
     title,
     description: desc || `<p>${title}</p>`,
-    category_id: await categoryId(p.accountId, title, p.extra, p.category?.marketplace),
+    category_id: cat,
+    ...(attrs.length ? { product_attributes: attrs } : {}),
     main_images: images,
     skus,
     // TikTok takes one package weight per product: the heaviest variation, so no parcel is under-declared.
@@ -279,4 +282,33 @@ export async function tiktokFindCategories(accountId: number, q: string) {
   if (!r.leaf_category_id) return [];
   const path = [...(r.categories ?? [])].sort((a, b) => (a.level ?? 0) - (b.level ?? 0)).map((c) => c.name);
   return [{ value: r.leaf_category_id, label: path.length ? path.join(" > ") : `Category ${r.leaf_category_id}` }];
+}
+
+// ---------- Required product attributes ----------
+
+type TtAttribute = { id: string; name: string; type: string; is_requried?: boolean; is_required?: boolean; is_customizable?: boolean; values?: { id: string; name: string }[] };
+const attrCache = new Map<string, { at: number; fields: ChannelField[] }>();
+
+/** The product attributes TikTok requires in a category, for Add product. */
+export async function tiktokRequiredAttributes(accountId: number, categoryId: string): Promise<ChannelField[]> {
+  const hit = attrCache.get(categoryId);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.fields;
+  const r = await call<{ attributes?: TtAttribute[] }>(accountId, "GET", `/product/202309/categories/${encodeURIComponent(categoryId)}/attributes`);
+  const fields = (r.attributes ?? [])
+    .filter((a) => a.type === "PRODUCT_PROPERTY" && (a.is_requried || a.is_required))
+    .map((a) => ({ key: a.id, label: a.name, options: a.values?.map((v) => ({ value: v.id, label: v.name })), free: a.is_customizable !== false || !a.values?.length }));
+  attrCache.set(categoryId, { at: Date.now(), fields });
+  return fields;
+}
+
+/** Typed attributes for the product body: a picked value by its id, typed text by name. */
+async function productAttributes(accountId: number, categoryId: string, typed: Record<string, string> | undefined) {
+  const entries = Object.entries(typed ?? {}).filter(([, v]) => String(v).trim());
+  if (!entries.length) return [];
+  const known = await tiktokRequiredAttributes(accountId, categoryId).catch(() => [] as ChannelField[]);
+  return entries.map(([id, v]) => {
+    const f = known.find((x) => x.key === id);
+    const opt = f?.options?.find((o) => o.value === v || o.label.toLowerCase() === v.toLowerCase());
+    return { id, values: [opt ? { id: opt.value } : { name: v }] };
+  });
 }

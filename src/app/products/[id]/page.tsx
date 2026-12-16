@@ -24,6 +24,8 @@ import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAc
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
 import { AmazonDetails } from "./AmazonDetails";
+import { ChannelFields } from "@/components/ChannelFields";
+import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProductTabs } from "./ProductTabs";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
@@ -238,6 +240,16 @@ export default async function ProductPage({
             <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
           </form>
           {accounts.some((a) => targets[a.id] && a.channel === "amazon") && <AmazonDetails productId={p.id} raw={p.amazon_attrs} />}
+          {accounts.some((a) => targets[a.id] && ["amazon", "ebay", "tiktok"].includes(a.channel)) && (
+            <details>
+              <summary>Marketplace required details</summary>
+              <form action={saveChannelFieldsAction} className="stack">
+                <input type="hidden" name="product_id" value={p.id} />
+                <ChannelFields mode="product" productId={p.id} categoryId={p.category_id ?? null} accountIds={accounts.filter((a) => targets[a.id]).map((a) => a.id)} hasVariations={variants.length > 0} />
+                <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
+              </form>
+            </details>
+          )}
         </div>
       )}
 
@@ -726,6 +738,16 @@ export default async function ProductPage({
             <span className="hint">Approve each marketplace&apos;s listing above first. Stock then stays in step on every account by itself.</span>
           </form>
           {accounts.some((a) => targets[a.id] && a.channel === "amazon") && <AmazonDetails productId={p.id} raw={p.amazon_attrs} />}
+          {accounts.some((a) => targets[a.id] && ["amazon", "ebay", "tiktok"].includes(a.channel)) && (
+            <details>
+              <summary>Marketplace required details</summary>
+              <form action={saveChannelFieldsAction} className="stack">
+                <input type="hidden" name="product_id" value={p.id} />
+                <ChannelFields mode="product" productId={p.id} categoryId={p.category_id ?? null} accountIds={accounts.filter((a) => targets[a.id]).map((a) => a.id)} hasVariations={variants.length > 0} />
+                <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
+              </form>
+            </details>
+          )}
         </div>
       )}
 

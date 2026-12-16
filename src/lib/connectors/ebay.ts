@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
@@ -152,6 +152,8 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
   const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
   const aspects: Record<string, string[]> = {};
   for (const s of specifics) if (s.name && s.value) aspects[s.name] = [s.value];
+  // Required item specifics typed on Add product win over the AI's.
+  for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim()) aspects[k] = [String(v).trim()];
   if (p.price == null) throw new Error("Set a selling price first.");
   if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
   const master = p.master ?? {};
@@ -218,6 +220,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const aspects: Record<string, string[]> = {};
   for (const s of specifics) if (s.name && s.value && !names.includes(s.name)) aspects[s.name] = [s.value];
   if (p.extra.Brand && !aspects.Brand) aspects.Brand = [String(p.extra.Brand)];
+  for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim() && !names.includes(k)) aspects[k] = [String(v).trim()];
   const condition = conditionEnum(l.condition ?? p.extra.Condition);
   const title = String(l.title).slice(0, 80);
   const description = String(l.description_html ?? "");
@@ -543,3 +546,30 @@ const summariseText = (d: unknown) => {
   const e = (d as { errors?: { message?: string; longMessage?: string }[] })?.errors?.[0];
   return e?.longMessage || e?.message || (typeof d === "string" ? d.slice(0, 200) : "");
 };
+
+// ---------- Required item specifics ----------
+
+type EbayAspect = {
+  localizedAspectName: string;
+  aspectConstraint?: { aspectRequired?: boolean; aspectMode?: "FREE_TEXT" | "SELECTION_ONLY"; aspectEnabledForVariations?: boolean; aspectUsage?: string };
+  aspectValues?: { localizedValue: string }[];
+};
+const aspectCache = new Map<string, { at: number; fields: ChannelField[] }>();
+
+/** The item specifics eBay requires in a category (Department, Size Type...), for Add product. Brand comes from the account defaults. */
+export async function ebayRequiredAspects(accountId: number, categoryIdValue: string): Promise<ChannelField[]> {
+  const hit = aspectCache.get(categoryIdValue);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.fields;
+  const r = await call<{ aspects?: EbayAspect[] }>(accountId, `/commerce/taxonomy/v1/category_tree/3/get_item_aspects_for_category?category_id=${encodeURIComponent(categoryIdValue)}`);
+  const fields = (r.aspects ?? [])
+    .filter((a) => a.aspectConstraint?.aspectRequired && a.localizedAspectName !== "Brand")
+    .map((a) => ({
+      key: a.localizedAspectName,
+      label: a.localizedAspectName,
+      options: a.aspectValues?.slice(0, 400).map((v) => ({ value: v.localizedValue, label: v.localizedValue })),
+      free: a.aspectConstraint?.aspectMode !== "SELECTION_ONLY",
+      ...(a.aspectConstraint?.aspectEnabledForVariations && /size|colou?r|style/i.test(a.localizedAspectName) ? { byVariation: true } : {}),
+    }));
+  aspectCache.set(categoryIdValue, { at: Date.now(), fields });
+  return fields;
+}

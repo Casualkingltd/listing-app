@@ -120,6 +120,12 @@ export function RequiredFields({ form, accounts }: { form: string; accounts: Req
         });
         if (who.length && !ok) out.push({ field: r.field, label: r.label, who });
       }
+      // Marketplace category details (Amazon's Fabric Type, eBay's Department...) mark themselves.
+      el.querySelectorAll<HTMLElement>("[data-cf][data-missing]").forEach((box) => {
+        const input = box.querySelector<HTMLInputElement | HTMLSelectElement>("input[name], select[name]");
+        if (!input) return;
+        out.push({ field: `cf:${input.name}`, label: box.firstChild?.textContent?.trim() || input.name, who: [(box.getAttribute("data-req") ?? "").replace(/^Needed by /, "")] });
+      });
       const key = JSON.stringify(out);
       if (key !== last) {
         last = key;
@@ -139,6 +145,12 @@ export function RequiredFields({ form, accounts }: { form: string; accounts: Req
   }, [form, accounts]);
 
   const go = (field: string) => {
+    if (field.startsWith("cf:")) {
+      const input = document.querySelector<HTMLElement>(`${form} [name="${CSS.escape(field.slice(3))}"]`);
+      input?.scrollIntoView({ behavior: "smooth", block: "center" });
+      input?.focus({ preventScroll: true });
+      return;
+    }
     const box = document.querySelector<HTMLElement>(`${form} [data-field="${field}"]`);
     if (!box) return;
     box.scrollIntoView({ behavior: "smooth", block: "center" });

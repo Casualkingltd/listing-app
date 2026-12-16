@@ -1,4 +1,4 @@
-import { api, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -271,6 +271,41 @@ function factsOf(p: PublishInput) {
   return lines.filter(Boolean).join("\n");
 }
 
+/** A typed value as the schema's type: a number, true/false, or text. */
+function castValue(v: string, schema: unknown): unknown {
+  const t = (schema as { items?: { properties?: { value?: { type?: string } } } })?.items?.properties?.value?.type;
+  if (t === "boolean") return /^(true|yes|1)$/i.test(v.trim());
+  if ((t === "number" || t === "integer") && Number.isFinite(Number(v))) return Number(v);
+  return v;
+}
+
+/** What Amazon's category requires that the seller should type (fabric type, country of origin...), for Add product. */
+export async function amazonRequiredFields(accountId: number, productType: string): Promise<ChannelField[]> {
+  const mk = market(accountId);
+  const ts = await typeSchema(accountId, mk, productType.toUpperCase().replace(/\s+/g, "_"));
+  if (!ts.required.length) throw new Error(`Amazon sent no requirements for ${productType}. Check the Amazon product type on the Categories page.`);
+  const fromVariations = new Set(["size", "color", "style", "pattern", "item_package_quantity", "number_of_items"]);
+  return ts.required
+    .filter((k) => !MANAGED.has(k) && !OFFER_ONLY.has(k))
+    .map((k) => {
+      const prop = (ts.props[k] ?? {}) as { title?: string; description?: string; items?: { properties?: Record<string, { type?: string; enum?: unknown[]; enumNames?: string[] }> } };
+      const ip = prop.items?.properties ?? {};
+      const vp = ip.value;
+      const simple = !!vp && Object.keys(ip).every((x) => ["value", "language_tag", "marketplace_id"].includes(x));
+      const options = vp?.type === "boolean"
+        ? [{ value: "true", label: "Yes" }, { value: "false", label: "No" }]
+        : vp?.enum?.length ? vp.enum.map((v, i) => ({ value: String(v), label: vp.enumNames?.[i] ?? String(v) })) : undefined;
+      const label = prop.title || k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+      return {
+        key: k,
+        label,
+        hint: prop.description?.slice(0, 160),
+        options,
+        ...(fromVariations.has(k) ? { byVariation: true } : !simple ? { auto: "ListFlow fills this for you when publishing (e.g. from each size)." } : {}),
+      };
+    });
+}
+
 /** Puts marketplace and language on each value where the schema has them. */
 function stamp(val: unknown, schema: unknown, mk: Market) {
   const arr = Array.isArray(val) ? val : [val];
@@ -295,6 +330,9 @@ function neededFor(ctx: Ctx, it: Item, store?: AmazonFill) {
 async function completeItems(ctx: Ctx, items: Item[], refill: Record<string, Record<string, string>> = {}, also: string[] = []) {
   const { p, productType, ts, mk } = ctx;
   const store = loadFill(p.productId, productType);
+  // Details typed on Add product win over anything the AI wrote.
+  const typed = Object.entries(p.channelFields?.amazon ?? {}).filter(([, v]) => String(v).trim());
+  for (const [k, v] of typed) store.common[k] = [{ value: castValue(v, ts.props[k]) }];
   const asks = new Map<string, FieldAsk>();
   for (const it of items) {
     for (const k of neededFor(ctx, it, store)) if (store.per_sku[it.key]?.[k] === undefined && store.common[k] === undefined) asks.set(k, { name: k, schema: ts.props[k] ?? {} });
@@ -308,12 +346,15 @@ async function completeItems(ctx: Ctx, items: Item[], refill: Record<string, Rec
   if (asks.size) {
     const variants = (p.variants ?? []).map((v) => ({ sku: optionsKey(v.options), options: v.options }));
     const got = await aiAmazonFields({ productType, facts: factsOf(p), fields: [...asks.values()], variants });
-    Object.assign(store.common, got.common);
-    for (const [k, m] of Object.entries(got.per_sku ?? {})) store.per_sku[k] = { ...store.per_sku[k], ...m };
+    // Only what was asked is taken, and typed details always win.
+    for (const [k, v] of Object.entries(got.common ?? {})) if (asks.has(k)) store.common[k] = v;
+    for (const [key, m] of Object.entries(got.per_sku ?? {})) for (const [k, v] of Object.entries(m ?? {})) if (asks.has(k)) (store.per_sku[key] ??= {})[k] = v;
+    for (const [k, v] of typed) store.common[k] = [{ value: castValue(v, ts.props[k]) }];
     saveFill(p.productId, productType, store);
   }
   for (const it of items) {
-    for (const k of new Set([...neededFor(ctx, it, store), ...Object.keys(refill[it.key] ?? {}), ...also])) {
+    const typedKeys = typed.map(([k]) => k).filter((k) => !MANAGED.has(k) && !(it.parent && OFFER_ONLY.has(k)));
+    for (const k of new Set([...neededFor(ctx, it, store), ...Object.keys(refill[it.key] ?? {}), ...also, ...typedKeys])) {
       const val = store.per_sku[it.key]?.[k] ?? store.common[k];
       if (val !== undefined && val !== null) it.attrs[k] = stamp(val, ts.props[k], mk);
     }
