@@ -120,14 +120,17 @@ const seller = (accountId: number) => {
 
 type Issue = { code: string; message: string; severity: "ERROR" | "WARNING" | "INFO"; attributeNames?: string[] };
 
-export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
+type Market = (typeof AMAZON_MARKETS)[number];
+
+/** Amazon's product type for this product (from its ListFlow category, else the AI's suggestion). */
+const productTypeOf = (p: PublishInput) =>
+  String(p.category?.marketplace || p.listing.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
+
+/** The text, brand and detail attributes every listing shares (parent, child or single item). */
+function textAttrs(p: PublishInput, mk: Market) {
   const l = p.listing;
-  const mk = market(p.accountId);
   const mp = mk.id;
   const lang = mk.lang;
-  const productType = String(p.category?.marketplace || l.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
-  if (p.price == null) throw new Error("Set a selling price first.");
-  const master = p.master ?? {};
   const v = (value: unknown) => [{ value, language_tag: lang, marketplace_id: mp }];
   const attrs: Record<string, unknown> = {
     item_name: v(String(l.title).slice(0, 200)),
@@ -136,34 +139,184 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
     product_description: v(String(l.description ?? "")),
     generic_keyword: v(String(l.search_terms ?? "")),
     condition_type: [{ value: /used/i.test(String(p.extra.Condition)) ? "used_good" : "new_new", marketplace_id: mp }],
-    purchasable_offer: [{ currency: mk.currency, marketplace_id: mp, our_price: [{ schedule: [{ value_with_tax: p.price }] }] }],
-    // FBA: Amazon holds and counts the stock; merchant-fulfilled: we send the count.
-    fulfillment_availability: [p.extra.Fulfilment === "FBA" ? { fulfillment_channel_code: "AMAZON_EU" } : { fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, p.quantity) }],
     ...(p.extra.Manufacturer ? { manufacturer: v(String(p.extra.Manufacturer)) } : {}),
-    // A real barcode typed on the product is sent; otherwise the brand's GTIN exemption is used.
-    ...(realEan(p.ean ?? (master.gtin as string | null))
-      ? { externally_assigned_product_identifier: [{ type: "ean", value: String(p.ean ?? master.gtin).replace(/\s/g, ""), marketplace_id: mp }] }
-      : { supplier_declared_has_product_identifier_exemption: [{ value: true, marketplace_id: mp }] }),
-    ...(p.imageUrls[0] ? { main_product_image_locator: [{ media_location: p.imageUrls[0], marketplace_id: mp }] } : {}),
   };
-  p.imageUrls.slice(1, 9).forEach((u, i) => (attrs[`other_product_image_locator_${i + 1}`] = [{ media_location: u, marketplace_id: mp }]));
   for (const a of (l.attributes as { name: string; value: string }[]) ?? []) {
     const key = a.name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
     if (["color", "colour"].includes(key)) attrs.color = v(a.value);
     else if (key === "material") attrs.material = v(a.value);
     else if (key === "size") attrs.size = v(a.value);
   }
+  return attrs;
+}
 
+/** Price, stock, barcode and photos: what makes one buyable item. */
+function offerAttrs(p: PublishInput, mk: Market, it: { price: number; quantity: number; ean: string | null | undefined; images: string[] }) {
+  const mp = mk.id;
+  const attrs: Record<string, unknown> = {
+    purchasable_offer: [{ currency: mk.currency, marketplace_id: mp, our_price: [{ schedule: [{ value_with_tax: it.price }] }] }],
+    // FBA: Amazon holds and counts the stock; merchant-fulfilled: we send the count.
+    fulfillment_availability: [p.extra.Fulfilment === "FBA" ? { fulfillment_channel_code: "AMAZON_EU" } : { fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, it.quantity) }],
+    // A real barcode typed on the product is sent; otherwise the brand's GTIN exemption is used.
+    ...(realEan(it.ean)
+      ? { externally_assigned_product_identifier: [{ type: "ean", value: String(it.ean).replace(/\s/g, ""), marketplace_id: mp }] }
+      : { supplier_declared_has_product_identifier_exemption: [{ value: true, marketplace_id: mp }] }),
+  };
+  Object.assign(attrs, imageAttrs(it.images, mp));
+  return attrs;
+}
+
+function imageAttrs(urls: string[], mp: string) {
+  const attrs: Record<string, unknown> = {};
+  if (urls[0]) attrs.main_product_image_locator = [{ media_location: urls[0], marketplace_id: mp }];
+  urls.slice(1, 9).forEach((u, i) => (attrs[`other_product_image_locator_${i + 1}`] = [{ media_location: u, marketplace_id: mp }]));
+  return attrs;
+}
+
+async function putItem(accountId: number, sku: string, mk: Market, productType: string, attributes: Record<string, unknown>) {
   const r = await call<{ status: string; submissionId: string; issues?: Issue[] }>(
-    p.accountId,
-    `/listings/2021-08-01/items/${seller(p.accountId)}/${encodeURIComponent(p.sku)}?marketplaceIds=${mp}&issueLocale=${lang}`,
-    { method: "PUT", json: { productType, requirements: "LISTING", attributes: attrs } },
+    accountId,
+    `/listings/2021-08-01/items/${seller(accountId)}/${encodeURIComponent(sku)}?marketplaceIds=${mk.id}&issueLocale=${mk.lang}`,
+    { method: "PUT", json: { productType, requirements: "LISTING", attributes } },
   );
   const errors = (r.issues ?? []).filter((i) => i.severity === "ERROR");
-  if (r.status !== "ACCEPTED" || errors.length) {
-    throw new Error(`Amazon needs changes: ${errors.map((e) => e.message).join("; ") || r.status}`);
+  if (r.status !== "ACCEPTED" || errors.length) throw new Error(errors.map((e) => e.message).join("; ") || r.status);
+  return r.submissionId;
+}
+
+export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
+  if (p.variants?.length) return amazonPublishFamily(p);
+  const mk = market(p.accountId);
+  const productType = productTypeOf(p);
+  if (p.price == null) throw new Error("Set a selling price first.");
+  const attrs = {
+    ...textAttrs(p, mk),
+    ...offerAttrs(p, mk, { price: p.price, quantity: p.quantity, ean: p.ean ?? (p.master?.gtin as string | null | undefined), images: p.imageUrls }),
+  };
+  let submissionId: string;
+  try {
+    submissionId = await putItem(p.accountId, p.sku, mk, productType, attrs);
+  } catch (e) {
+    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e}`);
   }
-  return { externalId: r.submissionId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`, offerId: productType };
+  return { externalId: submissionId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`, offerId: productType };
+}
+
+// ---------- Variations (parent and child items) ----------
+
+/** Amazon's name for each kind of variation ListFlow uses. */
+const DIMENSION: Record<string, string> = {
+  size: "SIZE", colour: "COLOR", color: "COLOR", style: "STYLE", material: "MATERIAL", pattern: "PATTERN", flavour: "FLAVOR", flavor: "FLAVOR",
+  scent: "SCENT", pack: "ITEM_PACKAGE_QUANTITY", pack_size: "ITEM_PACKAGE_QUANTITY", quantity: "ITEM_PACKAGE_QUANTITY", number_of_items: "NUMBER_OF_ITEMS",
+  capacity: "CAPACITY", length: "LENGTH", width: "WIDTH", wattage: "WATTAGE", shape: "SHAPE", model: "MODEL",
+};
+const dimOf = (name: string) => {
+  const k = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_");
+  return DIMENSION[k] ?? k.toUpperCase();
+};
+/** The attribute that carries one variation value on the item (e.g. Size → size, Colour → color). */
+const ATTR_FOR: Record<string, string> = { SIZE: "size", COLOR: "color", STYLE: "style", MATERIAL: "material", PATTERN: "pattern", FLAVOR: "flavor", SCENT: "scent", ITEM_PACKAGE_QUANTITY: "item_package_quantity", NUMBER_OF_ITEMS: "number_of_items" };
+const NUMERIC = new Set(["ITEM_PACKAGE_QUANTITY", "NUMBER_OF_ITEMS"]);
+const norm = (t: string) => t.toUpperCase().replace(/_NAME\b/g, "").replace(/COLOUR/g, "COLOR");
+
+const themeCache = new Map<string, { at: number; themes: string[] }>();
+
+/** The variation themes Amazon allows for a product type (from its listing schema), cached for a day. */
+async function allowedThemes(accountId: number, mk: Market, productType: string): Promise<string[]> {
+  const key = `${mk.id}:${productType}`;
+  const hit = themeCache.get(key);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.themes;
+  let themes: string[] = [];
+  try {
+    const d = await call<{ schema?: { link?: { resource?: string } } }>(
+      accountId,
+      `/definitions/2020-09-01/productTypes/${encodeURIComponent(productType)}?marketplaceIds=${mk.id}&requirements=LISTING&locale=${mk.lang}`,
+    );
+    const link = d.schema?.link?.resource;
+    if (link) {
+      const schema = await api<{ properties?: Record<string, { items?: { properties?: { name?: { enum?: string[] } } } }> }>(link);
+      themes = schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [];
+    }
+  } catch {
+    // No schema (or no access to it): fall back to the usual theme names below.
+  }
+  themeCache.set(key, { at: Date.now(), themes });
+  return themes;
+}
+
+/** Picks the allowed theme whose parts match the product's variation names (Size and Colour → SIZE/COLOR). */
+export function pickTheme(dims: string[], allowed: string[]): string | null {
+  const want = [...new Set(dims)].sort().join("|");
+  const exact = allowed.find((t) => [...new Set(norm(t).split("/"))].sort().join("|") === want);
+  if (exact) return exact;
+  if (allowed.length) return null;
+  // No schema to check against: Amazon's common names.
+  const order = ["SIZE", "COLOR"];
+  return [...dims].sort((a, b) => (order.indexOf(a) + 1 || 9) - (order.indexOf(b) + 1 || 9)).join("/");
+}
+
+async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
+  const mk = market(p.accountId);
+  const mp = mk.id;
+  const productType = productTypeOf(p);
+  const variants = p.variants!;
+  const names = [...new Set(variants.flatMap((x) => Object.keys(x.options)))];
+  const dims = names.map(dimOf);
+  const allowed = await allowedThemes(p.accountId, mk, productType);
+  const theme = pickTheme(dims, allowed);
+  if (!theme) {
+    throw new Error(
+      `Amazon's ${productType} category does not allow variations by ${names.join(" and ")}. It allows: ${allowed.join(", ") || "none"}. Change the variation names or the Amazon category.`,
+    );
+  }
+  for (const x of variants) if (x.price == null && p.price == null) throw new Error(`Set a price for variation ${x.sku}.`);
+
+  const base = textAttrs(p, mk);
+  const themeAttr = { variation_theme: [{ name: theme }] };
+  const parentSku = p.sku;
+  const problems: string[] = [];
+
+  // 1. The parent: holds the title, text and photos; it is never bought itself, so no price, stock or barcode.
+  let parentId = "";
+  try {
+    parentId = await putItem(p.accountId, parentSku, mk, productType, {
+      ...base,
+      ...imageAttrs(p.imageUrls, mp),
+      ...themeAttr,
+      parentage_level: [{ value: "parent", marketplace_id: mp }],
+    });
+  } catch (e) {
+    throw new Error(`Amazon needs changes on the main (parent) listing: ${e instanceof Error ? e.message : e}`);
+  }
+
+  // 2. One child per variation, linked to the parent, with its own price, stock, barcode and colour photos.
+  for (const x of variants) {
+    const own: Record<string, unknown> = {};
+    for (const [n, val] of Object.entries(x.options)) {
+      const d = dimOf(n);
+      const attr = ATTR_FOR[d] ?? n.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      own[attr] = NUMERIC.has(d) ? [{ value: Number(val) || val, marketplace_id: mp }] : [{ value: val, language_tag: mk.lang, marketplace_id: mp }];
+    }
+    const label = Object.values(x.options).filter(Boolean).join(", ");
+    const title = `${String(p.listing.title)}${label ? ` (${label})` : ""}`.slice(0, 200);
+    try {
+      await putItem(p.accountId, x.sku, mk, productType, {
+        ...base,
+        item_name: [{ value: title, language_tag: mk.lang, marketplace_id: mp }],
+        ...own,
+        ...offerAttrs(p, mk, { price: (x.price ?? p.price)!, quantity: x.quantity, ean: x.ean, images: x.imageUrls?.length ? x.imageUrls : x.imageUrl ? [x.imageUrl, ...p.imageUrls] : p.imageUrls }),
+        ...themeAttr,
+        parentage_level: [{ value: "child", marketplace_id: mp }],
+        child_parent_sku_relationship: [{ child_relationship_type: "variation", parent_sku: parentSku, marketplace_id: mp }],
+      });
+    } catch (e) {
+      problems.push(`${x.sku}${label ? ` (${label})` : ""}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  if (problems.length) {
+    throw new Error(`Amazon took the main listing but ${problems.length} of ${variants.length} variations need changes. ${problems.join(" | ")}`.slice(0, 1500));
+  }
+  return { externalId: parentId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(parentSku)}`, offerId: productType };
 }
 
 // ---------- Stock ----------
