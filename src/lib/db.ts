@@ -557,6 +557,16 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE products ADD COLUMN colour_photos TEXT;`,
   // Amazon's required details for the product's Amazon category, filled once (from the product's facts, else by the AI) and reused: {"SHIRT": {"common": {...}, "per_sku": {...}}}.
   `ALTER TABLE products ADD COLUMN amazon_attrs TEXT;`,
+  // Details each marketplace category requires, typed on Add product ({"amazon": {"fabric_type": "Cotton"}}),
+  // and the last values typed for each marketplace category, offered again until changed.
+  `ALTER TABLE products ADD COLUMN channel_fields TEXT;
+   CREATE TABLE channel_field_defaults (
+     channel TEXT NOT NULL,
+     category TEXT NOT NULL,
+     field TEXT NOT NULL,
+     value TEXT NOT NULL,
+     PRIMARY KEY (channel, category, field)
+   );`,
 ];
 
 function migrate(db: Database.Database) {
@@ -631,6 +641,7 @@ export type ProductRow = {
   channel_only: string | null;
   colour_photos?: string | null;
   amazon_attrs?: string | null;
+  channel_fields?: string | null;
   parent_id: number | null;
   variant: string | null;
   source_url: string | null;

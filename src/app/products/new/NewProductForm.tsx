@@ -15,6 +15,7 @@ import type { ProductDefaults } from "@/lib/settings";
 import { saveProductDefaultsAction } from "@/app/workflow-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { RequiredFields, type ReqAccount } from "./RequiredFields";
+import { ChannelFields } from "@/components/ChannelFields";
 import { VariationBuilder } from "./VariationBuilder";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
 import type { PostageTable } from "@/lib/profitCalc";
@@ -240,6 +241,12 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
         <div data-field="accounts"><AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} /></div>
+      </div>
+
+      <div className="card stack">
+        <h2 style={{ marginTop: 0 }}>5. Marketplace required details</h2>
+        <p className="hint" style={{ margin: 0 }}>What each marketplace requires for this category, e.g. Amazon&apos;s Fabric Type and Country of Origin. Your last values for the category are filled in; change them when they differ.</p>
+        <ChannelFields mode="new" form="form.add-product" />
       </div>
 
       <RequiredFields form="form.add-product" accounts={reqAccounts} />

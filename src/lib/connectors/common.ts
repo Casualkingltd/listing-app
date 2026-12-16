@@ -88,6 +88,8 @@ export type PublishInput = {
   variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; /** This variation's shipping weight in grams (its own, else the product's). */ weightG?: number | null; imageUrl?: string | null; /** This variation's own photo first, then the product's general photos (infographics), never other colours' photos. */ imageUrls?: string[] }[];
   /** Product basics (material, country of origin, care...), with Settings → Product defaults for any left empty. */
   basics?: { material?: string; origin?: string; care?: string; target?: string; features?: string; size?: unknown } | null;
+  /** Required marketplace details typed on Add product: {amazon: {fabric_type: "Cotton"}, ebay: {Department: "Men"}, tiktok: {"100392": "1000059"}}. */
+  channelFields?: Record<string, Record<string, string>>;
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
   /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */
@@ -115,3 +117,18 @@ export function carrierFor(channel: "ebay" | "etsy" | "amazon" | "tiktok", carri
   for (const [k, v] of Object.entries(table[channel])) if (c.includes(k)) return v;
   return carrier || "Other";
 }
+
+/** One detail a marketplace category requires, for the Add product page. */
+export type ChannelField = {
+  key: string;
+  label: string;
+  hint?: string;
+  /** Values the marketplace allows (value sent, label shown). */
+  options?: { value: string; label: string }[];
+  /** Options are suggestions: any text is allowed. */
+  free?: boolean;
+  /** Comes from the variations (size, colour...): needed only for a product without them. */
+  byVariation?: boolean;
+  /** Not typed here: ListFlow fills it (from the variations or the AI). */
+  auto?: string;
+};

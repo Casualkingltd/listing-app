@@ -21,6 +21,7 @@ import { MARKETPLACES } from "@/lib/channels";
 import { passwordProblem, resetTotp, secUser, setPassword } from "@/lib/security";
 import { describeForAi, listCustomChannels, readPromptChoice, type PromptChoice } from "@/lib/prompts";
 import { createVariantRows, createVariants, listVariants, variantLabel, variantSummary } from "@/lib/variants";
+import { saveChannelFields } from "@/lib/channelFields";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { defaultsForAi } from "@/lib/listingDefaults";
@@ -190,6 +191,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   setSetting("pd_photo_mode", f.get("photo_mode") === "original" ? "original" : "auto");
   db().prepare(`UPDATE products SET basics = ?, package = ?, photo_drafts = ?, weight_g = COALESCE(?, weight_g) WHERE id = ?`).run(
     Object.keys(basics).length ? JSON.stringify(basics) : null, pkg ? JSON.stringify(pkg) : null, drafts ? JSON.stringify(drafts) : null, weightG, id);
+  saveChannelFields(id, f);
   if (varRows.length) {
     try {
       createVariantRows(id, varRows, moveStock, user.id);

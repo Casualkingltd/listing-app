@@ -10,6 +10,7 @@ import { ensureTitleVariants } from "../titleVariants";
 import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings, productDefaults } from "../settings";
 import { parseJson, type Basics } from "../basics";
+import { productChannelFields } from "../channelFields";
 import { categoryForPublish } from "../categories";
 import { log, appUrl, type PublishInput, type PublishResult } from "./common";
 import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
@@ -108,6 +109,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     packageCm: packageCm(p.package),
     ean: p.ean ?? null,
     basics: basicsWithDefaults(p.basics),
+    channelFields: productChannelFields(p.channel_fields),
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
       sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
