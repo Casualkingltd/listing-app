@@ -78,6 +78,7 @@ tbody tr:hover td { background: #fcfcfd; }
 .badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: #f2f4f7; color: #344054; border: 1px solid #eaecf0; }
 .badge.approved, .badge.listed { background: #ecfdf3; color: var(--ok); border-color: #abefc6; }
 .badge.error { background: #fef3f2; color: var(--bad); border-color: #fecdca; }
+.badge.publishing { background: #eff8ff; color: #175cd3; border-color: #b2ddff; }
 .error { color: var(--bad); }
 .warn { background: #fffaeb; border: 1px solid #fedf89; color: #7a2e0e; border-radius: 8px; padding: 10px 14px; }
 .counter { font-weight: 400; font-size: 12px; color: var(--muted); }
