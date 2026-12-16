@@ -111,9 +111,9 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
 
   return (
     <div className="stack">
-      <div className="row" style={{ alignItems: "center", gap: 14 }}>
+      <div className="row" style={{ alignItems: "center", gap: 14, flexWrap: "nowrap" }}>
         {box("*", allSame ? mainOf(rows[0]?.key) : undefined, true)}
-        <div className="stack" style={{ gap: 4 }}>
+        <div className="stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
           <strong>Main image for every channel</strong>
           <span className="hint">Drag any photo from above onto this box to use it as the first photo everywhere. To use a different one on one channel, drag it onto that channel&apos;s box below.</span>
           <span className={status.startsWith("Could not") || status.startsWith("Drag") ? "error" : "ok"} style={{ minHeight: 20 }}>
