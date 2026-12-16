@@ -127,12 +127,23 @@ export async function tiktokPublish(p: PublishInput): Promise<PublishResult> {
   const images = [];
   for (const u of p.imageUrls.slice(0, 9)) images.push(await uploadImage(p.accountId, u));
   const desc = String(l.description ?? "").split(/\n+/).filter(Boolean).map((x) => `<p>${x.replace(/[<>&]/g, "")}</p>`).join("");
+  // TikTok shows one photo per colour (sku_img on the first sales attribute): the colour goes first.
+  const skuImgs = new Map<string, { uri: string }>();
+  for (const v of p.variants ?? []) {
+    if (v.imageUrl && !skuImgs.has(v.imageUrl)) skuImgs.set(v.imageUrl, await uploadImage(p.accountId, v.imageUrl));
+  }
   const skus = p.variants?.length
     ? p.variants.map((v) => ({
         seller_sku: v.sku,
         price: { amount: (v.price ?? p.price!).toFixed(2), currency: "GBP" },
         inventory: [{ warehouse_id: wh, quantity: Math.max(0, v.quantity) }],
-        sales_attributes: Object.entries(v.options).map(([name, value_name]) => ({ name, value_name })),
+        sales_attributes: Object.entries(v.options)
+          .sort(([a], [b]) => Number(/colou?r/i.test(b)) - Number(/colou?r/i.test(a)))
+          .map(([name, value_name], i) => ({
+            name,
+            value_name,
+            ...(i === 0 && /colou?r/i.test(name) && v.imageUrl && skuImgs.has(v.imageUrl) ? { sku_img: skuImgs.get(v.imageUrl) } : {}),
+          })),
       }))
     : [{ seller_sku: p.sku, price: { amount: p.price.toFixed(2), currency: "GBP" }, inventory: [{ warehouse_id: wh, quantity: Math.max(0, p.quantity) }] }];
   const body = {

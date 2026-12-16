@@ -63,6 +63,14 @@ export async function publishTarget(productId: number, accountId: number): Promi
   const accSettings = getAccountSettings(a.id);
   // A listing keeps the SKU prefix it was first published with; new listings use the account's current one.
   const prefix = t?.status === "listed" && t.sku_prefix != null ? t.sku_prefix : accSettings.sku_prefix ?? "";
+  // Photos picked for a variation (e.g. the black joggers) belong to that colour only. Each variation
+  // shows its own photo first, then only the general photos (infographics, size guide, all-colour shots).
+  const channelKey = listingKeyFor(a.channel);
+  const channelImgs = imagesForChannel(p, channelKey);
+  const colourImgs = new Set(kids.map((k) => k.image).filter((i): i is string => !!i));
+  const general = channelImgs.filter((n) => !colourImgs.has(n));
+  const urlOf = (n: string) => `${base}/files/${channelKey}/${n}`;
+  const variantImages = (img: string | null | undefined) => (img ? [img, ...general] : channelImgs).map(urlOf);
   const input: PublishInput = {
     accountId: a.id,
     productId: p.id,
@@ -81,7 +89,8 @@ export async function publishTarget(productId: number, accountId: number): Promi
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
       sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null,
-      imageUrl: k.image ? `${base}/files/${listingKeyFor(a.channel)}/${k.image}` : null,
+      imageUrl: k.image ? urlOf(k.image) : null,
+      imageUrls: variantImages(k.image),
     })),
   };
   try {

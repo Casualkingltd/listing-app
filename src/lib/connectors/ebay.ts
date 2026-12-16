@@ -231,7 +231,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
         product: {
           title,
           description,
-          imageUrls: v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)].slice(0, 24) : p.imageUrls.slice(0, 24),
+          imageUrls: (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)] : p.imageUrls).slice(0, 24),
           aspects: { ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) },
           ean: [eanFor(v.ean ?? p.ean, null)],
         },
