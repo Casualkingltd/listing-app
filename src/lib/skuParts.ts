@@ -156,3 +156,14 @@ export function variantSkus(base: string, list: Record<string, string>[], names:
 
 /** The options other than colour (the size): one size weighs the same in every colour. */
 export const sizeKey = (o: Record<string, string>) => JSON.stringify(Object.entries(o).filter(([k]) => !/colou?r/i.test(k)).map(([k, v]) => [k.toLowerCase(), v.trim().toLowerCase()]).sort());
+
+/**
+ * Weights that grow with the size: the first size keeps `base`, each bigger size weighs `pct`% more than the
+ * one before (S 200 g, +10%: M 220 g, L 242 g). Sizes go in the order they appear; every colour of a size gets
+ * the same weight. Returns one weight (grams, as text) per item.
+ */
+export function stepWeights(options: Record<string, string>[], base: number, pct: number): string[] {
+  const order: string[] = [];
+  for (const o of options) if (!order.includes(sizeKey(o))) order.push(sizeKey(o));
+  return options.map((o) => String(Math.round(base * Math.pow(1 + pct / 100, order.indexOf(sizeKey(o))))));
+}

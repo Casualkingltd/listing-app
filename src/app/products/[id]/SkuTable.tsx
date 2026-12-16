@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { saveSkuTableAction } from "@/app/product-actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { SKU_MAX, sizeKey, variantSku } from "@/lib/skuParts";
+import { SKU_MAX, sizeKey, stepWeights, variantSku } from "@/lib/skuParts";
 import { useRef } from "react";
 
 // One table for SKU, EAN, photo, stock and price: the numbers here go to every channel
@@ -57,7 +57,7 @@ export function SkuTable({
   const [rows, setRows] = useState(initial);
   const [deleted, setDeleted] = useState<number[]>([]);
   const [sel, setSel] = useState<Set<number>>(new Set());
-  const [dialog, setDialog] = useState<null | "price" | "qty" | "sku" | "ean">(null);
+  const [dialog, setDialog] = useState<null | "price" | "qty" | "sku" | "ean" | "weight">(null);
   const [value, setValue] = useState("");
   const [note, setNote] = useState("");
   const [ends99, setEnds99] = useState(false);
@@ -118,6 +118,19 @@ export function SkuTable({
       setRows((rs) => rs.map((r) => (t.has(r.id) ? { ...r, sku: skuFor(v, r) } : r)));
       if (!hasVariants) setMainSku(v);
       setNote("");
+    } else if (dialog === "weight") {
+      // "250" sets the weight; "+10%" keeps the first size and makes each bigger size 10% heavier than the one before.
+      const step = v.replace(/\s/g, "").match(/^\+(\d+(?:\.\d+)?)%$/);
+      if (step) {
+        const list = shown.filter((r) => t.has(r.id));
+        const base = Number(list[0]?.weight);
+        if (!(base > 0)) return setNote("Type the first size's weight first, then +10%.");
+        const w = stepWeights(list.map((r) => r.options), base, Number(step[1]));
+        const byId = new Map(list.map((r, i) => [r.id, w[i]]));
+        setRows((rs) => rs.map((r) => (byId.has(r.id) ? { ...r, weight: byId.get(r.id)! } : r)));
+      } else if (/^\d+(\.\d+)?$/.test(v)) setRows((rs) => rs.map((r) => (t.has(r.id) ? { ...r, weight: v } : r)));
+      else return setNote("Type a weight in grams like 250, or +10% to make each bigger size 10% heavier.");
+      setNote("");
     } else if (dialog === "ean") {
       setRows((rs) => rs.map((r) => (t.has(r.id) ? { ...r, ean: v } : r)));
       setNote("");
@@ -148,7 +161,7 @@ export function SkuTable({
     return JSON.stringify(out);
   }, [shown, hasVariants, main.id, mainSku, mainEan]);
 
-  const label = { price: "Enter price", qty: "Enter quantity", sku: "Enter SKU", ean: "Enter EAN" } as const;
+  const label = { price: "Enter price", qty: "Enter quantity", sku: "Enter SKU", ean: "Enter EAN", weight: "Enter weight (g)" } as const;
 
   return (
     <form action={saveSkuTableAction} className="stack">
@@ -180,6 +193,7 @@ export function SkuTable({
         <button type="button" className="secondary" onClick={() => { setDialog("qty"); setValue(""); setNote(""); }}>Enter quantity</button>
         <button type="button" className="secondary" onClick={() => { setDialog("sku"); setValue(mainSku); setNote(""); }}>Enter SKU</button>
         <button type="button" className="secondary" onClick={() => { setDialog("ean"); setValue(eanDefault); setNote(""); }}>Enter EAN</button>
+        {hasVariants && <button type="button" className="secondary" onClick={() => { setDialog("weight"); setValue(""); setNote(""); }}>Enter weight</button>}
         {hasVariants && <button type="button" className="danger-outline" onClick={deleteSelected}>Delete</button>}
         <span className="hint">{sel.size ? `${sel.size} ticked` : "Nothing ticked: buttons change every row"}</span>
       </div>
@@ -189,7 +203,7 @@ export function SkuTable({
           <strong>{label[dialog]}</strong> <span className="hint">for {sel.size ? `${sel.size} ticked row(s)` : `all ${shown.length} row(s)`}</span>
           <div className="row">
             <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), apply())} list={dialog === "ean" ? "ean-options" : undefined}
-              placeholder={dialog === "price" ? "19.99  or  +10%  or  -5%  or  +2" : dialog === "qty" ? "e.g. 5" : dialog === "sku" ? "e.g. SW-Hoodie-BLK" : ""} style={{ maxWidth: 320 }} />
+              placeholder={dialog === "price" ? "19.99  or  +10%  or  -5%  or  +2" : dialog === "qty" ? "e.g. 5" : dialog === "sku" ? "e.g. SW-Hoodie-BLK" : dialog === "weight" ? "250  or  +10%" : ""} style={{ maxWidth: 320 }} />
             <button type="button" onClick={apply}>Apply</button>
             <button type="button" className="secondary" onClick={() => setDialog(null)}>Cancel</button>
           </div>
@@ -201,6 +215,7 @@ export function SkuTable({
               <span className="hint">A number sets the price. +10% or -5% changes it by a percentage, +2 or -1.50 adds or takes off pounds, and x1.2 multiplies.</span>
             </>
           )}
+          {dialog === "weight" && <span className="hint">A number sets the weight in grams. +10% keeps the first size&apos;s weight and makes each bigger size 10% heavier than the one before, the same for every colour.</span>}
           {dialog === "sku" && hasVariants && <span className="hint">Each row gets this, then its {optionNames.join(" and ").toLowerCase()}, e.g. {skuFor(value || mainSku, shown[0] ?? initial[0])}.</span>}
         </div>
       )}

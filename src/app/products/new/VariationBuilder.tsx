@@ -2,7 +2,7 @@
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
-import { shortSku, sizeKey, variantSkus } from "@/lib/skuParts";
+import { shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
@@ -41,6 +41,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
   const [bulkWeight, setBulkWeight] = useState("");
+  const [stepPct, setStepPct] = useState("");
   // Keep the table when leaving the page and coming back (cleared once the product is created).
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -258,6 +259,28 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
               <label style={{ flex: 1 }}>All weights (g)<input value={bulkWeight} onChange={(e) => setBulkWeight(e.target.value)} inputMode="decimal" placeholder={weightG ? `e.g. ${weightG}` : "e.g. 350"} /></label>
               <button type="button" className="secondary" onClick={() => /^\d+(\.\d+)?$/.test(bulkWeight) && setRows((rs) => rs.map((r) => ({ ...r, weight: bulkWeight, weightSet: true })))}>Apply</button>
             </div>
+          </div>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <label style={{ maxWidth: 260 }}>
+              Each bigger size weighs more by (%)
+              <input value={stepPct} onChange={(e) => setStepPct(e.target.value)} inputMode="decimal" placeholder="e.g. 10" />
+            </label>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                const pct = Number(stepPct.replace("%", ""));
+                const base = Number((rows[0]?.weight ?? "").trim() || weightG);
+                if (!Number.isFinite(pct) || !stepPct.trim()) return setMsg({ ok: false, text: "Type the percentage, e.g. 10." });
+                if (!(base > 0)) return setMsg({ ok: false, text: "Type the weight of the first size first." });
+                const w = stepWeights(rows.map((r) => r.options), base, pct);
+                setRows((rs) => rs.map((r, i) => ({ ...r, weight: w[i], weightSet: true })));
+                setMsg({ ok: true, text: `Weights set: the first size ${base} g, each bigger size ${pct}% more, the same for every colour.` });
+              }}
+            >
+              Apply
+            </button>
+            <span className="hint">Starts from the first size&apos;s weight. S 200 g with 10% gives M 220 g, L 242 g.</span>
           </div>
           <div className="table-scroll">
             <table className="sku-table">
