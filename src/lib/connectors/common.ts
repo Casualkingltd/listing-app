@@ -85,12 +85,19 @@ export type PublishInput = {
   /** Parcel size in cm, from the product's Shipping & compliance size. */
   packageCm?: { l: number; w: number; h: number } | null;
   /** Variations, when the product has them. */
-  variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; imageUrl?: string | null; /** This variation's own photo first, then the product's general photos (infographics), never other colours' photos. */ imageUrls?: string[] }[];
+  variants?: { sku: string; quantity: number; price: number | null; options: Record<string, string>; ean?: string | null; /** This variation's shipping weight in grams (its own, else the product's). */ weightG?: number | null; imageUrl?: string | null; /** This variation's own photo first, then the product's general photos (infographics), never other colours' photos. */ imageUrls?: string[] }[];
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
   /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */
   category?: { marketplace?: string; storePath?: string[]; shopSectionId?: string };
 };
+
+/** eBay's package weight and size for one inventory item: shipping compliance only, never shown in the listing text. */
+export function ebayPackage(weightG: number | null | undefined, cm: { l: number; w: number; h: number } | null | undefined) {
+  const w = weightG && weightG > 0 ? { weight: { value: Math.round(weightG), unit: "GRAM" } } : {};
+  const d = cm && cm.l > 0 && cm.w > 0 && cm.h > 0 ? { dimensions: { length: cm.l, width: cm.w, height: cm.h, unit: "CENTIMETER" } } : {};
+  return Object.keys(w).length || Object.keys(d).length ? { packageWeightAndSize: { ...d, ...w } } : {};
+}
 
 export type PublishResult = { externalId: string; offerId?: string; url?: string };
 

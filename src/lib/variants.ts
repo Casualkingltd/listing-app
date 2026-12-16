@@ -75,7 +75,7 @@ export function stockSignature(parentId: number) {
 /** Variations exactly as checked on Add product: options, SKU, supplier SKU, price and quantity per row. */
 export function createVariantRows(
   parentId: number,
-  rows: { options: Record<string, string>; supplier_sku: string; sku: string; cost?: string; price: string; qty: string; image?: string }[],
+  rows: { options: Record<string, string>; supplier_sku: string; sku: string; cost?: string; price: string; qty: string; image?: string; /** Shipping weight in grams; empty means the product's weight. */ weight?: string }[],
   moveStock: (id: number, change: number, reason: string, ref: string | null, user: number | null) => void,
   userId: number | null,
 ) {
@@ -95,9 +95,11 @@ export function createVariantRows(
     for (let i = 2; db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku); i++) sku = `${fitSku(want, SKU_MAX - String(i).length - 1)}-${i}`;
     const price = Number(String(r.price).replace(/[£,]/g, ""));
     const cost = Number(String(r.cost ?? "").replace(/[£,]/g, ""));
+    const w = Number(String(r.weight ?? "").replace(/[g,\s]/gi, ""));
+    const weightG = Number.isFinite(w) && w > 0 ? Math.round(w) : parent.weight_g;
     const id = Number(
       ins.run(sku, `${parent.title ?? parent.sku} (${variantLabel(opts)})`, parentId, JSON.stringify(opts), parent.supplier_id, r.supplier_sku.trim() || null,
-        String(r.cost ?? "").trim() && Number.isFinite(cost) ? Math.round(cost * 100) / 100 : parent.cost_price, r.price.trim() && Number.isFinite(price) ? Math.round(price * 100) / 100 : parent.sell_price, parent.stock_location, parent.weight_g, parent.created_by, parent.photo_mode).lastInsertRowid,
+        String(r.cost ?? "").trim() && Number.isFinite(cost) ? Math.round(cost * 100) / 100 : parent.cost_price, r.price.trim() && Number.isFinite(price) ? Math.round(price * 100) / 100 : parent.sell_price, parent.stock_location, weightG, parent.created_by, parent.photo_mode).lastInsertRowid,
     );
     // The colour's picture (a saved upload file name).
     const img = String(r.image ?? "").trim();

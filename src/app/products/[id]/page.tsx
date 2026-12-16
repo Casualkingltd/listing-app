@@ -133,7 +133,7 @@ export default async function ProductPage({
             approved={skuOk}
             hasVariants={variants.length > 0}
             main={{ id: p.id, sku: p.sku, ean: p.ean ?? "" }}
-            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(v.stock_qty), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options }))}
+            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(v.stock_qty), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options, weight: v.weight_g != null ? String(v.weight_g) : "" }))}
             optionNames={[...new Set(variants.flatMap((v) => Object.keys(v.options)))]}
             images={p.images}
             aiSku={aiSku}

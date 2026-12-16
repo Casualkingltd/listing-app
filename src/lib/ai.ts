@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { aiKey } from "./aiKey";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { GenerationSchema, type Generation } from "./channels";
+import { GenerationSchema, stripWeight, type Generation } from "./channels";
 import { imageForAi } from "./images";
 
 const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
@@ -20,7 +20,8 @@ Rules:
 - Respect every length limit given in the field descriptions. Count carefully.
 - The seller's notes and instructions win over the page text when they conflict.
 - Channel instructions apply only to that channel's listing. Category instructions apply to all of them. Where they conflict, the channel instructions win for that channel.
-- Never write shipping, postage or returns terms into a listing; those come from each account's own settings.`;
+- Never write shipping, postage or returns terms into a listing; those come from each account's own settings.
+- Never mention the weight of the item or its package anywhere: not in titles, summaries, key features, bullet points, descriptions, item specifics, attributes or specifications, even when the page, the photos or the seller's notes give it. Weight is used only for postage and shipping compliance, and is sent separately. Describing it as "lightweight" is fine.`;
 
 export type GenerateInput = {
   sku: string;
@@ -104,7 +105,7 @@ export async function generateListings(input: GenerateInput): Promise<Generation
       });
       checkStop(response.stop_reason);
       if (!response.parsed_output) throw new Error("The AI answer could not be read. Please try again.");
-      return response.parsed_output;
+      return stripWeight(response.parsed_output);
     } catch (err) {
       // The API compiles the output schema into a grammar and refuses when it is too large.
       // Then ask for the same JSON in plain text and check it ourselves with the same schema.
@@ -162,7 +163,7 @@ ${schema}`;
     const json = extractJson(text);
     if (json !== undefined) {
       const parsed = GenerationSchema.safeParse(json);
-      if (parsed.success) return parsed.data;
+      if (parsed.success) return stripWeight(parsed.data);
       lastProblem = parsed.error.issues
         .slice(0, 15)
         .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)

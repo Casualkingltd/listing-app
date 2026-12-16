@@ -97,7 +97,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   // Variations checked on the page (typed, or read by the AI) come with their own main SKU.
   const varRows = (() => {
     try {
-      return JSON.parse(str(f, "var_rows") || "[]") as { options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string }[];
+      return JSON.parse(str(f, "var_rows") || "[]") as { options: Record<string, string>; supplier_sku: string; sku: string; price: string; qty: string; weight?: string }[];
     } catch {
       return [];
     }
