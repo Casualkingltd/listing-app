@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { log } from "@/lib/connectors/common";
-import { clickDropFetchTracking, publishAll, publishTarget, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
+import { checkAmazonListing, clickDropFetchTracking, publishAll, publishTarget, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const enc = encodeURIComponent;
@@ -120,4 +120,22 @@ export async function clearAmazonDetailsAction(f: FormData) {
   const id = Number(f.get("product_id"));
   db().prepare(`UPDATE products SET amazon_attrs = NULL WHERE id = ?`).run(id);
   redirect(`/products/${id}?msg=${enc("Amazon details cleared. They are filled again on the next Publish.")}#where`);
+}
+
+/** Product page: what Amazon shows now for this listing and its variations. */
+export async function checkAmazonAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("product_id"));
+  const aid = Number(f.get("account_id"));
+  let msg: string;
+  let bad = "";
+  try {
+    msg = await checkAmazonListing(id, aid);
+    if (/Problems|Not on Amazon|Not linked|ERROR/i.test(msg)) bad = "&bad=1";
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    msg = `Could not check on Amazon: ${msgOf(e)}`;
+    bad = "&bad=1";
+  }
+  redirect(`/products/${id}?msg=${enc(msg.slice(0, 1800))}${bad}#where`);
 }

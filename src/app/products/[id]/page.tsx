@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getListings, getProduct, getTargets, imagesForChannel, listAccounts, listSuppliers } from "@/lib/products";
 import { isConnectable } from "@/lib/connectors";
-import { publishAllAction, publishOneAction } from "@/app/connector-actions";
+import { checkAmazonAction, publishAllAction, publishOneAction } from "@/app/connector-actions";
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
@@ -226,6 +226,13 @@ export default async function ProductPage({
                           <input type="hidden" name="product_id" value={p.id} />
                           <input type="hidden" name="account_id" value={a.id} />
                           <SubmitButton className="secondary" pending="Publishing...">{t.status === "listed" ? "Update" : "Publish"}</SubmitButton>
+                        </form>
+                      )}
+                      {a.channel === "amazon" && !!info?.connected && (t.status === "listed" || t.status === "error") && (
+                        <form action={checkAmazonAction} style={{ marginTop: 4 }}>
+                          <input type="hidden" name="product_id" value={p.id} />
+                          <input type="hidden" name="account_id" value={a.id} />
+                          <SubmitButton className="secondary" pending="Asking Amazon...">Check on Amazon</SubmitButton>
                         </form>
                       )}
                     </td>
@@ -724,6 +731,13 @@ export default async function ProductPage({
                           <input type="hidden" name="product_id" value={p.id} />
                           <input type="hidden" name="account_id" value={a.id} />
                           <SubmitButton className="secondary" pending="Publishing...">{t.status === "listed" ? "Update" : "Publish"}</SubmitButton>
+                        </form>
+                      )}
+                      {a.channel === "amazon" && !!info?.connected && (t.status === "listed" || t.status === "error") && (
+                        <form action={checkAmazonAction} style={{ marginTop: 4 }}>
+                          <input type="hidden" name="product_id" value={p.id} />
+                          <input type="hidden" name="account_id" value={a.id} />
+                          <SubmitButton className="secondary" pending="Asking Amazon...">Check on Amazon</SubmitButton>
                         </form>
                       )}
                     </td>
