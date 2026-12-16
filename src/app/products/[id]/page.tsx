@@ -20,12 +20,13 @@ import { chartsForPicker, parseChart } from "@/lib/sizeCharts";
 import { roomForPicker } from "@/lib/photoRoom";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
-import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction, setChannelMainAction } from "@/app/product-actions";
+import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction } from "@/app/product-actions";
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
 import { ProductTabs } from "./ProductTabs";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
+import { MainPhotoPicker } from "./MainPhotoPicker";
 import { listingKeyFor } from "@/lib/channels";
 import { shopCode, uniqueSku, withCode } from "@/lib/skus";
 
@@ -373,29 +374,14 @@ export default async function ProductPage({
                 <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
               </form>
             </div>
-            <form action={setChannelMainAction} className="stack">
-            <input type="hidden" name="id" value={p.id} />
-            {photoRows.map((c) => (
-              <div key={c.key} className="row" style={{ marginBottom: 8 }}>
-                <span style={{ width: 150, fontWeight: 600 }}>{c.label}</span>
-                <select name={`main_${c.key}`} defaultValue={mains[c.key] ?? ""} style={{ width: 150 }} title="Main photo for this channel">
-                  <option value="">Main: photo 1</option>
-                  {p.images.map((img, i) => <option key={img} value={img}>Main: photo {i + 1}</option>)}
-                </select>
-                <div className="photos">
-                  {imagesForChannel(p, c.key).map((img) => (
-                    <a key={img} href={`/files/${c.key}/${img}`} target="_blank" download={`${p.sku}-${c.key}-${p.images.indexOf(img) + 1}.jpg`}>
-                      <img src={`/files/${c.key}/${img}?m=${p.photo_mode}`} alt="" loading="lazy" style={{ width: 80, height: 80, objectFit: "contain", background: "#fff" }} />
-                    </a>
-                  ))}
-                </div>
-              </div>
-            ))}
-            <div className="row">
-              <SubmitButton className="secondary" pending="Saving">Save main photos</SubmitButton>
-              <span className="hint">Choose the first (main) photo per channel, e.g. a hero image for eBay and a white-background photo for Amazon. Click a photo to download it.</span>
-            </div>
-            </form>
+            <MainPhotoPicker
+              productId={p.id}
+              sku={p.sku}
+              images={p.images}
+              mode={p.photo_mode}
+              mains={mains}
+              rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
+            />
           </>
         )}
       </div>
@@ -539,29 +525,14 @@ export default async function ProductPage({
                 <SubmitButton className="secondary" pending="Saving">Save</SubmitButton>
               </form>
             </div>
-            <form action={setChannelMainAction} className="stack">
-            <input type="hidden" name="id" value={p.id} />
-            {photoRows.map((c) => (
-              <div key={c.key} className="row" style={{ marginBottom: 8 }}>
-                <span style={{ width: 150, fontWeight: 600 }}>{c.label}</span>
-                <select name={`main_${c.key}`} defaultValue={mains[c.key] ?? ""} style={{ width: 150 }} title="Main photo for this channel">
-                  <option value="">Main: photo 1</option>
-                  {p.images.map((img, i) => <option key={img} value={img}>Main: photo {i + 1}</option>)}
-                </select>
-                <div className="photos">
-                  {imagesForChannel(p, c.key).map((img) => (
-                    <a key={img} href={`/files/${c.key}/${img}`} target="_blank" download={`${p.sku}-${c.key}-${p.images.indexOf(img) + 1}.jpg`}>
-                      <img src={`/files/${c.key}/${img}?m=${p.photo_mode}`} alt="" loading="lazy" style={{ width: 80, height: 80, objectFit: "contain", background: "#fff" }} />
-                    </a>
-                  ))}
-                </div>
-              </div>
-            ))}
-            <div className="row">
-              <SubmitButton className="secondary" pending="Saving">Save main photos</SubmitButton>
-              <span className="hint">Choose the first (main) photo per channel, e.g. a hero image for eBay and a white-background photo for Amazon. Click a photo to download it.</span>
-            </div>
-            </form>
+            <MainPhotoPicker
+              productId={p.id}
+              sku={p.sku}
+              images={p.images}
+              mode={p.photo_mode}
+              mains={mains}
+              rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
+            />
           </>
         )}
       </div>
