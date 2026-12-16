@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { getSettings } from "../settings";
+import { toAccepted } from "../valueMatch";
 import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -199,7 +200,17 @@ async function locationKey(accountId: number, extra: Record<string, string | num
 }
 
 export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
-  if (p.variants?.length) return ebayPublishGroup(p);
+  if (p.variants?.length) {
+    try {
+      return await ebayPublishGroup(p);
+    } catch (e) {
+      // eBay now takes only its own values for a detail (error 25129): remember that, match the values, and try once more.
+      const m = e instanceof Error ? e.message : "";
+      const cat = await categoryId(p.accountId, p.listing, p.extra, p.category?.marketplace).catch(() => "");
+      if (cat && /25129/.test(m) && learnStrict(cat, m)) return ebayPublishGroup(p);
+      throw e;
+    }
+  }
   const l = p.listing;
   const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
   const aspects: Record<string, string[]> = {};
@@ -209,6 +220,9 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
   if (p.price == null) throw new Error("Set a selling price first.");
   if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
   const master = p.master ?? {};
+  const catId = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
+  const meta = await categoryAspects(p.accountId, catId).catch(() => [] as EbayAspect[]);
+  const fixedAspects = cleanAspects(await acceptedAspects(meta, catId, aspects));
 
   await call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(p.sku)}`, {
     method: "PUT",
@@ -219,7 +233,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
       product: {
         title: String(l.title).slice(0, 80),
         description: itemDescription(String(l.description_html ?? "")),
-        aspects: cleanAspects(aspects),
+        aspects: fixedAspects,
         imageUrls: p.imageUrls.slice(0, 24),
         ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
         ...(master.mpn ? { mpn: String(master.mpn) } : {}),
@@ -234,7 +248,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
     marketplaceId: MARKETPLACE,
     format: "FIXED_PRICE",
     availableQuantity: Math.max(0, p.quantity),
-    categoryId: await categoryId(p.accountId, l, p.extra, p.category?.marketplace),
+    categoryId: catId,
     ...storeCategory(p),
     listingDescription: String(l.description_html ?? ""),
     listingPolicies: {
@@ -302,17 +316,23 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const l = p.listing;
   const variants = p.variants!;
   if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
-  const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
+  // Sizes, colours and other details as eBay's category accepts them (XXL → 2XL, Age 5-6 → 5-6 Years).
+  const categoryIdValue = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
+  const meta = await categoryAspects(p.accountId, categoryIdValue).catch(() => [] as EbayAspect[]);
+  const ebayOpts = await acceptedOptions(meta, categoryIdValue, variants);
+  const names = [...new Set(ebayOpts.flatMap((o) => Object.keys(o)))];
+  const isOption = (k: string) => names.some((n) => sameName(n, k)) || Object.keys(variants[0]?.options ?? {}).some((n) => sameName(n, k));
   const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
   const aspects: Record<string, string[]> = {};
-  for (const s of specifics) if (s.name && s.value && !names.includes(s.name)) aspects[s.name] = [s.value];
+  for (const s of specifics) if (s.name && s.value && !isOption(s.name)) aspects[s.name] = [s.value];
   if (p.extra.Brand && !aspects.Brand) aspects.Brand = [String(p.extra.Brand)];
-  for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim() && !names.includes(k)) aspects[k] = [String(v).trim()];
+  for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim() && !isOption(k)) aspects[k] = [String(v).trim()];
+  const fixed = cleanAspects(await acceptedAspects(meta, categoryIdValue, aspects));
   const condition = conditionEnum(l.condition ?? p.extra.Condition);
   const title = String(l.title).slice(0, 80);
   const description = String(l.description_html ?? "");
 
-  for (const v of variants) {
+  for (const [i, v] of variants.entries()) {
     if (v.price == null) throw new Error(`Set a price for variation ${v.sku}.`);
     await step(`variation ${v.sku}`, () => call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(v.sku)}`, {
       method: "PUT",
@@ -324,7 +344,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
           title,
           description: itemDescription(description),
           imageUrls: (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)] : p.imageUrls).slice(0, 24),
-          aspects: cleanAspects({ ...aspects, ...Object.fromEntries(Object.entries(v.options).map(([k, x]) => [k, [x]])) }),
+          aspects: cleanAspects({ ...fixed, ...Object.fromEntries(Object.entries(ebayOpts[i]).map(([k, x]) => [k, [x]])) }),
           ean: [eanFor(v.ean ?? p.ean, null)],
         },
       },
@@ -336,14 +356,13 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       title,
       description,
       imageUrls: p.imageUrls.slice(0, 24),
-      aspects: cleanAspects(aspects),
+      aspects: fixed,
       variantSKUs: variants.map((v) => v.sku),
-      variesBy: { specifications: names.map((n) => ({ name: n, values: [...new Set(variants.map((v) => v.options[n]).filter(Boolean))] })) },
+      variesBy: { specifications: names.map((n) => ({ name: n, values: [...new Set(ebayOpts.map((o) => o[n]).filter(Boolean))] })) },
     },
   }));
 
   const pol = await policies(p.accountId);
-  const categoryIdValue = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
   const location = await locationKey(p.accountId, p.extra);
   for (const v of variants) {
     const offer = {
@@ -642,14 +661,74 @@ type EbayAspect = {
   aspectConstraint?: { aspectRequired?: boolean; aspectMode?: "FREE_TEXT" | "SELECTION_ONLY"; aspectEnabledForVariations?: boolean; aspectUsage?: string };
   aspectValues?: { localizedValue: string }[];
 };
-const aspectCache = new Map<string, { at: number; fields: ChannelField[] }>();
+const aspectCache = new Map<string, { at: number; aspects: EbayAspect[] }>();
+
+/** Every item specific of an eBay category, with its accepted values (cached for a day). */
+async function categoryAspects(accountId: number, categoryIdValue: string): Promise<EbayAspect[]> {
+  const hit = aspectCache.get(categoryIdValue);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.aspects;
+  const r = await call<{ aspects?: EbayAspect[] }>(accountId, `/commerce/taxonomy/v1/category_tree/3/get_item_aspects_for_category?category_id=${encodeURIComponent(categoryIdValue)}`);
+  aspectCache.set(categoryIdValue, { at: Date.now(), aspects: r.aspects ?? [] });
+  return r.aspects ?? [];
+}
+
+const sameName = (a: string, b: string) => {
+  const n = (x: string) => x.toLowerCase().replace(/colou?r/g, "colour").replace(/[^a-z0-9]+/g, "");
+  return n(a) === n(b);
+};
+/** Values eBay wants from its list only: selection-only details, and sizes (eBay no longer takes custom sizes in many categories). */
+const strictAspect = (a: EbayAspect, cat: string) =>
+  a.aspectConstraint?.aspectMode === "SELECTION_ONLY" || /\bsize\b/i.test(a.localizedAspectName) || strictLearned(cat).includes(a.localizedAspectName.toLowerCase());
+
+/** Details eBay refused custom values for in a category (error 25129), kept so they always use eBay's list. */
+function strictLearned(cat: string): string[] {
+  return (db().prepare(`SELECT aspect FROM value_maps WHERE channel = 'ebay-strict' AND category = ?`).all(cat) as { aspect: string }[]).map((r) => r.aspect);
+}
+function learnStrict(cat: string, message: string) {
+  const names = [...message.matchAll(/custom values for ([^.]+)\./gi)].map((m) => m[1].trim().toLowerCase());
+  for (const n of names) db().prepare(`INSERT OR IGNORE INTO value_maps (channel, category, aspect, value, mapped) VALUES ('ebay-strict', ?, ?, '', '')`).run(cat, n);
+  return names.length > 0;
+}
+
+/** Item specifics with eBay's own names and accepted values (XXL → 2XL, Age 5-6 → 5-6 Years). */
+async function acceptedAspects(meta: EbayAspect[], cat: string, aspects: Record<string, string[]>): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const [name, vals] of Object.entries(aspects)) {
+    const m = meta.find((a) => sameName(a.localizedAspectName, name));
+    const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
+    if (!m || !allowed.length) {
+      out[name] = vals;
+      continue;
+    }
+    const map = await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strictAspect(m, cat));
+    out[m.localizedAspectName] = [...new Set(vals.map((v) => map[v] ?? v))];
+  }
+  return out;
+}
+
+/** Variation options with eBay's names and accepted values. Two variations never end up the same. */
+async function acceptedOptions(meta: EbayAspect[], cat: string, variants: { options: Record<string, string> }[]): Promise<Record<string, string>[]> {
+  const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
+  const maps: Record<string, { to: string; values: Record<string, string> }> = {};
+  for (const n of names) {
+    const m = meta.find((a) => sameName(a.localizedAspectName, n));
+    const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
+    const vals = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
+    maps[n] = { to: m?.localizedAspectName ?? n, values: m && allowed.length ? await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strictAspect(m, cat)) : {} };
+  }
+  const seen = new Set<string>();
+  return variants.map((v) => {
+    const mapped = Object.fromEntries(Object.entries(v.options).map(([n, x]) => [maps[n].to, maps[n].values[x] ?? x]));
+    const key = JSON.stringify(mapped);
+    if (seen.has(key)) return Object.fromEntries(Object.entries(v.options).map(([n, x]) => [maps[n].to, x]));
+    seen.add(key);
+    return mapped;
+  });
+}
 
 /** The item specifics eBay requires in a category (Department, Size Type...), for Add product. Brand comes from the account defaults. */
 export async function ebayRequiredAspects(accountId: number, categoryIdValue: string): Promise<ChannelField[]> {
-  const hit = aspectCache.get(categoryIdValue);
-  if (hit && Date.now() - hit.at < 86_400_000) return hit.fields;
-  const r = await call<{ aspects?: EbayAspect[] }>(accountId, `/commerce/taxonomy/v1/category_tree/3/get_item_aspects_for_category?category_id=${encodeURIComponent(categoryIdValue)}`);
-  const fields = (r.aspects ?? [])
+  const fields = (await categoryAspects(accountId, categoryIdValue))
     .filter((a) => a.aspectConstraint?.aspectRequired && a.localizedAspectName !== "Brand")
     .map((a) => ({
       key: a.localizedAspectName,
@@ -658,6 +737,5 @@ export async function ebayRequiredAspects(accountId: number, categoryIdValue: st
       free: a.aspectConstraint?.aspectMode !== "SELECTION_ONLY",
       ...(a.aspectConstraint?.aspectEnabledForVariations && /size|colou?r|style/i.test(a.localizedAspectName) ? { byVariation: true } : {}),
     }));
-  aspectCache.set(categoryIdValue, { at: Date.now(), fields });
   return fields;
 }

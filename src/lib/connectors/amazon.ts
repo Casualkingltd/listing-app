@@ -2,6 +2,7 @@ import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishI
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
+import { toAccepted } from "../valueMatch";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
 // Amazon Selling Partner API, UK marketplace, as a private (own-use) app.
@@ -487,9 +488,18 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   // The parent holds the title, text and photos; it is never bought itself, so no price, stock or barcode.
   const parent: Item = { key: "_parent", sku: parentSku, parent: true, attrs: { ...base, ...imageAttrs(p.imageUrls, mp), ...themeAttr, parentage_level: [{ value: "parent", marketplace_id: mp }] } };
   // One child per variation, linked to the parent, with its own price, stock, barcode and colour photos.
+  // Where Amazon's category has a list of values for a variation detail, use its value (e.g. Gray → Grey).
+  const accepted: Record<string, Record<string, string>> = {};
+  for (const n of names) {
+    const attr = ATTR_FOR[dimOf(n)] ?? n.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const vp = (ts.props[attr] as { items?: { properties?: { value?: { enum?: unknown[] } } } } | undefined)?.items?.properties?.value;
+    const list = (vp?.enum ?? []).map(String);
+    if (list.length) accepted[n] = await toAccepted("amazon", productType, attr, [...new Set(variants.map((x) => x.options[n]).filter(Boolean))], list);
+  }
   const children: Item[] = variants.map((x) => {
     const own: Record<string, unknown> = {};
-    for (const [n, val] of Object.entries(x.options)) {
+    for (const [n, raw] of Object.entries(x.options)) {
+      const val = accepted[n]?.[raw] ?? raw;
       const d = dimOf(n);
       const attr = ATTR_FOR[d] ?? n.toLowerCase().replace(/[^a-z0-9]+/g, "_");
       own[attr] = NUMERIC.has(d) ? [{ value: Number(val) || val, marketplace_id: mp }] : [{ value: val, language_tag: mk.lang, marketplace_id: mp }];
