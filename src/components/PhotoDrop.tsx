@@ -9,7 +9,7 @@ const SHRINK_OVER = 1.5 * 1024 * 1024;
 const MAX_SIDE = 2000; // the server keeps photos at 2000 px at most anyway
 
 /** A phone photo (often 4 to 10 MB) as a 2000 px JPEG of a few hundred KB, so the form stays small and quick to send. Files the browser cannot read (e.g. HEIC) are kept as they are. */
-async function shrink(f: File): Promise<File> {
+export async function shrink(f: File): Promise<File> {
   if (f.size <= SHRINK_OVER || f.type === "image/gif") return f;
   try {
     const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });

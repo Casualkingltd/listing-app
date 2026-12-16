@@ -1,108 +1,206 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { setColourPhotosAction } from "@/app/product-actions";
+import { useRef, useState, useTransition } from "react";
+import { setColourPhotosAction, uploadColourPhotosAction } from "@/app/product-actions";
+import { colourGallery, COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
+import { shrink } from "@/components/PhotoDrop";
+import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 
-/** Like eBay's "Add variation photos": each colour gets its own main photo, followed only by the
- *  general photos (infographics etc.). A photo picked for one colour never shows on another colour. */
-export function VariationPhotos({ productId, colours, images, initial }: { productId: number; colours: string[]; images: string[]; initial: Record<string, string> }) {
-  const [map, setMap] = useState<Record<string, string>>(initial);
+const DRAG_KEY = "application/x-listflow-colour-photo";
+
+/** Picks one of the product's photos out of a drag from the photos above (or any of its photos on the page). */
+function photoFromDrop(e: React.DragEvent, known: string[]): string | null {
+  const own = e.dataTransfer.getData("application/x-listflow-photo");
+  if (own && known.includes(own)) return own;
+  const html = e.dataTransfer.getData("text/html").match(/src="([^"]+)"/)?.[1] ?? "";
+  const raw = `${e.dataTransfer.getData("text/uri-list")} ${e.dataTransfer.getData("text/plain")} ${html}`;
+  for (const part of raw.split(/\s+/)) {
+    const n = decodeURIComponent(part.split("?")[0].split("#")[0].split("/").pop() || "");
+    if (known.includes(n)) return n;
+  }
+  return null;
+}
+
+/**
+ * Like eBay's "Add variation photos": a list of colours on the left with their photo counts, and for the
+ * chosen colour a big Main photo (that colour's own photo) followed by its other photos (the detail shots).
+ * Drag to reorder, × to delete from that colour, Add to upload or pick more. Saved straight away.
+ */
+export function VariationPhotos({ productId, colours, images, skuPhotos, initial }: { productId: number; colours: string[]; images: string[]; skuPhotos: Record<string, string>; initial: ColourPhotos }) {
+  const [map, setMap] = useState<ColourPhotos>(initial);
   const [current, setCurrent] = useState(colours[0]);
-  const [over, setOver] = useState(false);
-  const [status, setStatus] = useState("");
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [over, setOver] = useState<number | "end" | null>(null);
+  const [picker, setPicker] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [pending, start] = useTransition();
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const picked = new Set(Object.values(map).filter((v) => images.includes(v)));
-  const general = images.filter((i) => !picked.has(i));
-  const num = (img: string) => images.indexOf(img) + 1;
+  const galleryOf = (c: string, m = map) => colourGallery(c, m, images, skuPhotos);
+  const { photos, custom } = galleryOf(current);
+  const full = photos.length >= COLOUR_PHOTO_MAX;
+  // Photos that can be added to this colour: the product's photos and the SKU photos not already in it.
+  const known = [...new Set([...images, ...Object.values(skuPhotos)])];
+  const addable = known.filter((n) => !photos.includes(n));
 
-  const save = (next: Record<string, string>, note: string) => {
+  const save = (next: ColourPhotos, note: string) => {
     setMap(next);
     start(async () => {
       try {
         await setColourPhotosAction(productId, next);
-        setStatus(note);
-      } catch {
-        setStatus("Could not save. Please try again.");
+        setStatus({ ok: true, text: note });
+      } catch (e) {
+        if (isStaleAppError(e) && reloadForUpdate()) return;
+        setStatus({ ok: false, text: "Could not save. Please try again." });
       }
     });
   };
+  const setList = (list: string[], note: string) => save({ ...map, [current]: [...new Set(list)].slice(0, COLOUR_PHOTO_MAX) }, note);
 
-  const nameFrom = (e: React.DragEvent): string | null => {
-    const own = e.dataTransfer.getData("application/x-listflow-photo");
-    if (own && images.includes(own)) return own;
-    const raw = `${e.dataTransfer.getData("text/uri-list")} ${e.dataTransfer.getData("text/plain")} ${e.dataTransfer.getData("text/html").match(/src="([^"]+)"/)?.[1] ?? ""}`;
-    for (const part of raw.split(/\s+/)) {
-      const n = decodeURIComponent(part.split("?")[0].split("/").pop() || "");
-      if (images.includes(n)) return n;
-    }
-    return null;
+  const move = (from: number, to: number) => {
+    if (from === to) return;
+    const list = [...photos];
+    const [x] = list.splice(from, 1);
+    list.splice(to > from ? to - 1 : to, 0, x);
+    setList(list, to === 0 ? `${current}: new main photo.` : `${current}: order saved.`);
+  };
+  const insert = (name: string, at: number) => {
+    const list = photos.filter((n) => n !== name);
+    list.splice(Math.min(at, list.length), 0, name);
+    if (list.length > COLOUR_PHOTO_MAX) return setStatus({ ok: false, text: `${current} already has ${COLOUR_PHOTO_MAX} photos. Delete one first.` });
+    setList(list, at === 0 ? `${current}: new main photo.` : `${current}: photo added.`);
   };
 
-  const main = map[current] && images.includes(map[current]) ? map[current] : null;
-  const gallery = main ? [main, ...general] : general;
+  const upload = async (files: File[], at = photos.length) => {
+    const imgs = files.filter((f) => f.type.startsWith("image/") || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name));
+    if (!imgs.length) return;
+    const room = COLOUR_PHOTO_MAX - photos.length;
+    if (room <= 0) return setStatus({ ok: false, text: `${current} already has ${COLOUR_PHOTO_MAX} photos. Delete one first.` });
+    setUploading(true);
+    setStatus(null);
+    try {
+      const fd = new FormData();
+      for (const f of imgs.slice(0, room)) fd.append("photos", await shrink(f));
+      const r = await uploadColourPhotosAction(fd);
+      if (!r.ok) return setStatus({ ok: false, text: r.error });
+      const list = [...photos];
+      list.splice(at, 0, ...r.names);
+      setList(list, `${current}: ${r.names.length} photo(s) added${imgs.length > room ? ` (only ${room} fitted, ${COLOUR_PHOTO_MAX} is the most)` : ""}.`);
+    } catch (e) {
+      if (isStaleAppError(e) && reloadForUpdate()) return;
+      setStatus({ ok: false, text: "Could not upload. Please try again." });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const onDrop = (e: React.DragEvent, at: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOver(null);
+    const from = e.dataTransfer.getData(DRAG_KEY);
+    if (from !== "") {
+      setDragFrom(null);
+      return move(Number(from), at);
+    }
+    if (e.dataTransfer.files?.length) return void upload([...e.dataTransfer.files], at);
+    const n = photoFromDrop(e, known);
+    if (n) return insert(n, at);
+    setStatus({ ok: false, text: "Drag one of this product's photos, or photo files from your computer." });
+  };
+  const dropProps = (at: number, key: number | "end" = at) => ({
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = dragFrom !== null ? "move" : "copy";
+      if (over !== key) setOver(key);
+    },
+    onDragLeave: () => setOver((o) => (o === key ? null : o)),
+    onDrop: (e: React.DragEvent) => onDrop(e, at),
+  });
+
+  const copyToAll = () => {
+    const rest = photos.slice(1);
+    const next: ColourPhotos = { ...map };
+    for (const c of colours) {
+      const v = map[c];
+      const first = c === current ? photos[0] : (Array.isArray(v) ? v[0] : v) || skuPhotos[c];
+      next[c] = [...new Set([...(first ? [first] : []), ...rest])].slice(0, COLOUR_PHOTO_MAX);
+    }
+    save(next, `Every colour now has its own main photo followed by these ${rest.length} photo(s).`);
+  };
+
+  const empties = Math.max(0, COLOUR_PHOTO_MAX - photos.length - (full ? 0 : 1));
 
   return (
     <div className="card stack" id="variation-photos">
-      <h3 style={{ margin: 0 }}>Variation photos</h3>
+      <h3 style={{ margin: 0 }}>Add variation photos</h3>
       <p className="hint" style={{ margin: 0 }}>
-        Pick one photo for each colour: drag it from your photos above onto the Main box. Buyers who choose that colour see its photo first, then only
-        the general photos (infographics, size guide). Photos picked for other colours are left out.
+        Change photos in your listing based on colour. This decides which photos buyers see when they pick a colour. The first photo is that colour&apos;s own photo;
+        drag photos to change the order, × deletes a photo from this colour only, and Add uploads more or picks from your photos.
       </p>
       <div className="var-photos">
         <div className="var-colours">
           {colours.map((c) => (
-            <button key={c} type="button" className={c === current ? "on" : ""} onClick={() => setCurrent(c)}>
+            <button key={c} type="button" className={c === current ? "on" : ""} onClick={() => { setCurrent(c); setPicker(false); setStatus(null); }}>
               <span>{c}</span>
-              <span className="hint">{map[c] && images.includes(map[c]) ? `photo ${num(map[c])} + ${general.length}` : `${general.length} photos`}</span>
+              <span className="hint">({galleryOf(c).photos.length}/{COLOUR_PHOTO_MAX} photos)</span>
             </button>
           ))}
         </div>
-        <div className="stack" style={{ gap: 8, minWidth: 0 }}>
-          <div className="var-gallery">
-            <div
-              className={`main-drop var-main${over ? " over" : ""}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "copy";
-                setOver(true);
-              }}
-              onDragLeave={() => setOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setOver(false);
-                const n = nameFrom(e);
-                if (!n) return setStatus("Drag one of this product's photos onto the box.");
-                save({ ...map, [current]: n }, `${current}: photo ${num(n)} is its main photo.`);
-              }}
-              title={`Drag the ${current} photo here`}
-            >
-              <span className="main-drop-label">Main: {current}</span>
-              {main ? <img src={`/files/${main}`} alt="" draggable={false} /> : <span className="hint" style={{ textAlign: "center", padding: 8 }}>Drag the {current} photo here</span>}
-            </div>
-            {general.map((img) => (
-              <img
+        <div className="stack" style={{ gap: 10, minWidth: 0 }}>
+          <div className="var-grid" onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, photos.length)}>
+            {photos.map((img, i) => (
+              <div
                 key={img}
-                src={`/files/${img}`}
-                alt=""
-                title={`Photo ${num(img)}: drag onto the Main box to make it the ${current} photo`}
+                className={`var-tile${i === 0 ? " var-tile-main" : ""}${over === i ? " over" : ""}${dragFrom === i ? " dragging" : ""}`}
                 draggable
                 onDragStart={(e) => {
-                  e.dataTransfer.setData("application/x-listflow-photo", img);
-                  e.dataTransfer.setData("text/plain", img);
+                  e.dataTransfer.setData(DRAG_KEY, String(i));
+                  e.dataTransfer.effectAllowed = "move";
+                  setDragFrom(i);
                 }}
-                className="var-thumb"
-              />
+                onDragEnd={() => { setDragFrom(null); setOver(null); }}
+                {...dropProps(i)}
+                title={i === 0 ? `Main photo for ${current}. Drag another photo here to make it the main one.` : "Drag to change the order"}
+              >
+                <img src={`/files/${img}`} alt="" draggable={false} />
+                {i === 0 && <span className="var-main-tag">Main</span>}
+                <button type="button" className="var-del" title={`Delete from ${current}`} onClick={() => setList(photos.filter((n) => n !== img), `${current}: photo deleted.`)}>×</button>
+              </div>
             ))}
-          </div>
-          <div className="row">
-            {main && (
-              <button type="button" className="linklike" onClick={() => save({ ...Object.fromEntries(Object.entries(map).filter(([k]) => k !== current)) }, `${current}: photo removed.`)}>
-                Remove the {current} photo
+            {!full && (
+              <button type="button" className={`var-tile var-add${over === "end" ? " over" : ""}`} onClick={() => setPicker(!picker)} {...dropProps(photos.length, "end")} disabled={uploading}>
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><rect x="3" y="5" width="14" height="14" rx="2" /><path d="M3 15l4-4 4 4 3-3 3 3" /><path d="M19 2v6M16 5h6" /></svg>
+                <strong>{uploading ? "Uploading..." : "Add"}</strong>
               </button>
             )}
-            <span className="hint">{gallery.length} photos for {current}.</span>
-            <span className={/Could not|Drag/.test(status) ? "error" : "ok"}>{pending ? "Saving..." : status}</span>
+            {Array.from({ length: empties }, (_, k) => <div key={`e${k}`} className="var-tile var-empty" {...dropProps(photos.length, "end")} />)}
+          </div>
+          {picker && !full && (
+            <div className="var-picker stack">
+              <div className="row">
+                <button type="button" className="secondary" onClick={() => fileRef.current?.click()} disabled={uploading}>{uploading ? "Uploading..." : `Upload photos for ${current}`}</button>
+                <input ref={fileRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { const fs = e.target.files ? [...e.target.files] : []; e.target.value = ""; void upload(fs); }} />
+                <span className="hint">or click one of this product&apos;s photos to add it to {current}. You can also drop photo files on the grid.</span>
+              </div>
+              {addable.length > 0 && (
+                <div className="var-picker-grid">
+                  {addable.map((n) => (
+                    <button type="button" key={n} onClick={() => insert(n, photos.length)} title={`Add to ${current}`}>
+                      <img src={`/files/${n}`} alt="" loading="lazy" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <div className="row">
+            {colours.length > 1 && photos.length > 1 && (
+              <button type="button" className="secondary" onClick={copyToAll} disabled={pending} title="Each colour keeps its own main photo">Use these photos for every colour</button>
+            )}
+            {custom && <button type="button" className="linklike" onClick={() => save(Object.fromEntries(Object.entries(map).filter(([k]) => k !== current)), `${current}: back to its own photo and the general photos.`)}>Start {current} again</button>}
+            <span className={status && !status.ok ? "error" : "ok"}>{pending ? "Saving..." : status?.text}</span>
           </div>
         </div>
       </div>

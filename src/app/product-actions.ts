@@ -8,6 +8,8 @@ import { createVariants, deleteVariant, listVariants, variantLabel } from "@/lib
 import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { getProduct } from "@/lib/products";
+import { saveImage } from "@/lib/images";
+import { COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
@@ -40,12 +42,32 @@ export async function setChannelMainAction(f: FormData) {
   revalidatePath(`/products/${id}`);
 }
 
-/** Saves the photo picked for each colour (Photos tab → Variation photos). */
-export async function setColourPhotosAction(id: number, map: Record<string, string>) {
+const PHOTO_NAME = /^[\w.-]+\.(jpe?g|png|webp)$/i;
+
+/** Saves each colour's photos, in order (Photos tab → Variation photos). A colour left out goes back to its default photos. */
+export async function setColourPhotosAction(id: number, map: ColourPhotos) {
   await requireUser();
-  const clean = Object.fromEntries(Object.entries(map).filter(([k, v]) => k.trim() && typeof v === "string" && v));
+  const clean: ColourPhotos = {};
+  for (const [k, v] of Object.entries(map ?? {})) {
+    if (!k.trim()) continue;
+    if (typeof v === "string" && PHOTO_NAME.test(v)) clean[k] = v;
+    else if (Array.isArray(v)) clean[k] = [...new Set(v.filter((x) => typeof x === "string" && PHOTO_NAME.test(x)))].slice(0, COLOUR_PHOTO_MAX);
+  }
   db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(Object.keys(clean).length ? JSON.stringify(clean) : null, id);
   revalidatePath(`/products/${id}`);
+}
+
+/** Uploads photos for one colour only: they are added to that colour's photos and not to the other colours. Returns the saved file names. */
+export async function uploadColourPhotosAction(f: FormData): Promise<{ ok: true; names: string[] } | { ok: false; error: string }> {
+  await requireUser();
+  const names: string[] = [];
+  for (const file of f.getAll("photos")) {
+    if (typeof file === "string" || !file.size) continue;
+    const name = await saveImage(Buffer.from(await file.arrayBuffer()));
+    if (name) names.push(name);
+  }
+  if (!names.length) return { ok: false, error: "Those files could not be read as photos." };
+  return { ok: true, names };
 }
 
 // ---------- Variations ----------

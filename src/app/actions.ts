@@ -1,5 +1,6 @@
 "use server";
 
+import { parseColourPhotos, withoutPhoto } from "@/lib/colourPhotos";
 import { setSetting } from "@/lib/settings";
 import { categoryPath, readProductCategory } from "@/lib/categories";
 import { copyImage, parseChart, readSizeChart } from "@/lib/sizeCharts";
@@ -341,6 +342,11 @@ export async function removePhoto(f: FormData) {
   const p = getProduct(id);
   if (!p) return;
   db().prepare(`UPDATE products SET images = ? WHERE id = ?`).run(JSON.stringify(p.images.filter((n) => n !== name)), id);
+  // A removed photo also leaves every colour's Variation photos.
+  if (p.colour_photos) {
+    const map = withoutPhoto(parseColourPhotos(p.colour_photos), name);
+    db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(Object.keys(map).length ? JSON.stringify(map) : null, id);
+  }
   revalidatePath(`/products/${id}`);
 }
 
