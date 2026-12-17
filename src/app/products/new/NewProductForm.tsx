@@ -9,6 +9,7 @@ import { SizeChartPicker } from "@/components/SizeChartPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type Item, type RoomGroup } from "@/components/PhotoDrop";
 import { StudioPanel } from "./StudioPanel";
+import { FillFromPhotos } from "./FillFromPhotos";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
 import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
@@ -113,6 +114,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
         <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} canMarkRef /></div>
+        <FillFromPhotos items={photoItems} />
         <StudioPanel ready={!!studio?.ready} kinds={studio?.kinds ?? []} items={photoItems} onAdd={(files) => { setAddMade((c) => ({ files, seq: c.seq + 1 })); setStudioOn(false); }} />
         <label>
           Photos for each channel

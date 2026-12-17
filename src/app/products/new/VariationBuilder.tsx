@@ -124,7 +124,14 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
   }
 
-  function readWithAi() {
+  // Step 1's "Read the photos and fill the form" asks for the variations too, from the same pictures.
+  useEffect(() => {
+    const h = (e: Event) => readWithAi((e as CustomEvent<{ files: File[]; rooms: string[] }>).detail);
+    window.addEventListener("lf:read-variations", h);
+    return () => window.removeEventListener("lf:read-variations", h);
+  });
+
+  function readWithAi(extra?: { files: File[]; rooms: string[] }) {
     const form = document.querySelector("form") as HTMLFormElement | null;
     const fd = new FormData();
     const url = (form?.querySelector("input[name=source_url]") as HTMLInputElement | null)?.value ?? "";
@@ -132,9 +139,11 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     fd.set("supplier_id", supplierId);
     const page = (form?.querySelector("input[name=page_file]") as HTMLInputElement | null)?.files?.[0];
     if (page) fd.set("page_file", page);
-    shots.forEach((s) => fd.append("var_images", s));
-    roomPicks.forEach((n) => fd.append("room_files", n));
-    if (!url && !page && !shots.length && !roomPicks.length) return setMsg({ ok: false, text: "Paste the supplier link above or upload a screenshot of the page first." });
+    const files = extra ? [...shots, ...extra.files] : shots;
+    const rooms = extra ? [...roomPicks, ...extra.rooms] : roomPicks;
+    files.slice(0, 8).forEach((s) => fd.append("var_images", s));
+    rooms.slice(0, Math.max(0, 8 - files.length)).forEach((n) => fd.append("room_files", n));
+    if (!url && !page && !files.length && !rooms.length) return setMsg({ ok: false, text: "Paste the supplier link above or upload a screenshot of the page first." });
     setMsg(null);
     start(async () => {
       const r = await readVariationsAction(fd);
@@ -200,7 +209,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
           {shots.map((s, i) => (
             <span key={i} className="badge">{s.name} <button type="button" className="linklike" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button></span>
           ))}
-          <button type="button" onClick={readWithAi} disabled={pending}>{pending ? "Reading..." : "Read variations with AI"}</button>
+          <button type="button" onClick={() => readWithAi()} disabled={pending}>{pending ? "Reading..." : "Read variations with AI"}</button>
         </div>
         {roomOpen && folder && (
           <div className="var-room stack">
