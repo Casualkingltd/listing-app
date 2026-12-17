@@ -10,7 +10,7 @@ import {
   type AplusMessage, type ContentDocument,
 } from "../connectors/amazonAplus";
 import { applyCopy, writeAplusCopy } from "./ai";
-import { drawAll } from "./render";
+import { makePictures } from "./design";
 import { blankDoc, emptyAmazon, MODULE_KEYS, type AmazonSide, type AplusDoc, type Module } from "./types";
 
 export type AplusRow = {
@@ -32,6 +32,8 @@ function normalise(d: Partial<AplusDoc> | null): AplusDoc {
   const b = blankDoc();
   if (!d) return b;
   return {
+    engine: d.engine ?? null,
+    style: d.style ?? "",
     theme: { ...b.theme, ...d.theme },
     modules: MODULE_KEYS.map((k) => {
       const blank = b.modules.find((m) => m.key === k)!;
@@ -52,8 +54,8 @@ const hydrate = (r: Raw): AplusRow => ({
   brand_amazon: { ...emptyAmazon(), ...parseJson<AmazonSide>(r.brand_amazon) },
   instructions: r.instructions ?? "",
   error: r.error,
-  // A background job counts as running for up to 15 minutes (after a restart it is simply over).
-  busy: !!r.busy_at && Date.parse(r.busy_at + "Z") > Date.now() - 15 * 60_000,
+  // A background job counts as running for up to 30 minutes (Gemini takes a while per picture) (after a restart it is simply over).
+  busy: !!r.busy_at && Date.parse(r.busy_at + "Z") > Date.now() - 30 * 60_000,
   updated_at: r.updated_at,
 });
 
@@ -144,14 +146,35 @@ export async function writeAndDraw(productId: number, accountId: number) {
     photos: p.images,
   });
   const doc = applyCopy(row.doc, copy, p.images);
-  saveAplusRow(productId, accountId, { doc: await drawAll(doc, photos) });
+  saveAplusRow(productId, accountId, { doc });
+  // New words: every picture is made again.
+  await redraw(productId, accountId, doc, new Set(["hero", "features", "closeups", "audience", "closing", "brand"]));
 }
 
-export async function redraw(productId: number, accountId: number, doc: AplusDoc) {
+/** Makes the pictures (Gemini: only those that changed, or those in `force`), saving after each one. */
+export async function redraw(productId: number, accountId: number, doc: AplusDoc, force: Set<string> = new Set()) {
   const p = getProduct(productId);
   if (!p) throw new Error("Product not found.");
-  saveAplusRow(productId, accountId, { doc: await drawAll(doc, productPhotos(p, doc)) });
+  saveAplusRow(productId, accountId, { doc });
+  const done = await makePictures(doc, productPhotos(p, doc), brandFor(p, accountId), force, (d) => saveAplusRow(productId, accountId, { doc: d }));
+  saveAplusRow(productId, accountId, { doc: done });
 }
+
+/** New products: A+ is written and made on each ticked Amazon account, when the seller has switched it on. */
+export function autoAplus(productId: number) {
+  if (getSettingValue("aplus_auto") !== "1") return;
+  const accounts = db()
+    .prepare(`SELECT a.id FROM listing_targets t JOIN accounts a ON a.id = t.account_id WHERE t.product_id = ? AND a.channel = 'amazon' AND a.active = 1`)
+    .all(productId) as { id: number }[];
+  for (const a of accounts) {
+    if (getAplus(productId, a.id).doc.modules.some((m) => m.headline)) continue; // already made: never overwrite the seller's work
+    inBackground(productId, a.id, () => writeAndDraw(productId, a.id));
+  }
+}
+
+export const getSettingValue = (key: string) => (db().prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as { value: string } | undefined)?.value ?? "";
+export const setSettingValue = (key: string, value: string) =>
+  db().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
 
 // ---------- Amazon ----------
 

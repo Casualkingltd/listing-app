@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/users";
 import { aiKey, saveAiKey } from "@/lib/aiKey";
 import { imageAiInfo, saveImageAiKey } from "@/lib/aplus/imageAi";
+import { geminiInfo, saveGeminiKey, testGeminiKey } from "@/lib/aplus/gemini";
+import { setSettingValue } from "@/lib/aplus/store";
 
 const back = (q: Record<string, string>) => redirect("/settings/ai?" + new URLSearchParams(q).toString());
 
@@ -50,6 +52,27 @@ export async function saveImageAiKeyAction(f: FormData) {
     if (res.status === 401) throw new Error("OpenAI did not accept this key. Copy it again from platform.openai.com → API keys.");
     if (!res.ok) throw new Error(`OpenAI answered ${res.status}.`);
     ok = "The image AI key works. Lifestyle photos can now be made on each product's A+ page.";
+  } catch (e) {
+    back({ err: e instanceof Error ? e.message : String(e) });
+  }
+  back({ ok });
+}
+
+/** Gemini key for designing A+ banners, and whether new products get A+ made automatically. */
+export async function saveGeminiAction(f: FormData) {
+  await requireAdmin();
+  setSettingValue("aplus_auto", f.get("aplus_auto") === "1" ? "1" : "0");
+  if (f.get("remove") === "1") {
+    saveGeminiKey("");
+    back({ ok: "Gemini key removed." });
+  }
+  const k = String(f.get("gemini_key") ?? "").trim();
+  if (k) saveGeminiKey(k);
+  if (!geminiInfo().key) back({ ok: "Saved. Add a Gemini key to design A+ banners with Gemini." });
+  let ok = "";
+  try {
+    await testGeminiKey();
+    ok = "The Gemini key works. A+ banners are now designed by Gemini (you can switch back to the templates on each product's A+ page).";
   } catch (e) {
     back({ err: e instanceof Error ? e.message : String(e) });
   }

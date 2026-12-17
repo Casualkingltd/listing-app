@@ -28,6 +28,7 @@ import { defaultsForAi } from "@/lib/listingDefaults";
 import { photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { defaultQty, sellingIds, setKeepQty } from "@/lib/stockControl";
+import { autoAplus } from "@/lib/aplus/store";
 import { cleanSku, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
 
 const str = (f: FormData, k: string) => {
@@ -68,6 +69,8 @@ async function runAi(productId: number) {
     });
     saveGeneration(productId, gen);
     await ensureTitleVariants(productId);
+    // Amazon A+ for the ticked Amazon accounts, when switched on (Settings → AI key).
+    autoAplus(productId);
   } catch (e) {
     db()
       .prepare(`UPDATE products SET status = 'error', ai_error = ?, updated_at = datetime('now') WHERE id = ?`)

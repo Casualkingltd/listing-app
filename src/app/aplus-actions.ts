@@ -9,6 +9,7 @@ import {
   checkStatus, findAsins, getAplus, inBackground, productPhotos, redraw, saveAplusRow, saveDefaultInstructions, sendToAmazon, writeAndDraw,
 } from "@/lib/aplus/store";
 import { makeScene } from "@/lib/aplus/imageAi";
+import { engineOf } from "@/lib/aplus/design";
 import { ICONS, LIMITS, MODULE_KEYS, type AplusDoc, type Icon, type ModuleKey } from "@/lib/aplus/types";
 
 const str = (f: FormData, k: string) => {
@@ -52,8 +53,11 @@ function readDoc(f: FormData, cur: AplusDoc): AplusDoc {
     };
   });
   const b = cur.brand;
+  const engine = str(f, "engine");
   return {
     ...cur,
+    engine: engine === "gemini" || engine === "templates" ? engine : cur.engine,
+    style: f.has("style") ? str(f, "style").slice(0, 1500) : cur.style,
     theme: { primary: str(f, "theme.primary") || cur.theme.primary, secondary: str(f, "theme.secondary") || cur.theme.secondary, accent: str(f, "theme.accent") || cur.theme.accent },
     modules,
     brand: {
@@ -92,6 +96,11 @@ export async function aplusSaveAction(f: FormData) {
     const name = await saveImage(Buffer.from(await logo.arrayBuffer()));
     if (!name) redirect(page(productId, accountId, { err: "The logo could not be read. Use a JPG or PNG." }, "#brand"));
     doc = { ...doc, brand: { ...doc.brand, logo: name } };
+  }
+  if (engineOf(doc) === "gemini") {
+    // Gemini takes up to a minute a picture: it runs in the background and only changed banners are remade.
+    inBackground(productId, accountId, () => redraw(productId, accountId, doc));
+    redirect(page(productId, accountId, { msg: "Saved. Gemini is remaking the banners you changed." }, str(f, "back_to") ? `#${str(f, "back_to")}` : ""));
   }
   try {
     await redraw(productId, accountId, doc);
@@ -135,6 +144,16 @@ export async function aplusSceneAction(f: FormData) {
     return redraw(productId, accountId, { ...cur, made: [...cur.made, made], modules });
   });
   redirect(page(productId, accountId, {}, `#m-${key}`));
+}
+
+/** Makes one banner (or the Brand Story) again, e.g. when Gemini's design is not right. */
+export async function aplusRedesignAction(f: FormData) {
+  await requireUser();
+  const { productId, accountId } = ids(f);
+  const target = str(f, "redo");
+  const doc = readDoc(f, getAplus(productId, accountId).doc);
+  inBackground(productId, accountId, () => redraw(productId, accountId, doc, new Set([target])));
+  redirect(page(productId, accountId, { msg: "Making it again." }, `#${target === "brand" ? "brand" : `m-${target}`}`));
 }
 
 export async function aplusFindAsinsAction(f: FormData) {

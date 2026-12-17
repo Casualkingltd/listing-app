@@ -330,7 +330,7 @@ async function brandBackground(b: BrandStory, t: Theme, photos: string[], w: num
   return save(sharp(pic).composite([{ input: shade, left: 0, top: 0 }]), w, h);
 }
 
-async function brandLogo(b: BrandStory) {
+export async function brandLogo(b: BrandStory) {
   if (!b.logo) return null;
   return save(sharp(await photo(b.logo, 315 * 2, 145 * 2, { contain: true })), 315 * 2, 145 * 2);
 }
