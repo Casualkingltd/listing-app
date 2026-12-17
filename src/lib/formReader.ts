@@ -10,33 +10,77 @@ import { CONDITIONS } from "./basics";
 
 const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
 
-const n = (d: string) => z.string().nullable().describe(`${d}. Null if not shown.`);
+// No nullable fields: the API allows only a few union-typed (nullable) fields in one schema, so
+// "not shown" is an empty string here and is turned into null below.
+const t = (d: string) => z.string().describe(`${d}. Empty string if not shown.`);
 
-export const FormReadSchema = z.object({
-  product_name: n("What the product is, in plain words, e.g. 'Kids zip hoodie with brushed fleece lining'"),
-  brand: n("Brand printed on the product, label or page"),
-  supplier_name: n("The seller/shop/wholesaler whose page or invoice this is"),
-  cost_gbp: z.number().nullable().describe("Wholesale/trade/buy price per item in GBP, as shown on a supplier page or invoice (per item, not per pack). Null if not shown"),
-  price_gbp: z.number().nullable().describe("Retail/RRP/selling price per item in GBP if shown. Null if not shown"),
-  quantity: z.number().int().nullable().describe("Stock quantity available if shown. Null if not shown"),
-  condition: z.enum(CONDITIONS as [string, ...string[]]).nullable().describe("Only if it is clear (e.g. a 'new with tags' photo or the page says so). Null otherwise"),
-  material: n("Material composition exactly as on the label or page, e.g. '80% cotton, 20% polyester'"),
-  size: z.object({ l: z.string(), w: z.string(), h: z.string(), unit: z.enum(["cm", "mm", "in"]) }).nullable().describe("The item's (or its package's) length, width and height if printed. Empty string for a dimension not shown. Null if none"),
-  weight: z.object({ value: z.string(), unit: z.enum(["g", "kg", "oz", "lb"]) }).nullable().describe("Item weight if printed. Null if not shown"),
-  target: n("Who it is for, e.g. 'Boys', 'Girls', 'Kids (unisex)', 'Men', 'Women', 'Baby', with the age range if shown, e.g. 'Boys aged 5 to 13'"),
-  origin: n("Country of origin, e.g. from 'Made in Turkey' on the label"),
+const RawSchema = z.object({
+  product_name: t("What the product is, in plain words, e.g. 'Kids zip hoodie with brushed fleece lining'"),
+  brand: t("Brand printed on the product, label or page"),
+  supplier_name: t("The seller/shop/wholesaler whose page or invoice this is"),
+  cost_gbp: t("Wholesale/trade/buy price per item in GBP as a plain number like 6.50, as shown on a supplier page or invoice (per item, not per pack)"),
+  price_gbp: t("Retail/RRP/selling price per item in GBP as a plain number like 14.99, only if shown separately"),
+  quantity: t("Stock quantity available as a whole number, if shown"),
+  condition: t(`Only if it is clear (e.g. a 'new with tags' photo or the page says so), one of: ${CONDITIONS.join(" | ")}`),
+  material: t("Material composition exactly as on the label or page, e.g. '80% cotton, 20% polyester'"),
+  size_l: t("Item (or package) length as a number, if printed"),
+  size_w: t("Width as a number, if printed"),
+  size_h: t("Height as a number, if printed"),
+  size_unit: t("Unit of the size: cm, mm or in"),
+  weight: t("Item weight as a number, if printed"),
+  weight_unit: t("Unit of the weight: g, kg, oz or lb"),
+  target: t("Who it is for, e.g. 'Boys', 'Girls', 'Kids (unisex)', 'Men', 'Women', 'Baby', with the age range if shown, e.g. 'Boys aged 5 to 13'"),
+  origin: t("Country of origin, e.g. from 'Made in Turkey' on the label"),
   features: z.array(z.string()).describe("Up to 8 key features clearly visible or stated (fabric, fit, pockets, closure, lining...), each 2 to 8 words. Only what is shown"),
-  care: n("Washing and care instructions from the care label or page, as one or two sentences"),
-  pack_contents: n("What is in the pack and how many, e.g. 'Pack of 3 pairs'"),
+  care: t("Washing and care instructions from the care label or page, as one or two sentences"),
+  pack_contents: t("What is in the pack and how many, e.g. 'Pack of 3 pairs'"),
   colours: z.array(z.string()).describe("Every colour offered, as named on the page or label. Empty if not shown"),
   sizes: z.array(z.string()).describe("Every size offered, in order, e.g. '3-4 Years'. Empty if not shown"),
-  size_chart: n("The size chart as plain text, one size per line with its measurements and units, if a size chart is shown"),
-  source_url: n("A product page web address visible in a screenshot (the browser's address bar)"),
-  other_details: n("Anything else a listing should say that is shown (model numbers, certifications printed on the label, style names). Short"),
+  size_chart: t("The size chart as plain text, one size per line with its measurements and units, if a size chart is shown"),
+  source_url: t("A product page web address visible in a screenshot (the browser's address bar)"),
+  other_details: t("Anything else a listing should say that is shown (model numbers, certifications printed on the label, style names). Short"),
   not_found: z.array(z.string()).describe("Field names you looked for but could not see, from: price, cost, material, size, weight, origin, care, target, brand, colours, sizes"),
   notes: z.string().describe("Anything unclear, one short sentence, or empty"),
 });
-export type FormRead = z.infer<typeof FormReadSchema>;
+type Raw = z.infer<typeof RawSchema>;
+
+const blank = (v: string) => (v.trim() ? v.trim() : null);
+const num = (v: string) => {
+  const x = Number(v.replace(/[£,\s]/g, ""));
+  return v.trim() && Number.isFinite(x) && x >= 0 ? x : null;
+};
+function tidy(r: Raw) {
+  const unit = (["cm", "mm", "in"] as const).find((u) => u === r.size_unit.trim().toLowerCase()) ?? "cm";
+  const wUnit = (["g", "kg", "oz", "lb"] as const).find((u) => u === r.weight_unit.trim().toLowerCase()) ?? "g";
+  const sized = [r.size_l, r.size_w, r.size_h].some((x) => num(x) != null);
+  const q = num(r.quantity);
+  return {
+    product_name: blank(r.product_name),
+    brand: blank(r.brand),
+    supplier_name: blank(r.supplier_name),
+    cost_gbp: num(r.cost_gbp),
+    price_gbp: num(r.price_gbp),
+    quantity: q != null ? Math.round(q) : null,
+    condition: CONDITIONS.find((c) => c.toLowerCase() === r.condition.trim().toLowerCase()) ?? null,
+    material: blank(r.material),
+    size: sized ? { l: num(r.size_l) != null ? String(num(r.size_l)) : "", w: num(r.size_w) != null ? String(num(r.size_w)) : "", h: num(r.size_h) != null ? String(num(r.size_h)) : "", unit } : null,
+    weight: num(r.weight) != null ? { value: String(num(r.weight)), unit: wUnit } : null,
+    target: blank(r.target),
+    origin: blank(r.origin),
+    features: r.features.map((x) => x.trim()).filter(Boolean).slice(0, 8),
+    care: blank(r.care),
+    pack_contents: blank(r.pack_contents),
+    colours: r.colours.map((x) => x.trim()).filter(Boolean),
+    sizes: r.sizes.map((x) => x.trim()).filter(Boolean),
+    size_chart: blank(r.size_chart),
+    source_url: /^https?:\/\//.test(r.source_url.trim()) ? r.source_url.trim() : null,
+    other_details: blank(r.other_details),
+    not_found: r.not_found,
+    notes: r.notes,
+  };
+}
+
+export type FormRead = ReturnType<typeof tidy>;
 
 export async function readFormFromImages(images: { data: string; type: string }[], pageText?: string | null): Promise<FormRead> {
   const client = new Anthropic({ apiKey: aiKey() });
@@ -55,9 +99,9 @@ export async function readFormFromImages(images: { data: string; type: string }[
     max_tokens: 6000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    output_config: { effort: "low", format: betaZodOutputFormat(FormReadSchema) },
+    output_config: { effort: "low", format: betaZodOutputFormat(RawSchema) },
     messages: [{ role: "user", content }],
   });
   if (!r.parsed_output) throw new Error("The AI answer could not be read. Try again.");
-  return r.parsed_output;
+  return tidy(r.parsed_output);
 }
