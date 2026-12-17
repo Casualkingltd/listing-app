@@ -35,8 +35,8 @@ export const EbaySchema = z.object({
 
 export const AmazonSchema = z.object({
   title: z.string().describe("Max 200 characters. Format: Brand + Product + key feature + size/colour/quantity. No promotional words"),
-  bullet_points: z.array(z.string()).describe("Exactly 5 bullets, each under 250 characters, starting with a short capitalised benefit"),
-  description: z.string().describe("Plain text, max 2000 characters"),
+  bullet_points: z.array(z.string()).describe("Exactly 5 bullets, each under 250 characters. Each starts with a short benefit heading in CAPITAL LETTERS followed by a colon, then one or two plain sentences, e.g. 'SOFT BRUSHED FLEECE: The warm inner face keeps you comfortable on cooler days.'"),
+  description: z.string().describe("Plain text, max 2000 characters, laid out for easy reading: an opening paragraph of 2-3 sentences, then short sections. Put each section heading alone on its own line ending with a colon (e.g. 'Features:', 'Specifications:', 'Size guide:', 'Care:', 'What's included:'), each point on its own line starting with '- ', and a blank line between sections. Never run a list into a paragraph."),
   search_terms: z.string().describe("Backend keywords separated by spaces, max 250 bytes, no brand names, no repeats of title words, no commas"),
   product_type_suggestion: z.string().describe("Amazon product type, e.g. KITCHEN, TOY_FIGURE, CELLULAR_PHONE_CASE"),
   attributes: z.array(NameValue).describe("Colour, size, material, number of items, etc. Never weight: it is for postage only"),
