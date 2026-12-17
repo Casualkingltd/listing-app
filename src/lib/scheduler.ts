@@ -78,6 +78,7 @@ export function startScheduler() {
     import("./watch").then((w) => w.watchTick()).catch((e) => console.error("[watch]", e));
     import("./backlog").then((b) => b.backlogTick()).catch((e) => console.error("[backlog]", e));
     import("./competitors").then((c) => c.competitorTick()).catch((e) => console.error("[competitors]", e));
+    import("./offers").then((o) => o.offersTick()).catch((e) => console.error("[offers]", e));
   }, 60_000);
   console.log("[scheduler] started");
 }

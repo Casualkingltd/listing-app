@@ -18,6 +18,7 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
     title: "Channels and business",
     tiles: [
       { href: "/settings/integrations", title: "Channels and integration", text: "Your eBay, Amazon, Etsy and TikTok accounts, whether each is connected, and their default settings", icon: "⛓", color: "#2f9e44" },
+      { href: "/settings/offers", title: "Multi-buy offers", text: "Save 5% on any 2, 10% on any 3... on every eBay, Amazon and TikTok account, with a profit check", icon: "%", color: "#d6336c" },
       { href: "/settings/company", title: "Company address", text: "Your trading address, VAT number and contact details", icon: "⌖", color: "#1971c2" },
       { href: "/settings/ai", title: "AI key", text: "The Claude key that reads variations and writes listings", icon: "✦", color: "#7c3aed" },
       { href: "/people", title: "User management", text: "The people who can sign in to ListFlow", icon: "☺", color: "#e8590c" },
