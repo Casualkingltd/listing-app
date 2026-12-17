@@ -112,7 +112,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
-        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} /></div>
+        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} canMarkRef /></div>
         <StudioPanel ready={!!studio?.ready} kinds={studio?.kinds ?? []} items={photoItems} onAdd={(files) => { setAddMade((c) => ({ files, seq: c.seq + 1 })); setStudioOn(false); }} />
         <label>
           Photos for each channel
