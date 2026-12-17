@@ -24,9 +24,9 @@ import { createVariantRows, createVariants, listVariants, variantLabel, variantS
 import { saveChannelFields } from "@/lib/channelFields";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
-import { isKind, productRefs, startJob } from "@/lib/studio";
+import { addToProduct, isKind, productRefs, startJob } from "@/lib/studio";
 import { defaultsForAi } from "@/lib/listingDefaults";
-import { photosForProduct } from "@/lib/photoRoom";
+import { copyFile, photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { defaultQty, sellingIds, setKeepQty } from "@/lib/stockControl";
 import { autoAplus } from "@/lib/aplus/store";
@@ -125,7 +125,9 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const dupe = varRows.map((r) => r.sku.trim()).find((s2, i, a) => s2 && a.indexOf(s2) !== i);
   if (dupe) return { error: `SKU ${dupe} is used twice in the variations.` };
   const roomIds = String(f.get("room_photos") ?? "").split(",").map(Number).filter(Boolean);
-  if (!url && !notes && !photos.length && !roomIds.length && !pages.length && !basics.features) {
+  // Pictures made by the Image studio on this page (gs_<kind>_....jpg), copied so the studio run keeps its own.
+  const madeNames = String(f.get("made_photos") ?? "").split(",").filter((n) => /^gs_[a-z]+_[A-Za-z0-9-]+\.jpg$/.test(n));
+  if (!url && !notes && !photos.length && !roomIds.length && !madeNames.length && !pages.length && !basics.features) {
     return { error: "Add at least one photo, a link, a saved webpage, key features or some notes." };
   }
   const weightG = (pkg?.weight ? toGrams(pkg.weight, pkg.weight_unit) : null) ?? (basics.item_weight ? toGrams(basics.item_weight.value, basics.item_weight.unit) : null);
@@ -135,14 +137,19 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   for (const file of photos) uploaded.push((await saveImage(Buffer.from(await file.arrayBuffer()))) ?? "");
   const fromRoom = await photosForProduct(roomIds);
   const roomMap = Object.fromEntries(roomIds.map((id, k) => [id, fromRoom[k]]));
+  const madeMap: Record<string, string> = {};
+  for (const n of madeNames) {
+    const c = await copyFile(n);
+    if (c) madeMap[n] = c;
+  }
   const order = String(f.get("photo_order") ?? "").split(",").filter(Boolean);
   const images: string[] = [];
   if (order.length) {
     for (const o of order) {
-      const v = o[0] === "f" ? uploaded[Number(o.slice(1))] : roomMap[Number(o.slice(1))];
+      const v = o[0] === "f" ? uploaded[Number(o.slice(1))] : o[0] === "m" ? madeMap[o.slice(1)] : roomMap[Number(o.slice(1))];
       if (v) images.push(v);
     }
-  } else images.push(...uploaded.filter(Boolean), ...fromRoom);
+  } else images.push(...uploaded.filter(Boolean), ...fromRoom, ...Object.values(madeMap));
 
 
   const textParts: string[] = [];
@@ -196,6 +203,9 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   db().prepare(`UPDATE products SET basics = ?, package = ?, photo_drafts = ?, weight_g = COALESCE(?, weight_g) WHERE id = ?`).run(
     Object.keys(basics).length ? JSON.stringify(basics) : null, pkg ? JSON.stringify(pkg) : null, drafts ? JSON.stringify(drafts) : null, weightG, id);
   saveChannelFields(id, f);
+  // Studio pictures take their places (main on white first, size chart last) and the eBay hero is eBay-only.
+  const made = images.filter((i) => i.startsWith("gs_"));
+  if (made.length) addToProduct(id, made);
   if (varRows.length) {
     try {
       createVariantRows(id, varRows, moveStock, user.id);

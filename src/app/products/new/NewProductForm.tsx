@@ -7,7 +7,8 @@ import { AccountPicker } from "@/components/AccountPicker";
 import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
 import { SizeChartPicker } from "@/components/SizeChartPicker";
 import { PromptPicker } from "@/components/PromptPicker";
-import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
+import { PhotoDrop, type Item, type RoomGroup } from "@/components/PhotoDrop";
+import { StudioPanel } from "./StudioPanel";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
 import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
@@ -59,6 +60,8 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
 
 export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, preRoom = [], studio, summary, defaults, reqAccounts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; preRoom?: { id: number; file: string }[]; studio?: StudioProps; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
   const [studioOn, setStudioOn] = useState(!!studio?.on);
+  const [photoItems, setPhotoItems] = useState<Item[]>([]);
+  const [addMade, setAddMade] = useState<{ files: string[]; seq: number }>({ files: [], seq: 0 });
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
@@ -109,7 +112,8 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
-        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} /></div>
+        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} /></div>
+        <StudioPanel ready={!!studio?.ready} kinds={studio?.kinds ?? []} items={photoItems} onAdd={(files) => { setAddMade((c) => ({ files, seq: c.seq + 1 })); setStudioOn(false); }} />
         <label>
           Photos for each channel
           <select name="photo_mode" defaultValue={defaults.photo_mode}>
@@ -245,13 +249,14 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       </div>
 
       <div className="card stack" id="studio">
-        <h2 style={{ marginTop: 0 }}>Product images with Gemini</h2>
+        <h2 style={{ marginTop: 0 }}>Or make the Gemini images after the listing is written</h2>
         {studio?.ready ? (
           <>
             <label className="check">
               <input type="checkbox" name="studio_on" value="1" checked={studioOn} onChange={(e) => setStudioOn(e.target.checked)} />
               <span>
                 <strong>Make listing pictures with Gemini once the listing is written</strong>
+                <span className="hint">Leave this off if you made them in step 1.</span>
                 <span className="hint">Made from your photos and the listing&apos;s facts, in the style of your <Link href="/studio#skill">Gemini instructions</Link>. They are added to the product (main image on pure white first) and go to every channel and A+. Remove any you do not like on the product&apos;s Photos tab.</span>
               </span>
             </label>
