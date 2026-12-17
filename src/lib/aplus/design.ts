@@ -18,7 +18,7 @@ Format: a landscape banner. It will be cut to 970 x 600 pixels (1.62 : 1), so ke
 Look: modern, premium, bright and clean, like the A+ banners of top Amazon brands. Colours: main ${t.primary}, second ${t.secondary} (use them together in smooth gradients), highlight ${t.accent}. Smooth curved wave shapes, soft shadows, lots of breathing room.
 Lettering: a big, heavy, rounded sans-serif headline in CAPITAL letters (two colours where it fits), an elegant handwritten script line just above it, and the tagline in a rounded coloured bar. Spell every word EXACTLY as given below, in UK English, and write NO other words, numbers, prices, ratings, badges, logos, watermarks, URLs or Amazon branding.
 Phones: most buyers see this at 375 px wide, so the smallest lettering must be at least 1/18 of the banner height, with strong contrast; never put lettering over a busy part of a photo.
-The product: the attached photos show the real product. Show THIS exact product with the same shape, colour, pattern, fabric, stitching and parts. Do not change it, add features, add brand names or show other products. People and rooms must look real, natural and happy, in a bright UK home.${style.trim() ? `\nThe seller's design notes (follow them where they do not break the rules above): ${style.trim()}` : ""}`;
+The product: the attached photos show the real product. Show THIS exact product with the same shape, colour, pattern, fabric, stitching and parts. Do not change it, add features, add brand names or show other products. People and rooms must look real, natural and happy, in a bright UK home. Show every person whole from the shoulders up at least: the full head and face inside the frame with space above, never cut off at the edge.${style.trim() ? `\nThe seller's design notes (follow them where they do not break the rules above): ${style.trim()}` : ""}`;
 
 function layout(m: Module): string {
   const it = m.items;
@@ -69,6 +69,7 @@ async function geminiBrand(b: BrandStory, t: Theme, photos: string[], style: str
   const bg = (shape: string) => `You design the background picture of an Amazon "From the brand" Brand Story${brand ? ` for ${brand}` : ""}. ${shape}
 A photo of ${scene}, showing THIS exact product from the attached photos (same colour, shape and details). Natural light, premium and calm, colours that sit well with ${t.primary} and ${t.secondary}.
 Amazon places the logo and text over the LEFT third: keep the left third soft and simple (plain wall, sky or soft gradient in ${t.primary}), with the product and any people on the right.
+Compose the scene so it reads as a complete photo: if a person wears or uses the product, show them whole and natural (sitting or relaxing, full head and face visible with space above the head, never cropped at the top or side), centred in the right two thirds.
 NO lettering, words, logos or watermarks anywhere.${style.trim() ? `\nSeller's notes: ${style.trim()}` : ""}`;
   const desktop = await geminiImage(bg("Very wide banner (1464 x 625 px)."), refs, 1464, 625, "21:9");
   const mobile = await geminiImage(bg("Tall phone picture (463 x 625 px); keep the top third soft and simple instead of the left."), refs, 926, 1250, "3:4");

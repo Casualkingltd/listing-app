@@ -273,14 +273,35 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
           </div>
           <p className="hint" style={{ margin: 0 }}>A swipe carousel above the banners: a background with your logo, an About card, a &quot;What makes us better&quot; card and three questions. Amazon puts your title and text over the left of the background.</p>
           {b.on && b.images.desktop && (
-            <div className="ap-brand">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={`/files/${b.images.desktop}`} alt="Brand Story background" className="ap-brand-bg" />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {b.images.better && <img src={`/files/${b.images.better}`} alt="What makes us better card" className="ap-brand-card" />}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {b.images.logo && <img src={`/files/${b.images.logo}`} alt="Logo" className="ap-brand-logo" />}
-            </div>
+            <>
+              <span className="label-text">Preview: how Amazon shows it (swipe the cards on a phone)</span>
+              <div className={`ap-bs ${gemini ? "" : "ap-bs-dark"}`} style={{ backgroundImage: `url(/files/${b.images.desktop})` }}>
+                <div className="ap-bs-text">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {b.images.logo ? <img src={`/files/${b.images.logo}`} alt="Logo" className="ap-bs-logo" /> : <span className="ap-bs-nologo">Your logo</span>}
+                  {b.title && <b>{b.title}</b>}
+                  {b.description && <p>{b.description}</p>}
+                </div>
+                <div className="ap-bs-cards">
+                  <div className="ap-bs-card">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {b.images.logo ? <img src={`/files/${b.images.logo}`} alt="" className="ap-bs-card-logo" /> : <span className="ap-bs-nologo">Your logo</span>}
+                    {b.about_title && <b>{b.about_title}</b>}
+                    {b.slogan && <p>{b.slogan}</p>}
+                  </div>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {b.images.better && <img src={`/files/${b.images.better}`} alt="What makes us better card" className="ap-bs-card ap-bs-img" />}
+                  {b.qa.some((x) => x.q) && (
+                    <div className="ap-bs-card ap-bs-qa">
+                      {b.qa.filter((x) => x.q).map((x, i) => (
+                        <div key={i}><b>{x.q}</b><p>{x.a}</p></div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {!b.logo && <p className="warn" style={{ margin: 0 }}>Upload your logo below: Amazon needs it for the About card.</p>}
+            </>
           )}
           <div className="grid2">
             <Field label="Title" name="brand.title" value={b.title} max={LIMITS.bsTitle} />
