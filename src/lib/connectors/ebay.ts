@@ -21,6 +21,7 @@ const SCOPES = [
   "https://api.ebay.com/oauth/api_scope/sell.account",
   "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
   "https://api.ebay.com/oauth/api_scope/sell.stores",
+  "https://api.ebay.com/oauth/api_scope/sell.marketing",
 ];
 // Accounts connected before Store categories were added only granted these; asking for more on refresh would fail.
 const OLD_SCOPES = SCOPES.slice(0, 4);
@@ -772,6 +773,100 @@ export async function ebayRequiredAspects(accountId: number, categoryIdValue: st
       ...(a.aspectConstraint?.aspectEnabledForVariations && /size|colou?r|style/i.test(a.localizedAspectName) ? { byVariation: true } : {}),
     }));
   return fields;
+}
+
+// ---------- Multi-buy offers (Marketing API, Discounts Manager) ----------
+// Volume pricing ("Buy 2, save 5%; 3, save 10%; 4+, save 15%") is eBay's multi-buy: tiers for 2, 3 and 4 items.
+// Bigger tiers (e.g. buy 6, save 20%) go in an order discount. eBay gives the buyer only the best one of the two.
+
+/** True when this eBay account was connected with permission to manage discounts. */
+export function ebayCanManageOffers(accountId: number) {
+  const c = readCreds(accountId);
+  return !!c.refresh_token && grantedScopes(c).includes("sell.marketing");
+}
+
+export type EbayPromo = {
+  kind: "VOLUME_DISCOUNT" | "ORDER_DISCOUNT";
+  name: string;
+  description?: string;
+  /** Listing IDs, or null for every fixed-price listing in the shop. */
+  listingIds: string[] | null;
+  rules: { minQuantity: number; pct: number }[];
+  imageUrl?: string | null;
+};
+
+function promoBody(p: EbayPromo, start: Date, end: Date) {
+  return {
+    name: p.name.slice(0, 90),
+    ...(p.description ? { description: p.description.slice(0, 50) } : {}),
+    marketplaceId: MARKETPLACE,
+    promotionStatus: "SCHEDULED",
+    promotionType: p.kind,
+    startDate: start.toISOString(),
+    endDate: end.toISOString(),
+    ...(p.imageUrl ? { promotionImageUrl: p.imageUrl } : {}),
+    // Any mix of items counts ("Save 5% on any 2 qualifying items").
+    ...(p.kind === "VOLUME_DISCOUNT" ? { applyDiscountToSingleItemOnly: false } : {}),
+    inventoryCriterion: p.listingIds ? { inventoryCriterionType: "INVENTORY_BY_VALUE", listingIds: p.listingIds } : { inventoryCriterionType: "INVENTORY_ANY" },
+    discountRules: p.rules.map((r, i) => ({
+      discountSpecification: { minQuantity: r.minQuantity },
+      discountBenefit: { percentageOffOrder: String(r.pct) },
+      ruleOrder: i + 1,
+    })),
+  };
+}
+
+type PromoSummary = { promotionId: string; name: string; promotionStatus: string; promotionType?: string; endDate?: string };
+
+/** The shop's discounts made by ListFlow (by name), newest first. */
+export async function ebayListPromotions(accountId: number): Promise<PromoSummary[]> {
+  const out: PromoSummary[] = [];
+  for (let offset = 0; offset < 1000; offset += 200) {
+    const r = await call<{ promotions?: PromoSummary[]; total?: number }>(accountId, `/sell/marketing/v1/promotion?marketplace_id=${MARKETPLACE}&limit=200&offset=${offset}`);
+    out.push(...(r?.promotions ?? []));
+    if (!r?.promotions?.length || out.length >= (r.total ?? 0)) break;
+  }
+  return out;
+}
+
+/** Creates or updates one discount. Returns its eBay promotion ID. A running discount whose tiers eBay will not
+ *  let us change is ended and made again. */
+export async function ebaySavePromotion(accountId: number, p: EbayPromo, knownId?: string | null): Promise<string> {
+  const start = new Date(Date.now() + 5 * 60_000);
+  // A year ahead; the daily check moves it on, so the offer never runs out.
+  const end = new Date(Date.now() + 365 * 864e5);
+  if (knownId) {
+    try {
+      const cur = await call<{ startDate?: string; promotionStatus?: string }>(accountId, `/sell/marketing/v1/item_promotion/${encodeURIComponent(knownId)}`);
+      const running = cur?.promotionStatus === "RUNNING" || cur?.promotionStatus === "PAUSED";
+      const s = running && cur?.startDate ? new Date(cur.startDate) : start;
+      await call(accountId, `/sell/marketing/v1/item_promotion/${encodeURIComponent(knownId)}`, { method: "PUT", json: promoBody(p, s, end) });
+      if (cur?.promotionStatus === "PAUSED") await ebayResumePromotion(accountId, knownId);
+      return knownId;
+    } catch (e) {
+      // Gone, ended, or not changeable while running: end it and make a new one below.
+      await ebayEndPromotion(accountId, knownId).catch(() => {});
+      if (!(e instanceof ApiError)) throw e;
+    }
+  }
+  await call(accountId, `/sell/marketing/v1/item_promotion`, { method: "POST", json: promoBody(p, start, end) });
+  // eBay gives the new ID only in a header; find it by its name instead.
+  const found = (await ebayListPromotions(accountId)).find((x) => x.name === p.name.slice(0, 90) && x.promotionId !== knownId && ["SCHEDULED", "RUNNING", "DRAFT"].includes(x.promotionStatus));
+  if (!found) throw new Error(`eBay accepted the discount "${p.name}" but did not list it yet. It is checked again in a few minutes.`);
+  return found.promotionId;
+}
+
+export async function ebayResumePromotion(accountId: number, id: string) {
+  await call(accountId, `/sell/marketing/v1/promotion/${encodeURIComponent(id)}/resume`, { method: "POST" });
+}
+
+/** Stops a discount: pauses it when running, deletes it when it has not started. */
+export async function ebayEndPromotion(accountId: number, id: string) {
+  try {
+    await call(accountId, `/sell/marketing/v1/promotion/${encodeURIComponent(id)}/pause`, { method: "POST" });
+  } catch {
+    await call(accountId, `/sell/marketing/v1/item_promotion/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
 }
 
 // ---------- Ending a listing ----------

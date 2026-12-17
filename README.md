@@ -31,6 +31,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Orders can be deleted (stock goes back if not shipped).
 - AI prompts: saved category prompts (all channels) and per-channel prompts with default settings and required details; chosen from dropdowns on Add product and remembered. Add your own channels.
 - Variations (size, colour...): each with its own SKU, stock, supplier code and price; exported as parent/child rows; published to eBay and TikTok as one multi-variation listing, and to Amazon as a parent with one child per variation (the variation theme, e.g. SIZE/COLOR, is picked from what the Amazon category allows). Every detail the Amazon category requires (fabric type, country of origin, apparel size...) is filled from the product basics and listing, the rest by the AI, kept on the product and shown under Publish.
+- Multi-buy offers (Settings → Multi-buy offers): tiers such as save 5% on any 2, 10% on any 3, 15% on any 4, 20% on 6. On eBay ListFlow keeps them running itself in Discounts Manager (multi-buy for 2–4 items, an order discount for bigger tiers), for every listing in the shop or only ListFlow's, with new listings joining automatically. Amazon and TikTok Shop cannot take offers from other software, so the page gives the Seller Central steps and each account's SKU list. A profit check lists products that would fall below their margin and can leave them out.
 - Main photo per channel (e.g. hero image on eBay, white background on Amazon).
 
 ## Phase 2
