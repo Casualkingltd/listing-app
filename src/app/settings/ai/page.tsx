@@ -1,7 +1,7 @@
 import { SettingsShell } from "@/components/SettingsShell";
 import { SubmitButton } from "@/components/SubmitButton";
 import { aiKeyInfo } from "@/lib/aiKey";
-import { saveAiKeyAction, saveGeminiAction, saveImageAiKeyAction } from "./actions";
+import { removeGeminiKeyAction, removeImageAiKeyAction, saveAiKeyAction, saveGeminiAction, saveImageAiKeyAction } from "./actions";
 import { geminiInfo } from "@/lib/aplus/gemini";
 import { getSettingValue } from "@/lib/aplus/store";
 import { imageAiInfo } from "@/lib/aplus/imageAi";
@@ -51,7 +51,7 @@ export default async function AiKeyPage({ searchParams }: { searchParams: Promis
         <span className="hint">The A+ is only made, never sent: you check it on the product&apos;s A+ page and send it yourself. Products that already have A+ are left alone.</span>
         <div className="spread" style={{ justifyContent: "flex-start" }}>
           <SubmitButton pending="Saving and testing...">Save</SubmitButton>
-          {gem.from === "app" && <SubmitButton className="secondary" name="remove" value="1" pending="Removing...">Remove key</SubmitButton>}
+          {gem.from === "app" && <SubmitButton className="secondary" formAction={removeGeminiKeyAction} pending="Removing...">Remove key</SubmitButton>}
         </div>
       </form>
       <form action={saveImageAiKeyAction} className="card stack" id="image-ai">
@@ -70,7 +70,7 @@ export default async function AiKeyPage({ searchParams }: { searchParams: Promis
         </label>
         <div className="spread" style={{ justifyContent: "flex-start" }}>
           <SubmitButton pending="Saving and testing...">Save and test</SubmitButton>
-          {img.from === "app" && <SubmitButton className="secondary" name="remove" value="1" pending="Removing...">Remove key</SubmitButton>}
+          {img.from === "app" && <SubmitButton className="secondary" formAction={removeImageAiKeyAction} pending="Removing...">Remove key</SubmitButton>}
         </div>
       </form>
     </SettingsShell>
