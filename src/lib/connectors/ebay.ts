@@ -272,15 +272,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
     ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
   };
 
-  let offerId = p.offerId ?? null;
-  if (!offerId) {
-    const existing = await call<{ offers?: { offerId: string }[] }>(p.accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(p.sku)}&marketplace_id=${MARKETPLACE}`).catch(
-      (e: ApiError) => (noOffer(e) ? { offers: [] } : Promise.reject(e)),
-    );
-    offerId = existing.offers?.[0]?.offerId ?? null;
-  }
-  if (offerId) await call(p.accountId, `/sell/inventory/v1/offer/${offerId}`, { method: "PUT", json: offer });
-  else offerId = (await call<{ offerId: string }>(p.accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer })).offerId;
+  const offerId = await saveOffer(p.accountId, p.sku, offer, p.offerId);
 
   const pub = await call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/${offerId}/publish`, { method: "POST" });
   return { externalId: pub.listingId, offerId, url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
@@ -292,6 +284,44 @@ export function itemDescription(html: string) {
   if (html.length <= 4000) return html;
   const text = html.replace(/<(br|\/p|\/li|\/tr|\/h\d)[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
   return text.length <= 4000 ? text : text.slice(0, 3990).replace(/\s+\S*$/, "") + "...";
+}
+
+/** Create the offer for a SKU, or update the one eBay already holds. The SKU's offer is looked up first;
+ *  if eBay still answers "Offer entity already exists" (25002), the offerId in that error is updated instead,
+ *  and a stored offerId eBay no longer knows is dropped. Returns the offerId. */
+export async function saveOffer(accountId: number, sku: string, offer: unknown, knownId?: string | null): Promise<string> {
+  const put = async (id: string) => {
+    await call(accountId, `/sell/inventory/v1/offer/${id}`, { method: "PUT", json: offer });
+    return id;
+  };
+  if (knownId && knownId !== "group") {
+    try {
+      return await put(knownId);
+    } catch (e) {
+      if (!(e instanceof ApiError && noOffer(e))) throw e;
+    }
+  }
+  const existing = await call<{ offers?: { offerId: string; marketplaceId?: string }[] }>(accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${MARKETPLACE}`).catch(
+    (e: ApiError) => (noOffer(e) ? { offers: [] } : Promise.reject(e)),
+  );
+  const found = existing.offers?.find((o) => !o.marketplaceId || o.marketplaceId === MARKETPLACE)?.offerId ?? existing.offers?.[0]?.offerId;
+  if (found) return put(found);
+  try {
+    return (await call<{ offerId: string }>(accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer })).offerId;
+  } catch (e) {
+    const id = e instanceof ApiError ? existingOfferId(e) : null;
+    if (id) return put(id);
+    throw e;
+  }
+}
+
+/** The offerId in eBay's "Offer entity already exists" (25002) error, from its parameters or its message. */
+export function existingOfferId(e: ApiError): string | null {
+  const errors = ((e.body as { errors?: { errorId?: number; message?: string; parameters?: { name?: string; value?: string }[] }[] } | null)?.errors ?? []);
+  const err = errors.find((x) => x.errorId === 25002);
+  if (!err) return null;
+  const param = err.parameters?.find((x) => /offer/i.test(x.name ?? "") && /^\d+$/.test(x.value ?? ""))?.value;
+  return param ?? (err.message ?? e.message).match(/offerId[^\d]*(\d+)/i)?.[1] ?? null;
 }
 
 /** eBay answers "no offer for this SKU yet" with 404, or 400 and error 25713. */
@@ -393,13 +423,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       merchantLocationKey: location,
       ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
     };
-    const existing = await call<{ offers?: { offerId: string }[] }>(p.accountId, `/sell/inventory/v1/offer?sku=${encodeURIComponent(v.sku)}&marketplace_id=${MARKETPLACE}`).catch(
-      (e: ApiError) => (noOffer(e) ? { offers: [] } : Promise.reject(e)),
-    );
-    const id = existing.offers?.[0]?.offerId;
-    await step(`the offer for ${v.sku}`, () =>
-      id ? call(p.accountId, `/sell/inventory/v1/offer/${id}`, { method: "PUT", json: offer }) : call(p.accountId, `/sell/inventory/v1/offer`, { method: "POST", json: offer }),
-    );
+    await step(`the offer for ${v.sku}`, () => saveOffer(p.accountId, v.sku, offer));
   }
   const pub = await step("publishing", () => call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/publish_by_inventory_item_group`, {
     method: "POST",
