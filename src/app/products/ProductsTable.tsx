@@ -199,7 +199,7 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
                     <strong>{r.sku}{r.deleted ? <span className="badge" style={{ marginLeft: 8 }}>deleted from ListFlow</span> : null}</strong>
                     {r.channels.map((c) => (
                       <div key={c.accountId} style={{ fontSize: 13 }} className={c.ok ? "" : "danger-text"}>
-                        {c.ok ? "✓" : "✗"} {c.accountName}: {c.message}
+                        {c.ok ? "✓" : "✗"} {CHANNEL[c.channel] ?? c.channel}: {c.accountName}: {c.message}
                       </div>
                     ))}
                     {r.note && <div className="muted" style={{ fontSize: 13 }}>{r.note}</div>}
