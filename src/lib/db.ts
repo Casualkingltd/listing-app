@@ -592,6 +592,26 @@ const MIGRATIONS: string[] = [
      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
      PRIMARY KEY (product_id, account_id)
    );`,
+  // Image studio: one run of Gemini product pictures (main on white, infographic, lifestyle...),
+  // from reference photos, screenshots and details, for a product or on its own (product_id NULL).
+  // results: [{ kind, file, error }] in the order asked. keep: add the pictures straight to the product.
+  `CREATE TABLE studio_jobs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
+     name TEXT,
+     refs TEXT NOT NULL DEFAULT '[]',
+     details TEXT,
+     extra TEXT,
+     kinds TEXT NOT NULL DEFAULT '[]',
+     results TEXT NOT NULL DEFAULT '[]',
+     keep INTEGER NOT NULL DEFAULT 0,
+     then_aplus INTEGER NOT NULL DEFAULT 0,
+     status TEXT NOT NULL DEFAULT 'running',
+     error TEXT,
+     created_by INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 function migrate(db: Database.Database) {

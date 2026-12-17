@@ -35,9 +35,10 @@ export async function shrink(f: File): Promise<File> {
  * Photos for a new product: drag files in, pick them, or take them from the Photo room.
  * Sends the files as "photos", the room photo ids as "room_photos", and the order as "photo_order".
  */
-export function PhotoDrop({ name = "photos", max = 12, room = [] }: { name?: string; max?: number; room?: RoomGroup[] }) {
+export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = [] }: { name?: string; max?: number; room?: RoomGroup[]; preselect?: { id: number; file: string }[] }) {
   const input = useRef<HTMLInputElement>(null);
-  const [items, setItems] = useState<Item[]>([]);
+  // Photo room photos already chosen when the page opens (e.g. pictures from the Image studio).
+  const [items, setItems] = useState<Item[]>(() => preselect.slice(0, max).map((p) => ({ key: `r${p.id}`, kind: "room" as const, id: p.id, url: `/files/${p.file}` })));
   const [over, setOver] = useState(false);
   const [showRoom, setShowRoom] = useState(false);
   const [group, setGroup] = useState(room[0]?.id ?? 0);

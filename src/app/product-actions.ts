@@ -298,7 +298,14 @@ export async function keepDraftAction(f: FormData) {
   const name = String(f.get("name"));
   const d = drafts(id);
   const keep = name === "*" ? d.drafts : d.drafts.filter((x) => x === name);
-  db().prepare(`UPDATE products SET images = ?, draft_images = ? WHERE id = ?`).run(JSON.stringify([...d.images, ...keep]), JSON.stringify(d.drafts.filter((x) => !keep.includes(x))), id);
+  // Image studio pictures take their place: main photo first (and main on every channel), size chart last.
+  const studio = keep.filter((x) => x.startsWith("gs_"));
+  const plain = keep.filter((x) => !x.startsWith("gs_"));
+  db().prepare(`UPDATE products SET images = ?, draft_images = ? WHERE id = ?`).run(JSON.stringify([...d.images, ...plain]), JSON.stringify(d.drafts.filter((x) => !keep.includes(x))), id);
+  if (studio.length) {
+    const { addToProduct } = await import("@/lib/studio");
+    addToProduct(id, studio);
+  }
   revalidatePath(`/products/${id}`);
 }
 

@@ -37,6 +37,9 @@ import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
 import { shopCode, uniqueSku, withCode } from "@/lib/skus";
 import { coveredField, coveredNote, defaultsCover } from "@/lib/listingDefaults";
+import { kindLabel, productJob, studioReady, studioSettings } from "@/lib/studio";
+import { StudioKinds } from "@/components/StudioKinds";
+import { productStudioAction, redoStudioAction } from "@/app/studio-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -99,6 +102,8 @@ export default async function ProductPage({
   );
   const amazonAccounts = accounts.filter((a) => a.channel === "amazon");
   const aplusRows = listAplus(p.id);
+  const studioJob = productJob(p.id);
+  const studioKinds = studioSettings().kinds;
   const step = !skuOk ? 1 : approvedCount < listingKeys.length || !listingKeys.length ? 2 : 3;
 
   return (
@@ -383,6 +388,53 @@ export default async function ProductPage({
           <input type="file" name="photos" accept="image/*" multiple style={{ width: "auto" }} />
           <SubmitButton className="secondary" pending="Uploading...">Add photos</SubmitButton>
         </form>
+        <div id="studio" className="stack" style={{ marginTop: 14, padding: 14, border: "1px solid var(--line)", borderRadius: 10 }}>
+          {studioJob?.status === "running" && <AutoRefresh every={5000} />}
+          <div className="spread">
+            <h3 style={{ margin: 0 }}>Make images with Gemini</h3>
+            <a className="hint" href="/studio#skill">Your Gemini instructions</a>
+          </div>
+          {msg && /Gemini|picture/.test(msg) && <p className={/^Gemini is making/.test(msg) ? "ok" : "warn"} style={{ margin: 0 }}>{msg}</p>}
+          {studioJob && (
+            <div className="stack" style={{ gap: 6 }}>
+              <span className="hint">
+                {studioJob.status === "running"
+                  ? `Gemini is making ${studioJob.kinds.length} picture(s): ${studioJob.results.filter((r) => r.file).length} ready so far. ${studioJob.keep ? "They are added to the photos when all are done." : "They appear under AI photo drafts when all are done."}`
+                  : `Last run: ${studioJob.results.filter((r) => r.file).length} of ${studioJob.results.length} made${studioJob.keep ? " and added to the photos" : ""}.`}
+              </span>
+              {studioJob.results.filter((r) => r.error || r.note?.startsWith("Still")).map((r) => (
+                <form key={r.kind} action={redoStudioAction} className="row warn" style={{ margin: 0 }}>
+                  <input type="hidden" name="job_id" value={studioJob.id} />
+                  <input type="hidden" name="kind" value={r.kind} />
+                  <span><strong>{kindLabel(r.kind)}:</strong> {r.error ?? r.note}</span>
+                  {studioJob.status !== "running" && <SubmitButton className="secondary" pending="Starting...">Try again</SubmitButton>}
+                </form>
+              ))}
+            </div>
+          )}
+          {studioReady() ? (
+            <form action={productStudioAction} className="stack">
+              <input type="hidden" name="id" value={p.id} />
+              <span className="hint" style={{ margin: 0 }}>Made from this product&apos;s photos and its listing facts. The main image is pure white with no text; the eBay hero (with flag and badges) goes to eBay only.</span>
+              <StudioKinds selected={studioKinds} />
+              <div className="grid2">
+                <label>
+                  Extra reference photos or screenshots (optional)
+                  <input type="file" name="ref_photos" accept="image/*" multiple />
+                </label>
+                <label>
+                  Anything else for these pictures (optional)
+                  <textarea name="extra" rows={2} placeholder="e.g. Christmas feel. Lifestyle with a boy aged 8." />
+                </label>
+              </div>
+              <label className="check">
+                <input type="checkbox" name="keep" value="1" />
+                <span><strong>Add them straight to the photos</strong><span className="hint">Otherwise they wait under AI photo drafts for you to keep.</span></span>
+              </label>
+              <div><SubmitButton pending="Sending to Gemini..." >{studioJob?.status === "running" ? "Make more" : "Make the pictures"}</SubmitButton></div>
+            </form>
+          ) : <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <a href="/settings/ai#gemini">Settings → AI key</a> to make the main image, infographics, lifestyle and more here.</p>}
+        </div>
         {draftImgs.length > 0 && (
         <div id="drafts" className="stack" style={{ marginTop: 14 }}>
           <h3 style={{ margin: 0 }}>AI photo drafts</h3>

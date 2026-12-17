@@ -112,7 +112,12 @@ export function saveDefaultInstructions(text: string) {
 
 export function productPhotos(p: Product, doc?: AplusDoc): string[] {
   const kids = listVariants(p.id).map((k) => k.image).filter((i): i is string => !!i);
-  return [...new Set([...p.images, ...kids, ...(doc?.made ?? [])])];
+  // Pictures made for one other channel (e.g. the Image studio's eBay hero with badges) never go into A+.
+  let only: Record<string, string> = {};
+  try {
+    only = p.channel_only ? JSON.parse(p.channel_only) : {};
+  } catch {}
+  return [...new Set([...p.images.filter((i) => !only[i] || only[i] === "amazon"), ...kids, ...(doc?.made ?? [])])];
 }
 
 function brandFor(p: Product, accountId: number) {
