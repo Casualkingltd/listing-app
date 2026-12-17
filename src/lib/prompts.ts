@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { CHANNELS } from "./channels";
+import { STARTER_PROMPTS } from "./starterPrompts";
 
 // Saved AI instructions. Channel prompts apply to one channel's listing;
 // category prompts (the "master" prompt) apply to every channel.
@@ -186,4 +187,42 @@ export function readPromptChoice(f: FormData): PromptChoice | null {
     setLastPromptId(c.key, choice.channels[c.key].id);
   }
   return choice;
+}
+
+// ---------- Ready-made prompts ----------
+
+/**
+ * Adds the ready-made prompts that are missing. A prompt you already have with the same name is left alone,
+ * unless replace is set. Without replace, General only gets its empty boxes filled.
+ */
+export function installStarterPrompts(replace: boolean) {
+  const gid = ensureGeneral();
+  const out = { added: [] as string[], replaced: [] as string[], kept: [] as string[], generalFilled: 0 };
+  db().transaction(() => {
+    for (const s of STARTER_PROMPTS) {
+      const isGeneral = s.name.toLowerCase() === "general";
+      const row = db().prepare(`SELECT id FROM prompts WHERE kind = 'category' AND name = ? COLLATE NOCASE`).get(s.name) as { id: number } | undefined;
+      const existing = getPrompt(isGeneral ? gid : row?.id);
+      if (isGeneral && existing && !replace) {
+        const texts = categoryTexts(existing.id);
+        const fill: Record<string, string> = {};
+        for (const [k, v] of Object.entries(s.channels)) if (!texts[k]?.trim()) fill[k] = v;
+        if (!existing.body.trim() || existing.body.trim() === "No special rules for this category.") {
+          savePrompt({ ...existing, body: s.body });
+          out.generalFilled++;
+        }
+        saveCategoryTexts(existing.id, fill);
+        out.generalFilled += Object.keys(fill).length;
+        continue;
+      }
+      if (existing && !replace) {
+        out.kept.push(s.name);
+        continue;
+      }
+      const id = savePrompt({ id: existing?.id, kind: "category", name: existing?.name ?? s.name, body: s.body, defaults: s.defaults, required: s.required });
+      saveCategoryTexts(id, s.channels);
+      (existing ? out.replaced : out.added).push(s.name);
+    }
+  })();
+  return out;
 }

@@ -1,12 +1,13 @@
 import { categoryTexts, listCategories, listingChannels, PROMPT_DEFAULTS } from "@/lib/prompts";
-import { addChannelAction, deleteCategoryAction, deleteChannelAction, saveCategoryAction } from "@/app/product-actions";
+import { addChannelAction, deleteCategoryAction, deleteChannelAction, installStarterPromptsAction, saveCategoryAction } from "@/app/product-actions";
+import { STARTER_PROMPTS } from "@/lib/starterPrompts";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { CategorySelect } from "./CategorySelect";
 
 export const dynamic = "force-dynamic";
 
-export default async function PromptsPage({ searchParams }: { searchParams: Promise<{ cat?: string; saved?: string; error?: string }> }) {
+export default async function PromptsPage({ searchParams }: { searchParams: Promise<{ cat?: string; saved?: string; error?: string; info?: string }> }) {
   const sp = await searchParams;
   const channels = listingChannels();
   const categories = listCategories();
@@ -18,13 +19,27 @@ export default async function PromptsPage({ searchParams }: { searchParams: Prom
     <>
       <h1>AI prompts</h1>
       {sp.error && <p className="warn">{sp.error}</p>}
-      {sp.saved && <p className="ok">Saved.</p>}
+      {sp.saved && <p className="ok">{sp.info ?? "Saved."}</p>}
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>Your AI prompts</h2>
         <p className="hint" style={{ margin: 0 }}>Each AI prompt holds instructions for every channel. On Add product you pick one, and each channel&apos;s instructions go with it. Product categories (Men, Women...) are on their own page: <a href="/categories">Categories</a>.</p>
         <CategorySelect categories={categories} value={isNew ? "new" : String(p?.id ?? "")} />
       </div>
+
+      <form action={installStarterPromptsAction} className="card stack">
+        <h2 style={{ marginTop: 0 }}>Ready-made prompts</h2>
+        <p className="hint" style={{ margin: 0 }}>
+          Detailed prompts written for Amazon, eBay, TikTok Shop, Etsy and OnBuy / Temu: titles, bullets, mobile-friendly descriptions, keywords, item specifics and each channel&apos;s current limits (Amazon titles are now 75 characters).
+          One for every listing (General) and one each for: {STARTER_PROMPTS.slice(1).map((s) => s.name).join(", ")}. Edit them here afterwards like any other prompt.
+        </p>
+        <label className="row" style={{ gap: 8, alignItems: "center" }}>
+          <input type="checkbox" name="replace" value="1" style={{ width: "auto" }} />
+          <span>Also replace prompts I already have with these names, including General (my changes in them are lost)</span>
+        </label>
+        <p className="hint" style={{ margin: 0 }}>Left unticked, prompts you already have are kept, and General only gets its empty boxes filled.</p>
+        <div><SubmitButton pending="Adding...">Add ready-made prompts</SubmitButton></div>
+      </form>
 
       <form action={saveCategoryAction} className="card stack" key={isNew ? "new" : p?.id}>
         {p && <input type="hidden" name="id" value={p.id} />}
