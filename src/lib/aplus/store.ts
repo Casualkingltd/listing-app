@@ -240,7 +240,16 @@ export async function sendToAmazon(productId: number, accountId: number, asins: 
   const p = getProduct(productId);
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
   if (!p || !a || a.channel !== "amazon") throw new Error("Pick an Amazon account.");
-  if (!asins.length) throw new Error("Add at least one ASIN: list the product on this account first, or type its ASINs.");
+  if (!asins.length) {
+    // Nothing typed: ask Amazon for the ASINs of this product's SKUs on the account.
+    const found = await findAsins(productId, accountId);
+    asins = found.asins;
+    if (!asins.length) {
+      const skus = found.missing.slice(0, 4).join(", ");
+      throw new Error(`Amazon has no ASIN for ${skus || "this product's SKUs"} on this account. Type the ASINs in the box (you can find them in Seller Central under Manage All Inventory) and press Send again.`);
+    }
+    saveAplusRow(productId, accountId, { amazon: { ...getAplus(productId, accountId).amazon, asins } });
+  }
   const bad = asins.filter((x) => !/^[A-Z0-9]{10}$/.test(x));
   if (bad.length) throw new Error(`These are not ASINs (10 letters and numbers): ${bad.join(", ")}`);
   await aplusReady(accountId);
