@@ -725,3 +725,4 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .drop-main.ref { background: #f79009; }
 .ref-toggle { display: flex; flex-direction: row; align-items: center; gap: 4px; font-size: 11px; font-weight: 400; color: #475467; justify-content: center; }
 .ref-toggle input { width: auto; margin: 0; }
+.ai-filled { background: #f0fdf4 !important; border-color: #86efac !important; }
