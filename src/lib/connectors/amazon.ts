@@ -129,6 +129,54 @@ type Market = (typeof AMAZON_MARKETS)[number];
 const productTypeOf = (p: PublishInput) =>
   String(p.category?.marketplace || p.listing.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
 
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The description laid out with the few tags Amazon shows (<p>, <b>, <br>, <ul>, <li>): paragraphs, bold
+ *  section headings ("Specifications:"), and "- " lines as a list. Plain text written as one block is split too:
+ *  "... Specifications: - Material: x - Fit: y" becomes a heading and a list. */
+export function amazonDescriptionHtml(text: string): string {
+  if (/<(p|br|ul|li|b)\b/i.test(text)) return text; // already laid out
+  let t = text.replace(/\r/g, "").trim();
+  // A list run into a paragraph: put each " - item" on its own line, and a heading before it on its own line.
+  t = t.replace(/([A-Za-z' ]{3,30}:)\s+-\s+/g, "\n$1\n- ").replace(/\s+-\s+(?=[A-Z][^-\n]{1,60}?:)/g, "\n- ");
+  const out: string[] = [];
+  let list: string[] = [];
+  let para: string[] = [];
+  const flushList = () => {
+    if (list.length) out.push(`<ul>${list.map((x) => `<li>${x}</li>`).join("")}</ul>`);
+    list = [];
+  };
+  const flushPara = () => {
+    if (para.length) out.push(`<p>${para.join("<br>")}</p>`);
+    para = [];
+  };
+  for (const raw of t.split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      flushList();
+      flushPara();
+      continue;
+    }
+    const bullet = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (bullet) {
+      flushPara();
+      const m = bullet[1].match(/^([^:]{2,40}):\s*(.+)$/);
+      list.push(m ? `<b>${esc(m[1])}:</b> ${esc(m[2])}` : esc(bullet[1]));
+      continue;
+    }
+    flushList();
+    if (/^[^.!?]{2,40}:$/.test(line)) {
+      flushPara();
+      out.push(`<p><b>${esc(line.slice(0, -1))}</b></p>`);
+      continue;
+    }
+    para.push(esc(line));
+  }
+  flushList();
+  flushPara();
+  return out.join("");
+}
+
 /** The text, brand and detail attributes every listing shares (parent, child or single item). */
 function textAttrs(p: PublishInput, mk: Market) {
   const l = p.listing;
@@ -139,7 +187,7 @@ function textAttrs(p: PublishInput, mk: Market) {
     item_name: v(String(l.title).slice(0, 200)),
     brand: v(String(p.extra.Brand || "Generic")),
     bullet_point: ((l.bullet_points as string[]) ?? []).slice(0, 5).map((b) => ({ value: b, language_tag: lang, marketplace_id: mp })),
-    product_description: v(String(l.description ?? "")),
+    product_description: v(amazonDescriptionHtml(String(l.description ?? ""))),
     generic_keyword: v(String(l.search_terms ?? "")),
     condition_type: [{ value: /used/i.test(String(p.extra.Condition)) ? "used_good" : "new_new", marketplace_id: mp }],
     ...(p.extra.Manufacturer ? { manufacturer: v(String(p.extra.Manufacturer)) } : {}),
@@ -465,6 +513,44 @@ export function pickTheme(dims: string[], allowed: string[]): string | null {
   return [...dims].sort((a, b) => (order.indexOf(a) + 1 || 9) - (order.indexOf(b) + 1 || 9)).join("/");
 }
 
+type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumNames?: string[] }> } };
+
+/** Sets the size inside every size detail with a list of sizes (apparel_size, footwear_size...) from each variation's Size. */
+async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]) {
+  const { ts, mk, productType } = ctx;
+  const sizeName = Object.keys(variants[0]?.options ?? {}).find((n) => dimOf(n) === "SIZE");
+  if (!sizeName) return;
+  const keys = Object.entries(ts.props)
+    .filter(([k, v]) => k !== "size" && (v as SizeProp).items?.properties?.size?.enum?.length)
+    .map(([k]) => k)
+    .filter((k) => ts.required.includes(k) || children.some((c) => k in c.attrs));
+  for (const key of keys) {
+    const props = (ts.props[key] as SizeProp).items!.properties!;
+    const codes = props.size!.enum!;
+    const names = props.size!.enumNames?.length === codes.length ? props.size!.enumNames! : codes;
+    const values = [...new Set(variants.map((v) => v.options[sizeName]).filter(Boolean))];
+    // Match against the names Amazon shows ("XX-Large", "5-6 Years") and the codes ("xx_l", "5_6_years").
+    const byName = await toAccepted("amazon", productType, `${key}.size`, values, [...names, ...codes]);
+    const classes = props.size_class?.enum ?? [];
+    variants.forEach((v, i) => {
+      const raw = v.options[sizeName];
+      const hit = byName[raw];
+      const idx = names.indexOf(hit) >= 0 ? names.indexOf(hit) : codes.indexOf(hit);
+      if (idx < 0) return;
+      const old = ((children[i].attrs[key] as Record<string, unknown>[] | undefined)?.[0] ?? {}) as Record<string, unknown>;
+      const cls = /year|month|age/i.test(names[idx] + codes[idx]) ? "age" : /^\d+(\.\d+)?$/.test(String(raw).trim()) ? "numeric" : "alpha";
+      const next: Record<string, unknown> = { ...old, size: codes[idx], marketplace_id: mk.id };
+      if (classes.includes(cls)) next.size_class = cls;
+      else if (classes.length && !classes.includes(String(old.size_class))) next.size_class = classes[0];
+      if (props.size_system?.enum?.length && !props.size_system.enum.includes(String(old.size_system))) next.size_system = props.size_system.enum.find((x) => /uk|as4/i.test(x)) ?? props.size_system.enum[0];
+      if (props.body_type?.enum?.length && !props.body_type.enum.includes(String(old.body_type))) next.body_type = props.body_type.enum.includes("regular") ? "regular" : props.body_type.enum[0];
+      if (props.height_type?.enum?.length && !props.height_type.enum.includes(String(old.height_type))) next.height_type = props.height_type.enum.includes("regular") ? "regular" : props.height_type.enum[0];
+      delete next.size_to;
+      children[i].attrs[key] = [next];
+    });
+  }
+}
+
 async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   const mk = market(p.accountId);
   const mp = mk.id;
@@ -522,6 +608,9 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
 
   // Every required detail for the whole family is worked out in one go, before anything is sent.
   await completeItems(ctx, [parent, ...children]);
+  // Each child's size details (apparel_size and the like) come from its own Size, never from a guess:
+  // two children with the same size and colour are shown by Amazon as one, hiding the others.
+  await setSizeDetails(ctx, variants, children);
 
   let parentId = "";
   try {
@@ -582,6 +671,7 @@ export async function amazonCheckFamily(accountId: number, parentSku: string, ch
   const missing: string[] = [];
   const notLinked: string[] = [];
   const problems = new Map<string, string[]>();
+  const shown = new Map<string, string[]>();
   for (const c of children) {
     const it = await getItem(accountId, c.sku);
     if (!it) {
@@ -593,7 +683,16 @@ export async function amazonCheckFamily(accountId: number, parentSku: string, ch
     if (parents.includes(parentSku)) linked++;
     else notLinked.push(c.label);
     for (const i of (it.issues ?? []).filter((x) => x.severity === "ERROR")) problems.set(i.message, [...(problems.get(i.message) ?? []), c.label]);
+    // What Amazon tells the variations apart by: colour and size as they are stored there.
+    const a = it.attributes ?? {};
+    const first = (k: string) => {
+      const x = a[k]?.[0] as Record<string, unknown> | undefined;
+      return x ? String(x.value ?? x.size ?? "") : "";
+    };
+    const sig = [first("color"), first("apparel_size") || first("size"), first("style")].join(" / ");
+    shown.set(sig, [...(shown.get(sig) ?? []), c.label]);
   }
+  for (const [sig, who] of shown) if (who.length > 1) lines.push(`Amazon has the same colour and size (${sig}) for ${who.join(", ")}, so it shows only one of them. Press Publish again to send each its own size.`);
   lines.push(`${children.length} variations: ${withAsin} have an ASIN, ${linked} are linked to the main listing.`);
   if (missing.length) lines.push(`Not on Amazon: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? ` and ${missing.length - 8} more` : ""}.`);
   if (notLinked.length && notLinked.length !== missing.length) lines.push(`Not linked yet: ${notLinked.filter((x) => !missing.includes(x)).slice(0, 8).join(", ")}.`);
