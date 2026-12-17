@@ -312,3 +312,11 @@ async function productAttributes(accountId: number, categoryId: string, typed: R
     return { id, values: [opt ? { id: opt.value } : { name: v }] };
   });
 }
+
+// ---------- Deleting a listing ----------
+
+/** Takes the product off sale, then deletes it from the shop (TikTok keeps deleted products recoverable for a while). */
+export async function tiktokRemove(accountId: number, productId: string) {
+  await call(accountId, "POST", "/product/202309/products/deactivate", {}, { product_ids: [productId] }).catch(() => null);
+  await call(accountId, "DELETE", "/product/202309/products", {}, { product_ids: [productId] });
+}

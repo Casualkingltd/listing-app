@@ -773,3 +773,24 @@ export async function ebayRequiredAspects(accountId: number, categoryIdValue: st
     }));
   return fields;
 }
+
+// ---------- Ending a listing ----------
+
+/** Ends the eBay listing and deletes the items behind it (each variation, then the variation group).
+ *  Anything eBay no longer holds counts as already gone. */
+export async function ebayRemove(accountId: number, sku: string, variantSkus: string[]) {
+  const gone = (e: unknown) => e instanceof ApiError && (noOffer(e) || e.status === 404 || /25710|25702|25713/.test(e.message));
+  if (variantSkus.length) {
+    await call(accountId, `/sell/inventory/v1/offer/withdraw_by_inventory_item_group`, {
+      method: "POST",
+      json: { inventoryItemGroupKey: sku, marketplaceId: MARKETPLACE },
+    }).catch((e) => (gone(e) ? null : Promise.reject(e)));
+    for (const v of variantSkus) {
+      await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(v)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
+    }
+    await call(accountId, `/sell/inventory/v1/inventory_item_group/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
+    return;
+  }
+  // Deleting the inventory item also deletes its offer and ends the live listing.
+  await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
+}
