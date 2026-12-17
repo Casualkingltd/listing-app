@@ -123,9 +123,9 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
                 <td>{p.stock}</td>
                 <td>{p.row}</td>
                 <td><span className={`badge ${p.status}`}>{p.status}</span></td>
-                <td style={{ fontSize: 12 }}>{ls.length ? ls.map((l) => l.accountName).join(", ") : <span className="muted">None</span>}</td>
+                <td style={{ fontSize: 12 }}>{ls.length ? ls.map((l) => <div key={l.accountId}>{CHANNEL[l.channel] ?? l.channel}: {l.accountName}</div>) : <span className="muted">None</span>}</td>
                 <td>
-                  <button className="danger-outline" type="button" title="Delete this product" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => openDialog([p.id])}>Delete</button>
+                  <button className="danger-outline" type="button" title="Delete: choose which channels next" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => openDialog([p.id])}>Delete</button>
                 </td>
               </tr>
             );
@@ -143,9 +143,17 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
                 {open.length > 1 && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{open.map(skuOf).join(", ")}</p>}
                 {dialogAccounts.length ? (
                   <div className="stack" style={{ gap: 6 }}>
-                    <strong>Remove the listing from these accounts</strong>
+                    <strong>Which channels should the listing be removed from?</strong>
+                    <label className="pd-check" style={{ borderBottom: "1px solid var(--line)", paddingBottom: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={accounts.size === dialogAccounts.length}
+                        onChange={() => setAccounts(accounts.size === dialogAccounts.length ? new Set() : new Set(dialogAccounts.map((a) => a.accountId)))}
+                      />
+                      <span>All channels</span>
+                    </label>
                     {dialogAccounts.map((a) => (
-                      <label key={a.accountId} className="pd-check">
+                      <label key={a.accountId} className="pd-check" style={{ paddingLeft: 22 }}>
                         <input
                           type="checkbox"
                           checked={accounts.has(a.accountId)}
@@ -168,11 +176,11 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
                 )}
                 <label className="pd-check">
                   <input type="checkbox" checked={fromApp} onChange={() => setFromApp(!fromApp)} />
-                  <span>Also delete from ListFlow (product, variations, listings text and stock)</span>
+                  <span>Also delete the product from ListFlow (untick to only remove it from the channels ticked above)</span>
                 </label>
                 {fromApp && notTicked.length > 0 && (
                   <p className="danger-text" style={{ margin: 0, fontSize: 13 }}>
-                    Unticked accounts ({notTicked.map((a) => a.name).join(", ")}) stay live, but ListFlow will stop updating their stock.
+                    Unticked accounts ({notTicked.map((a) => `${CHANNEL[a.channel] ?? a.channel}: ${a.name}`).join(", ")}) stay live, but ListFlow will stop updating their stock.
                   </p>
                 )}
                 {error && <p className="danger-text" style={{ margin: 0 }}>{error}</p>}
