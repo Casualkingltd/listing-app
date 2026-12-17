@@ -110,7 +110,7 @@ function ModuleCard({ m, photos, canMake, n, gemini }: { m: Module; photos: stri
                 <label>
                   {gemini ? "Scene for this panel (Gemini draws it)" : "Scene for the image AI"}
                   <textarea name={`${k}.item.${i}.scene`} defaultValue={it.scene} rows={2} />
-                  {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value={`${m.key}.${i}`} pending="Starting...">Make this photo with AI</SubmitButton>}
+                  {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction.bind(null, `${m.key}.${i}`)} pending="Starting...">Make this photo with AI</SubmitButton>}
                 </label>
               )}
             </fieldset>
@@ -127,14 +127,14 @@ function ModuleCard({ m, photos, canMake, n, gemini }: { m: Module; photos: stri
             <label>
               {gemini ? "Scene for the photo (Gemini draws it)" : "Scene for the image AI"}
               <textarea name={`${k}.scene`} defaultValue={m.scene} rows={2} />
-              {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value={m.key} pending="Starting...">Make this photo with AI</SubmitButton>}
+              {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction.bind(null, m.key)} pending="Starting...">Make this photo with AI</SubmitButton>}
             </label>
           )}
         </div>
       )}
       <div className="spread" style={{ justifyContent: "flex-start" }}>
         <SubmitButton name="back_to" value={`m-${m.key}`} pending="Saving...">{gemini ? "Save (Gemini remakes it if changed)" : "Save and redraw"}</SubmitButton>
-        {m.on && m.image && <SubmitButton className="secondary" formAction={aplusRedesignAction} name="redo" value={m.key} pending="Starting...">{gemini ? "Design this banner again" : "Redraw this banner"}</SubmitButton>}
+        {m.on && m.image && <SubmitButton className="secondary" formAction={aplusRedesignAction.bind(null, m.key)} pending="Starting...">{gemini ? "Design this banner again" : "Redraw this banner"}</SubmitButton>}
       </div>
     </div>
   );
@@ -313,11 +313,11 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
           <label>
             {gemini ? "Scene for the background (Gemini draws it)" : "Scene for the image AI"}
             <textarea name="brand.scene" defaultValue={b.scene} rows={2} />
-            {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value="brand" pending="Starting...">Make the background with AI</SubmitButton>}
+            {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction.bind(null, "brand")} pending="Starting...">Make the background with AI</SubmitButton>}
           </label>
           <div className="spread" style={{ justifyContent: "flex-start" }}>
             <SubmitButton name="back_to" value="brand" pending="Saving...">{gemini ? "Save (Gemini remakes it if changed)" : "Save and redraw"}</SubmitButton>
-            {b.on && b.images.desktop && <SubmitButton className="secondary" formAction={aplusRedesignAction} name="redo" value="brand" pending="Starting...">{gemini ? "Design the Brand Story again" : "Redraw"}</SubmitButton>}
+            {b.on && b.images.desktop && <SubmitButton className="secondary" formAction={aplusRedesignAction.bind(null, "brand")} pending="Starting...">{gemini ? "Design the Brand Story again" : "Redraw"}</SubmitButton>}
           </div>
         </div>
       </form>

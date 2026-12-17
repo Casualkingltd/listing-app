@@ -113,10 +113,10 @@ export async function aplusSaveAction(f: FormData) {
 }
 
 /** Makes a lifestyle picture with the image AI for a banner, a panel or the Brand Story background. */
-export async function aplusSceneAction(f: FormData) {
+/** target: "hero", "audience.1" or "brand", bound on the button (a button's own name and value are not sent with its formAction). */
+export async function aplusSceneAction(target: string, f: FormData) {
   await requireUser();
   const { productId, accountId } = ids(f);
-  const target = str(f, "target"); // "hero", "audience.1", "brand"
   const p = getProduct(productId);
   if (!p) redirect("/products");
   const row = getAplus(productId, accountId);
@@ -147,10 +147,9 @@ export async function aplusSceneAction(f: FormData) {
 }
 
 /** Makes one banner (or the Brand Story) again, e.g. when Gemini's design is not right. */
-export async function aplusRedesignAction(f: FormData) {
+export async function aplusRedesignAction(target: string, f: FormData) {
   await requireUser();
   const { productId, accountId } = ids(f);
-  const target = str(f, "redo");
   const doc = readDoc(f, getAplus(productId, accountId).doc);
   inBackground(productId, accountId, () => redraw(productId, accountId, doc, new Set([target])));
   redirect(page(productId, accountId, { msg: "Making it again." }, `#${target === "brand" ? "brand" : `m-${target}`}`));

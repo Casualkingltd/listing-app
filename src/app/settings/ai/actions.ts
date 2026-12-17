@@ -38,10 +38,6 @@ export async function saveAiKeyAction(f: FormData) {
 /** The optional image AI key (OpenAI) for A+ lifestyle photos: saved, then checked with a free call. */
 export async function saveImageAiKeyAction(f: FormData) {
   await requireAdmin();
-  if (f.get("remove") === "1") {
-    saveImageAiKey("");
-    back({ ok: "Image AI key removed." });
-  }
   const k = String(f.get("image_key") ?? "").trim();
   if (k) saveImageAiKey(k);
   const key = imageAiInfo().key;
@@ -62,10 +58,6 @@ export async function saveImageAiKeyAction(f: FormData) {
 export async function saveGeminiAction(f: FormData) {
   await requireAdmin();
   setSettingValue("aplus_auto", f.get("aplus_auto") === "1" ? "1" : "0");
-  if (f.get("remove") === "1") {
-    saveGeminiKey("");
-    back({ ok: "Gemini key removed." });
-  }
   const k = String(f.get("gemini_key") ?? "").trim();
   if (k) saveGeminiKey(k);
   if (!geminiInfo().key) back({ ok: "Saved. Add a Gemini key to design A+ banners with Gemini." });
@@ -77,4 +69,16 @@ export async function saveGeminiAction(f: FormData) {
     back({ err: e instanceof Error ? e.message : String(e) });
   }
   back({ ok });
+}
+
+export async function removeImageAiKeyAction() {
+  await requireAdmin();
+  saveImageAiKey("");
+  back({ ok: "Image AI key removed." });
+}
+
+export async function removeGeminiKeyAction() {
+  await requireAdmin();
+  saveGeminiKey("");
+  back({ ok: "Gemini key removed." });
 }
