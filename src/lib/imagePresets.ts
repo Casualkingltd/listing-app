@@ -98,7 +98,7 @@ export function cleanPreset(p: Partial<Record<keyof Preset, unknown>>, fallback:
  * Works for photos on a plain wall, sheet or studio backdrop; busy backgrounds
  * are left alone (that needs AI background removal).
  */
-async function whitenBackground(input: Buffer, bg: string): Promise<Buffer> {
+export async function whitenBackground(input: Buffer, bg: string): Promise<Buffer> {
   const original = input;
   const { data, info } = await sharp(input).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
@@ -147,6 +147,24 @@ async function whitenBackground(input: Buffer, bg: string): Promise<Buffer> {
   }
   return (await sharp(data, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer()) as Buffer;
 }
+
+/**
+ * Channel version of a finished design from the Image studio (infographic, lifestyle, size chart...):
+ * only made to the channel's size and file limit. Trimming, whitening and padding would spoil the layout.
+ */
+export async function processDesign(input: Buffer, p: Preset): Promise<Buffer> {
+  const flat = await sharp(input).rotate().resize(p.width, p.height, { fit: "contain", background: "#ffffff" }).flatten({ background: "#ffffff" }).png().toBuffer();
+  let q = p.quality;
+  let out = await sharp(flat).jpeg({ quality: q, mozjpeg: true }).toBuffer();
+  while (out.length > p.maxKb * 1024 && q > 50) {
+    q -= 6;
+    out = await sharp(flat).jpeg({ quality: q, mozjpeg: true }).toBuffer();
+  }
+  return out;
+}
+
+/** An Image studio design (any studio picture but the plain main photo on white). */
+export const isStudioDesign = (name: string) => /^gs_[a-z]+_/.test(name) && !name.startsWith("gs_main_");
 
 /** Makes the channel version of one photo. */
 export async function processImage(input: Buffer, p: Preset): Promise<Buffer> {
@@ -209,7 +227,8 @@ export async function channelImage(channel: string, name: string): Promise<Buffe
   try {
     return await fs.readFile(file);
   } catch {
-    const out = await processImage(await fs.readFile(imagePath(safe)), p);
+    const src = await fs.readFile(imagePath(safe));
+    const out = isStudioDesign(safe) ? await processDesign(src, p) : await processImage(src, p);
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(file, out);
     return out;

@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { brandLogo, drawBrand, drawModule } from "./render";
 import { geminiImage, geminiReady } from "./gemini";
+import { FAITHFUL_RULES } from "../imageCheck";
+import { houseStyle } from "../studio";
 import type { AplusDoc, BrandStory, Engine, Module, Theme } from "./types";
 
 // Makes the A+ pictures with the chosen maker: Gemini designs each whole banner (layout,
@@ -18,7 +20,12 @@ Format: a landscape banner. It will be cut to 970 x 600 pixels (1.62 : 1), so ke
 Look: modern, premium, bright and clean, like the A+ banners of top Amazon brands. Colours: main ${t.primary}, second ${t.secondary} (use them together in smooth gradients), highlight ${t.accent}. Smooth curved wave shapes, soft shadows, lots of breathing room.
 Lettering: a big, heavy, rounded sans-serif headline in CAPITAL letters (two colours where it fits), an elegant handwritten script line just above it, and the tagline in a rounded coloured bar. Spell every word EXACTLY as given below, in UK English, and write NO other words, numbers, prices, ratings, badges, logos, watermarks, URLs or Amazon branding.
 Phones: most buyers see this at 375 px wide, so the smallest lettering must be at least 1/18 of the banner height, with strong contrast; never put lettering over a busy part of a photo.
-The product: the attached photos show the real product. Show THIS exact product with the same shape, colour, pattern, fabric, stitching and parts. Do not change it, add features, add brand names or show other products. People and rooms must look real, natural and happy, in a bright UK home. Show every person whole from the shoulders up at least: the full head and face inside the frame with space above, never cut off at the edge.${style.trim() ? `\nThe seller's design notes (follow them where they do not break the rules above): ${style.trim()}` : ""}`;
+The product: the attached photos show the real product. Show THIS exact product with the same shape, colour, pattern, fabric, stitching and parts. Do not change it, add features, add brand names or show other products. People and rooms must look real, natural and happy, in a bright UK home. Show every person whole from the shoulders up at least: the full head and face inside the frame with space above, never cut off at the edge.
+
+${FAITHFUL_RULES}
+
+The seller's house style (from their Image studio instructions; use it for the look, colours, lettering and the product's presentation, but follow the banner layout below and never add flags, shipping or delivery badges, ribbons or seals, which Amazon does not allow in A+):
+${houseStyle()}${style.trim() ? `\nThe seller's design notes (follow them where they do not break the rules above): ${style.trim()}` : ""}`;
 
 function layout(m: Module): string {
   const it = m.items;
@@ -60,19 +67,20 @@ function refsFor(m: Module, photos: string[]) {
 }
 
 async function geminiModule(m: Module, t: Theme, photos: string[], style: string, brand: string) {
-  return geminiImage(`${COMMON(t, style, brand)}\n\n${layout(m)}`, refsFor(m, photos), 970, 600, "3:2");
+  return geminiImage(`${COMMON(t, style, brand)}\n\n${layout(m)}`, refsFor(m, photos), 970, 600, "3:2", `an Amazon A+ banner (${m.key})`);
 }
 
 async function geminiBrand(b: BrandStory, t: Theme, photos: string[], style: string, brand: string): Promise<BrandStory["images"]> {
   const refs = [...new Set([b.photo, ...photos.slice(0, 3)].filter((x): x is string => !!x))];
   const scene = b.scene || "the product in a bright, calm, styled UK home";
   const bg = (shape: string) => `You design the background picture of an Amazon "From the brand" Brand Story${brand ? ` for ${brand}` : ""}. ${shape}
-A photo of ${scene}, showing THIS exact product from the attached photos (same colour, shape and details). Natural light, premium and calm, colours that sit well with ${t.primary} and ${t.secondary}.
+A photo of ${scene}, showing THIS exact product from the attached photos (same colour, shape and details).
+${FAITHFUL_RULES} Natural light, premium and calm, colours that sit well with ${t.primary} and ${t.secondary}.
 Amazon places the logo and text over the LEFT third: keep the left third soft and simple (plain wall, sky or soft gradient in ${t.primary}), with the product and any people on the right.
 Compose the scene so it reads as a complete photo: if a person wears or uses the product, show them whole and natural (sitting or relaxing, full head and face visible with space above the head, never cropped at the top or side), centred in the right two thirds.
 NO lettering, words, logos or watermarks anywhere.${style.trim() ? `\nSeller's notes: ${style.trim()}` : ""}`;
-  const desktop = await geminiImage(bg("Very wide banner (1464 x 625 px)."), refs, 1464, 625, "21:9");
-  const mobile = await geminiImage(bg("Tall phone picture (463 x 625 px); keep the top third soft and simple instead of the left."), refs, 926, 1250, "3:4");
+  const desktop = await geminiImage(bg("Very wide banner (1464 x 625 px)."), refs, 1464, 625, "21:9", "an Amazon Brand Story background photo");
+  const mobile = await geminiImage(bg("Tall phone picture (463 x 625 px); keep the top third soft and simple instead of the left."), refs, 926, 1250, "3:4", "an Amazon Brand Story phone background photo");
   const better = await geminiImage(
     `Design a clean Amazon Brand Story card (portrait, 362 x 453 px, shown small on phones, so use very large lettering).
 White card with rounded corners on a very light background and a thin gradient bar in ${t.primary} and ${t.secondary} at the top.

@@ -19,6 +19,10 @@ import { ChannelFields } from "@/components/ChannelFields";
 import { VariationBuilder } from "./VariationBuilder";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
 import type { PostageTable } from "@/lib/profitCalc";
+import { StudioKinds } from "@/components/StudioKinds";
+import type { StudioKind } from "@/lib/studioKinds";
+
+type StudioProps = { ready: boolean; kinds: StudioKind[]; on: boolean; fromStudio: boolean; notes: string };
 
 type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
 
@@ -53,7 +57,8 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, summary, defaults, reqAccounts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
+export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, preRoom = [], studio, summary, defaults, reqAccounts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; preRoom?: { id: number; file: string }[]; studio?: StudioProps; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
+  const [studioOn, setStudioOn] = useState(!!studio?.on);
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
@@ -103,7 +108,8 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
-        <div data-field="photos"><PhotoDrop room={room} /></div>
+        {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
+        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} /></div>
         <label>
           Photos for each channel
           <select name="photo_mode" defaultValue={defaults.photo_mode}>
@@ -225,7 +231,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
 
         <label>
           Anything else for the AI
-          <textarea name="notes" rows={3} placeholder="e.g. Pack of 3. Mention it is a great gift. Price £12.99." />
+          <textarea name="notes" rows={3} defaultValue={studio?.notes || undefined} placeholder="e.g. Pack of 3. Mention it is a great gift. Price £12.99." />
         </label>
       </div>
 
@@ -236,6 +242,32 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         <h3 style={{ margin: "8px 0 0" }}>Size chart</h3>
         <SizeChartPicker variant="product" charts={charts} selected={categories.selected} room={room} />
         <PromptPicker {...prompts} />
+      </div>
+
+      <div className="card stack" id="studio">
+        <h2 style={{ marginTop: 0 }}>Product images with Gemini</h2>
+        {studio?.ready ? (
+          <>
+            <label className="check">
+              <input type="checkbox" name="studio_on" value="1" checked={studioOn} onChange={(e) => setStudioOn(e.target.checked)} />
+              <span>
+                <strong>Make listing pictures with Gemini once the listing is written</strong>
+                <span className="hint">Made from your photos and the listing&apos;s facts, in the style of your <Link href="/studio#skill">Gemini instructions</Link>. They are added to the product (main image on pure white first) and go to every channel and A+. Remove any you do not like on the product&apos;s Photos tab.</span>
+              </span>
+            </label>
+            {studioOn && (
+              <>
+                <StudioKinds selected={studio.kinds} />
+                <label>
+                  Anything else for the pictures (optional)
+                  <textarea name="studio_extra" rows={2} placeholder="e.g. Christmas feel. Lifestyle with a girl aged 6. Navy and gold." />
+                </label>
+              </>
+            )}
+          </>
+        ) : (
+          <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> to have Gemini make the main image, infographics, lifestyle, size chart and more. Or use the <Link href="/studio">Image studio</Link>.</p>
+        )}
       </div>
 
       <div className="card stack">

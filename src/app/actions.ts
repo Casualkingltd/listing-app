@@ -24,6 +24,7 @@ import { createVariantRows, createVariants, listVariants, variantLabel, variantS
 import { saveChannelFields } from "@/lib/channelFields";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
+import { isKind, productRefs, startJob } from "@/lib/studio";
 import { defaultsForAi } from "@/lib/listingDefaults";
 import { photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
@@ -46,7 +47,7 @@ const files = (f: FormData, k: string) =>
 
 export type FormState = { error?: string } | undefined;
 
-async function runAi(productId: number) {
+async function runAi(productId: number, opts: { aplus?: boolean } = {}) {
   const p = getProduct(productId);
   if (!p) return;
   try {
@@ -70,7 +71,7 @@ async function runAi(productId: number) {
     saveGeneration(productId, gen);
     await ensureTitleVariants(productId);
     // Amazon A+ for the ticked Amazon accounts, when switched on (Settings → AI key).
-    autoAplus(productId);
+    if (opts.aplus !== false) autoAplus(productId);
   } catch (e) {
     db()
       .prepare(`UPDATE products SET status = 'error', ai_error = ?, updated_at = datetime('now') WHERE id = ?`)
@@ -248,7 +249,9 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
     /* no targets */
   }
   linkUnmatchedItems(id, sku);
-  await runAi(id);
+  // Gemini pictures (Image studio) are made after the listing, from its facts; A+ then waits for them.
+  const studioKinds = f.get("studio_on") === "1" ? f.getAll("kinds").map(String).filter(isKind) : [];
+  await runAi(id, { aplus: !studioKinds.length });
   if (!typedSku) {
     const words = getProduct(id)?.master?.sku_words;
     if (words && cleanSku(words)) {
@@ -283,6 +286,18 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   }
   // The size chart goes last, after the automatic main photos are made, so it never becomes a main photo.
   addLastPhoto(id, chartPhoto);
+  if (studioKinds.length) {
+    const p = getProduct(id);
+    try {
+      if (!p || getProduct(id)?.status === "error") throw new Error("the listing was not written, so there are no facts to work from. Use the Photos tab once it is.");
+      const refs = productRefs(p);
+      if (!refs.length) throw new Error("add a photo first. Use the Photos tab once you have.");
+      startJob({ productId: id, refs, extra: str(f, "studio_extra"), kinds: studioKinds, keep: true, thenAplus: true, userId: user.id });
+    } catch (e) {
+      warnings.push(`Gemini pictures not started: ${e instanceof Error ? e.message : e}`);
+      autoAplus(id);
+    }
+  }
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
   }

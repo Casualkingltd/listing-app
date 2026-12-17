@@ -8,7 +8,7 @@ import { imagePath, saveImage } from "../images";
 // Key: GEMINI_API_KEY in Railway, or typed on Settings → AI key (stored encrypted).
 
 const KEY = "gemini_key";
-const API = "https://generativelanguage.googleapis.com/v1beta/models";
+const API = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
 
 /** Best for lettering first; the next ones are tried if Google does not offer it to this key. */
 const models = () => [process.env.GEMINI_IMAGE_MODEL, "gemini-3-pro-image", "gemini-3-pro-image-preview", "gemini-3.1-flash-image", "gemini-2.5-flash-image"].filter((m): m is string => !!m);
@@ -50,7 +50,7 @@ export async function testGeminiKey(key = geminiInfo().key) {
 
 const working = ((globalThis as unknown as { __geminiModel?: { model?: string } }).__geminiModel ??= {});
 
-type Ratio = "3:2" | "21:9" | "3:4" | "4:5" | "1:1";
+export type Ratio = "3:2" | "21:9" | "3:4" | "4:5" | "1:1";
 type Part = { text?: string; inlineData?: { mimeType: string; data: string }; inline_data?: { mime_type: string; data: string }; thought?: boolean };
 
 async function refImage(name: string) {
@@ -81,10 +81,10 @@ async function call(model: string, key: string, parts: unknown[], ratio: Ratio, 
 }
 
 /**
- * Makes one picture from a prompt and reference photos. Returns the saved file, cut to exactly w x h
- * (Gemini makes the nearest standard shape; the prompt keeps lettering away from the edges).
+ * Asks Gemini for one picture from a prompt and reference photos. Returns the picture as Gemini
+ * made it (the nearest standard shape to `ratio`).
  */
-export async function geminiImage(prompt: string, refs: string[], w: number, h: number, ratio: Ratio): Promise<string> {
+export async function geminiRaw(prompt: string, refs: string[], ratio: Ratio): Promise<Buffer> {
   const key = geminiInfo().key;
   if (!key) throw new Error("Add a Gemini key on Settings → AI key first.");
   const parts: unknown[] = [];
@@ -119,16 +119,43 @@ export async function geminiImage(prompt: string, refs: string[], w: number, h: 
       last = out.map((p) => p.text).filter(Boolean).join(" ").slice(0, 200) || `no picture (${r.json?.candidates?.[0]?.finishReason ?? "unknown"})`;
       throw new Error(`Gemini sent no picture back: ${last}`);
     }
-    const raw = Buffer.from(data, "base64");
-    const meta = await sharp(raw).metadata();
-    // When Gemini's shape differs from Amazon's, cut around what matters (faces, the product), not
-    // simply the middle, so heads and lettering are not cut off.
-    const off = meta.width && meta.height ? Math.abs(meta.width / meta.height - w / h) / (w / h) : 0;
-    const fitted = await sharp(raw).resize(w, h, { fit: "cover", position: off > 0.04 ? sharp.strategy.attention : "centre" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer();
-    const name = await saveImage(fitted);
-    if (!name) throw new Error("The picture from Gemini could not be read.");
     working.model = model;
-    return name;
+    return Buffer.from(data, "base64");
   }
   throw new Error(`No Gemini image model is available to this key (${last}). Set GEMINI_IMAGE_MODEL in Railway to one your key can use.`);
+}
+
+/**
+ * Makes one picture from a prompt and reference photos. Returns the saved file, cut to exactly w x h
+ * (Gemini makes the nearest standard shape; the prompt keeps lettering away from the edges).
+ */
+export async function geminiImage(prompt: string, refs: string[], w: number, h: number, ratio: Ratio, checkWhat?: string): Promise<string> {
+  // With checkWhat, the picture is compared with the product photos and made again once if the product differs.
+  const raw = checkWhat ? (await faithfulRaw(prompt, refs, ratio, checkWhat)).raw : await geminiRaw(prompt, refs, ratio);
+  const meta = await sharp(raw).metadata();
+  // When Gemini's shape differs from Amazon's, cut around what matters (faces, the product), not
+  // simply the middle, so heads and lettering are not cut off.
+  const off = meta.width && meta.height ? Math.abs(meta.width / meta.height - w / h) / (w / h) : 0;
+  const fitted = await sharp(raw).resize(w, h, { fit: "cover", position: off > 0.04 ? sharp.strategy.attention : "centre" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer();
+  const name = await saveImage(fitted);
+  if (!name) throw new Error("The picture from Gemini could not be read.");
+  return name;
+}
+
+/**
+ * Makes a picture, then has Claude compare the product in it with the reference photos (length,
+ * proportions, colours, details). If it differs, it is made once more with the differences spelled out.
+ * Returns the picture and what the check found (empty when it passed or could not run).
+ */
+export async function faithfulRaw(prompt: string, refs: string[], ratio: Ratio, what: string): Promise<{ raw: Buffer; note: string | null }> {
+  const { checkAgainstRefs, checkReady, fixNote } = await import("../imageCheck");
+  const first = await geminiRaw(prompt, refs, ratio);
+  if (!refs.length || !checkReady() || process.env.IMAGE_CHECK === "0") return { raw: first, note: null };
+  const c1 = await checkAgainstRefs(first, refs, what);
+  if (c1.ok) return { raw: first, note: null };
+  const second = await geminiRaw(`${prompt}\n\n${fixNote(c1.problems)}`, refs, ratio);
+  const c2 = await checkAgainstRefs(second, refs, what);
+  return c2.ok
+    ? { raw: second, note: `Made again after the check found: ${c1.problems.join("; ")}` }
+    : { raw: second, note: `Still differs from your photos after a second try: ${c2.problems.join("; ")}. Press Make again or change the notes.` };
 }
