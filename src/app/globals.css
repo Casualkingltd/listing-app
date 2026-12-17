@@ -685,3 +685,9 @@ fieldset.ap-item legend { font-weight: 700; padding: 0 6px; font-size: 13px; }
   .ap-preview { grid-template-columns: 1fr; }
   .ap-phone { max-width: 200px; }
 }
+.ap-engine { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.ap-engine-opt { flex-direction: row; align-items: flex-start; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; }
+.ap-engine-opt input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.ap-engine-opt > span { display: flex; flex-direction: column; gap: 3px; }
+.ap-engine-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.ap-engine-opt:has(input:disabled) { opacity: .7; cursor: default; }

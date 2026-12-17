@@ -33,7 +33,7 @@ const len = (n: number, what: string) => z.string().describe(`${what}. Max ${n} 
 const IconEnum = z.enum(ICONS as unknown as [Icon, ...Icon[]]);
 const hexColour = z.string().describe("Hex colour like #5b2bbf");
 
-const CopySchema = z.object({
+export const CopySchema = z.object({
   theme: z.object({ primary: hexColour, secondary: hexColour, accent: hexColour }),
   hero: z.object({
     script: len(LIMITS.script, "Short elegant script line, 2 or 3 words"),
@@ -53,7 +53,7 @@ const CopySchema = z.object({
     headline: len(LIMITS.headline, "Optional small headline, or empty"),
     alt: len(LIMITS.alt, "Alt text"),
     items: z
-      .array(z.object({ title: len(LIMITS.itemTitle, "Detail title, 1 to 3 words"), text: len(LIMITS.itemText, "One plain sentence"), photo_index: z.number().int().describe("Index (from 0) of the attached photo that best shows this detail, or -1 for a zoomed crop of the main photo") }))
+      .array(z.object({ title: len(LIMITS.itemTitle, "Detail title, 1 to 3 words"), text: len(LIMITS.itemText, "One plain sentence"), photo_index: z.number().describe("Index (from 0) of the attached photo that best shows this detail, or -1 for a zoomed crop of the main photo") }))
       .describe("Exactly 3"),
   }),
   audience: z.object({
@@ -62,7 +62,7 @@ const CopySchema = z.object({
     tagline: len(LIMITS.tagline, "Tagline"),
     alt: len(LIMITS.alt, "Alt text"),
     items: z
-      .array(z.object({ title: len(LIMITS.itemTitle, "Panel label, 1 or 2 words"), photo_index: z.number().int().describe("Index of the attached photo for this panel, or -1 if none fits"), scene: z.string().describe("Lifestyle scene for this panel") }))
+      .array(z.object({ title: len(LIMITS.itemTitle, "Panel label, 1 or 2 words"), photo_index: z.number().describe("Index of the attached photo for this panel, or -1 if none fits"), scene: z.string().describe("Lifestyle scene for this panel") }))
       .describe("Exactly 3"),
   }),
   closing: z.object({
@@ -147,7 +147,10 @@ const cut = (s: string, n: number) => (s ?? "").trim().slice(0, n);
 
 /** Puts the AI's words into the document, keeping the seller's photo choices and logo. */
 export function applyCopy(doc: AplusDoc, c: AplusCopy, photos: string[]): AplusDoc {
-  const ph = (i: number) => (i >= 0 && i < photos.length ? photos[i] : null);
+  const ph = (n: number) => {
+    const i = Math.round(n);
+    return i >= 0 && i < photos.length ? photos[i] : null;
+  };
   const modules = doc.modules.map((m) => {
     const base = { ...m, image: null };
     switch (m.key) {

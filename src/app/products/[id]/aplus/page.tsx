@@ -7,7 +7,9 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from "@/lib/aplus/store";
 import { imageAiReady } from "@/lib/aplus/imageAi";
 import { ICONS, LIMITS, MODULE_INFO, type AmazonSide, type Module } from "@/lib/aplus/types";
-import { aplusCheckAction, aplusFindAsinsAction, aplusSaveAction, aplusSceneAction, aplusSendAction, aplusWriteAction } from "@/app/aplus-actions";
+import { aplusCheckAction, aplusFindAsinsAction, aplusRedesignAction, aplusSaveAction, aplusSceneAction, aplusSendAction, aplusWriteAction } from "@/app/aplus-actions";
+import { engineOf } from "@/lib/aplus/design";
+import { geminiReady } from "@/lib/aplus/gemini";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +65,7 @@ function Preview({ image, w, h, label }: { image: string | null; w: number; h: n
   );
 }
 
-function ModuleCard({ m, photos, canMake, n }: { m: Module; photos: string[]; canMake: boolean; n: number }) {
+function ModuleCard({ m, photos, canMake, n, gemini }: { m: Module; photos: string[]; canMake: boolean; n: number; gemini: boolean }) {
   const info = MODULE_INFO[m.key];
   const k = `m.${m.key}`;
   const hasScript = m.key !== "closeups";
@@ -106,7 +108,7 @@ function ModuleCard({ m, photos, canMake, n }: { m: Module; photos: string[]; ca
               )}
               {m.key === "audience" && (
                 <label>
-                  Scene for the image AI
+                  {gemini ? "Scene for this panel (Gemini draws it)" : "Scene for the image AI"}
                   <textarea name={`${k}.item.${i}.scene`} defaultValue={it.scene} rows={2} />
                   {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value={`${m.key}.${i}`} pending="Starting...">Make this photo with AI</SubmitButton>}
                 </label>
@@ -123,14 +125,17 @@ function ModuleCard({ m, photos, canMake, n }: { m: Module; photos: string[]; ca
           </div>
           {m.key !== "closeups" && (
             <label>
-              Scene for the image AI
+              {gemini ? "Scene for the photo (Gemini draws it)" : "Scene for the image AI"}
               <textarea name={`${k}.scene`} defaultValue={m.scene} rows={2} />
               {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value={m.key} pending="Starting...">Make this photo with AI</SubmitButton>}
             </label>
           )}
         </div>
       )}
-      <div><SubmitButton name="back_to" value={`m-${m.key}`} pending="Drawing...">Save and redraw</SubmitButton></div>
+      <div className="spread" style={{ justifyContent: "flex-start" }}>
+        <SubmitButton name="back_to" value={`m-${m.key}`} pending="Saving...">{gemini ? "Save (Gemini remakes it if changed)" : "Save and redraw"}</SubmitButton>
+        {m.on && m.image && <SubmitButton className="secondary" formAction={aplusRedesignAction} name="redo" value={m.key} pending="Starting...">{gemini ? "Design this banner again" : "Redraw this banner"}</SubmitButton>}
+      </div>
     </div>
   );
 }
@@ -174,7 +179,11 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
   const row = getAplus(p.id, account.id);
   const doc = row.doc;
   const photos = productPhotos(p, doc);
-  const canMake = imageAiReady();
+  const engine = engineOf(doc);
+  const gemini = engine === "gemini";
+  const hasGemini = geminiReady();
+  // The OpenAI scene buttons are for the templates; Gemini draws scenes as part of each banner.
+  const canMake = imageAiReady() && !gemini;
   const written = doc.modules.some((m) => m.headline);
   const hidden = (
     <>
@@ -203,7 +212,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
       {sp.msg && <p className="ok">{sp.msg}</p>}
       {sp.err && <p className="warn">{sp.err}</p>}
       {row.error && <p className="warn">Last step did not finish: {row.error}</p>}
-      {row.busy && <p className="ok">Working on it: writing, drawing or sending. This page updates by itself.</p>}
+      {row.busy && <p className="ok">Working on it: {gemini ? `Gemini is designing the banners (${doc.modules.filter((m) => m.on && m.image).length} of ${doc.modules.filter((m) => m.on).length} ready, about a minute each)` : "writing, drawing or sending"}. This page updates by itself.</p>}
 
       <form action={aplusWriteAction} className="card stack">
         {hidden}
@@ -228,6 +237,22 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
         {hidden}
         <div className="card stack">
           <h2 style={{ margin: 0 }}>2. Colours and pictures</h2>
+          <div className="ap-engine" role="radiogroup" aria-label="Who makes the pictures">
+            <label className={`ap-engine-opt ${gemini ? "on" : ""}`}>
+              <input type="radio" name="engine" value="gemini" defaultChecked={gemini} disabled={!hasGemini} />
+              <span><b>Gemini designs each banner</b><span className="hint">Whole designed banners with lifestyle scenes and lettering, from your photos and the words below. About a minute a banner; only changed banners are remade.{!hasGemini && <> Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> first.</>}</span></span>
+            </label>
+            <label className={`ap-engine-opt ${!gemini ? "on" : ""}`}>
+              <input type="radio" name="engine" value="templates" defaultChecked={!gemini} />
+              <span><b>ListFlow templates</b><span className="hint">Drawn instantly from your own photos, same layout every time, words always spelled right.</span></span>
+            </label>
+          </div>
+          {gemini && (
+            <label>
+              Design notes for Gemini (optional)
+              <textarea name="style" rows={2} defaultValue={doc.style} maxLength={1500} placeholder="e.g. Like my example: purple to blue gradients, white waves, a happy family on the bed in the header, cosy bedroom scenes." />
+            </label>
+          )}
           <div className="ap-colours">
             <label>Main colour <input type="color" name="theme.primary" defaultValue={doc.theme.primary} /></label>
             <label>Second colour <input type="color" name="theme.secondary" defaultValue={doc.theme.secondary} /></label>
@@ -235,11 +260,11 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
           </div>
           <span className="hint">
             Each banner is drawn at 970 x 600 px with large text, and shown below at computer and phone width. Most buyers see A+ on a phone: if the phone view is hard to read, shorten the words.
-            {canMake ? " The image AI can make lifestyle photos (people, rooms) from your main photo." : <> To make lifestyle photos (people, rooms) with AI, add an image AI key on <Link href="/settings/ai">Settings → AI key</Link>; until then your own photos are used.</>}
+            {gemini ? " Gemini writes the lettering into the picture: check the spelling in each preview, and press \"Design this banner again\" for a new design." : canMake ? " The image AI can make lifestyle photos (people, rooms) from your main photo." : " The templates use your own photos."}
           </span>
         </div>
 
-        {doc.modules.map((m, i) => <ModuleCard key={m.key} m={m} photos={photos} canMake={canMake} n={i + 1} />)}
+        {doc.modules.map((m, i) => <ModuleCard key={m.key} m={m} photos={photos} canMake={canMake} n={i + 1} gemini={gemini} />)}
 
         <div className="card stack" id="brand">
           <div className="spread">
@@ -286,11 +311,14 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
             <PhotoPick name="brand.photo" value={b.photo} photos={photos} />
           </div>
           <label>
-            Scene for the image AI
+            {gemini ? "Scene for the background (Gemini draws it)" : "Scene for the image AI"}
             <textarea name="brand.scene" defaultValue={b.scene} rows={2} />
             {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value="brand" pending="Starting...">Make the background with AI</SubmitButton>}
           </label>
-          <div><SubmitButton name="back_to" value="brand" pending="Drawing...">Save and redraw</SubmitButton></div>
+          <div className="spread" style={{ justifyContent: "flex-start" }}>
+            <SubmitButton name="back_to" value="brand" pending="Saving...">{gemini ? "Save (Gemini remakes it if changed)" : "Save and redraw"}</SubmitButton>
+            {b.on && b.images.desktop && <SubmitButton className="secondary" formAction={aplusRedesignAction} name="redo" value="brand" pending="Starting...">{gemini ? "Design the Brand Story again" : "Redraw"}</SubmitButton>}
+          </div>
         </div>
       </form>
 

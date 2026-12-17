@@ -44,6 +44,8 @@ export type Module = {
   alt: string;
   /** The drawn 970 x 600 picture. */
   image: string | null;
+  /** What the picture was made from, so Gemini only remakes a banner that changed. */
+  sig?: string;
 };
 
 export type BrandStory = {
@@ -61,9 +63,17 @@ export type BrandStory = {
   scene: string;
   /** Drawn pictures: background (desktop 1464 x 625, mobile 463 x 625), logo card 315 x 145, facts card 362 x 453. */
   images: { desktop: string | null; mobile: string | null; logo: string | null; better: string | null };
+  sig?: string;
 };
 
+/** Who makes the pictures: Gemini designs each whole banner; the templates are drawn by ListFlow itself. */
+export type Engine = "gemini" | "templates";
+
 export type AplusDoc = {
+  /** null = Gemini when a Gemini key is set, else the templates. */
+  engine: Engine | null;
+  /** The seller's design notes for Gemini (style, mood, layout wishes). */
+  style: string;
   theme: Theme;
   modules: Module[];
   brand: BrandStory;
@@ -92,6 +102,8 @@ const blankItem = (icon: Icon = "check"): Item => ({ title: "", text: "", icon, 
 
 export function blankDoc(): AplusDoc {
   return {
+    engine: null,
+    style: "",
     theme: { ...DEFAULT_THEME },
     modules: MODULE_KEYS.map((key) => ({
       key, on: true, script: "", headline: "", tagline: "", photo: null, scene: "", alt: "", image: null,
