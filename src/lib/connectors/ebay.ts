@@ -111,6 +111,8 @@ async function call<T>(accountId: number, path: string, init: RequestInit & { js
 function whatCall(method: string, path: string) {
   const p = path.split("?")[0];
   const id = decodeURIComponent(p.split("/").pop() ?? "");
+  if (p.includes("withdraw")) return "eBay refused ending the listing";
+  if (method === "DELETE" && p.includes("/inventory_item")) return `eBay refused deleting ${id}`;
   if (p.includes("/inventory_item_group/")) return `eBay refused the variation group ${id}`;
   if (p.includes("/inventory_item/")) return `eBay refused the item ${id}`;
   if (p.includes("publish_by_inventory_item_group")) return "eBay refused publishing the listing";
@@ -874,7 +876,8 @@ export async function ebayEndPromotion(accountId: number, id: string) {
 /** Ends the eBay listing and deletes the items behind it (each variation, then the variation group).
  *  Anything eBay no longer holds counts as already gone. */
 export async function ebayRemove(accountId: number, sku: string, variantSkus: string[]) {
-  const gone = (e: unknown) => e instanceof ApiError && (noOffer(e) || e.status === 404 || /25710|25702|25713/.test(e.message));
+  // 25725: "InventoryItemGroup not found or no offers found" (already ended, e.g. by another account signed in to the same eBay store).
+  const gone = (e: unknown) => e instanceof ApiError && (noOffer(e) || e.status === 404 || /25710|25702|25713|25725/.test(e.message));
   if (variantSkus.length) {
     await call(accountId, `/sell/inventory/v1/offer/withdraw_by_inventory_item_group`, {
       method: "POST",
@@ -884,6 +887,8 @@ export async function ebayRemove(accountId: number, sku: string, variantSkus: st
       await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(v)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
     }
     await call(accountId, `/sell/inventory/v1/inventory_item_group/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
+    // A listing first published before the variations were added is a single item under the main SKU.
+    await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
     return;
   }
   // Deleting the inventory item also deletes its offer and ends the live listing.

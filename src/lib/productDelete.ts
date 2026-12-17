@@ -50,7 +50,7 @@ async function removeOne(t: TargetRow, sku: string) {
 export type DeleteResult = {
   productId: number;
   sku: string;
-  channels: { accountId: number; accountName: string; ok: boolean; message: string }[];
+  channels: { accountId: number; accountName: string; channel: string; ok: boolean; message: string }[];
   /** Deleted from ListFlow (false when asked to keep it, or when a channel refused). */
   deleted: boolean;
   note?: string;
@@ -71,7 +71,7 @@ export async function deleteProducts(productIds: number[], accountIds: number[],
     const ts = targets([p.id]).filter((t) => chosen.has(t.account_id));
     for (const t of ts) {
       if (t.publishing_at) {
-        res.channels.push({ accountId: t.account_id, accountName: t.name, ok: false, message: "Still publishing; try again in a few minutes." });
+        res.channels.push({ accountId: t.account_id, accountName: t.name, channel: t.channel, ok: false, message: "Still publishing; try again in a few minutes." });
         continue;
       }
       try {
@@ -80,11 +80,11 @@ export async function deleteProducts(productIds: number[], accountIds: number[],
         db().prepare(`DELETE FROM listing_targets WHERE product_id = ? AND account_id = ?`).run(p.id, t.account_id);
         skipBacklog(t.account_id, [p.id]);
         log(t.account_id, "delete", `Removed listing ${p.sku}`);
-        res.channels.push({ accountId: t.account_id, accountName: t.name, ok: true, message: "Listing removed" });
+        res.channels.push({ accountId: t.account_id, accountName: t.name, channel: t.channel, ok: true, message: "Listing removed" });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         log(t.account_id, "delete", `${p.sku}: ${msg}`, false);
-        res.channels.push({ accountId: t.account_id, accountName: t.name, ok: false, message: msg });
+        res.channels.push({ accountId: t.account_id, accountName: t.name, channel: t.channel, ok: false, message: msg });
       }
     }
     if (fromApp) {
