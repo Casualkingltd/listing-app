@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 
 export type RoomGroup = { id: number; name: string; photos: { id: number; file: string }[] };
-type Item = { key: string; kind: "file"; file: File; url: string } | { key: string; kind: "room"; id: number; url: string };
+export type Item = { key: string; kind: "file"; file: File; url: string } | { key: string; kind: "room"; id: number; url: string } | { key: string; kind: "made"; name: string; url: string };
 
 /** Photos bigger than this are made smaller in the browser before they are sent. */
 const SHRINK_OVER = 1.5 * 1024 * 1024;
@@ -35,7 +35,13 @@ export async function shrink(f: File): Promise<File> {
  * Photos for a new product: drag files in, pick them, or take them from the Photo room.
  * Sends the files as "photos", the room photo ids as "room_photos", and the order as "photo_order".
  */
-export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = [] }: { name?: string; max?: number; room?: RoomGroup[]; preselect?: { id: number; file: string }[] }) {
+export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = [], onChange, add }: {
+  name?: string; max?: number; room?: RoomGroup[]; preselect?: { id: number; file: string }[];
+  /** Told about the photos whenever they change (the Image studio panel uses them as references). */
+  onChange?: (items: Item[]) => void;
+  /** Image studio pictures to add: the main photo on white goes first, the rest at the end. A new array each time. */
+  add?: { files: string[]; seq: number };
+}) {
   const input = useRef<HTMLInputElement>(null);
   // Photo room photos already chosen when the page opens (e.g. pictures from the Image studio).
   const [items, setItems] = useState<Item[]>(() => preselect.slice(0, max).map((p) => ({ key: `r${p.id}`, kind: "room" as const, id: p.id, url: `/files/${p.file}` })));
@@ -68,8 +74,19 @@ export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = []
       return n;
     });
 
+  useEffect(() => { onChange?.(items); }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!add?.files.length) return;
+    setItems((cur) => {
+      const fresh = add.files.filter((n) => !cur.some((i) => i.kind === "made" && i.name === n)).map((n) => ({ key: `m${n}`, kind: "made" as const, name: n, url: `/files/${n}` }));
+      const mains = fresh.filter((i) => i.name.startsWith("gs_main_"));
+      const rest = fresh.filter((i) => !i.name.startsWith("gs_main_"));
+      return [...mains, ...cur, ...rest].slice(0, max);
+    });
+  }, [add?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+
   let f = 0;
-  const order = items.map((i) => (i.kind === "file" ? `f${f++}` : `r${i.id}`)).join(",");
+  const order = items.map((i) => (i.kind === "file" ? `f${f++}` : i.kind === "room" ? `r${i.id}` : `m${i.name}`)).join(",");
   const used = new Set(items.filter((i) => i.kind === "room").map((i) => (i as { id: number }).id));
   const g = room.find((x) => x.id === group) ?? room[0];
 
@@ -95,6 +112,7 @@ export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = []
       <input ref={input} type="file" name={name} multiple style={{ display: "none" }} readOnly />
       <input type="hidden" name="room_photos" value={items.filter((i) => i.kind === "room").map((i) => (i as { id: number }).id).join(",")} />
       <input type="hidden" name="photo_order" value={order} />
+      <input type="hidden" name="made_photos" value={items.filter((i) => i.kind === "made").map((i) => (i as { name: string }).name).join(",")} />
 
       {items.length > 0 && (
         <div className="drop-thumbs">

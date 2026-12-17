@@ -30,7 +30,7 @@ async function readRefs(f: FormData): Promise<string[]> {
   const roomMap = Object.fromEntries(roomIds.map((id, k) => [id, fromRoom[k]]));
   const order = str(f, "photo_order").split(",").filter(Boolean);
   if (!order.length) return [...uploaded, ...fromRoom].filter(Boolean);
-  return order.map((o) => (o[0] === "f" ? uploaded[Number(o.slice(1))] : roomMap[Number(o.slice(1))])).filter((x): x is string => !!x);
+  return order.map((o) => (o[0] === "f" ? uploaded[Number(o.slice(1))] : o[0] === "m" ? (MADE.test(o.slice(1)) ? o.slice(1) : null) : roomMap[Number(o.slice(1))])).filter((x): x is string => !!x);
 }
 
 /** Image studio page: make a set of pictures from reference images, a link and details. */
@@ -152,4 +152,53 @@ export async function saveStudioSettingsAction(f: FormData) {
   });
   revalidatePath("/studio");
   redirect(`/studio?saved=1#skill`);
+}
+
+// ---------- Inline on Add product ----------
+
+const MADE = /^gs_[a-z]+_[A-Za-z0-9-]+\.jpg$/;
+
+/** Add product → step 1: starts a studio run from the photos and details already on the form. */
+export async function startInlineStudio(f: FormData): Promise<{ id?: number; error?: string }> {
+  const user = await requireUser();
+  try {
+    const refs: string[] = [];
+    for (const v of f.getAll("ref")) {
+      if (typeof v === "string") {
+        if (v.startsWith("r")) refs.push(...(await photosForProduct([Number(v.slice(1))])));
+        else if (MADE.test(v)) refs.push(v);
+      } else if (v.size) {
+        const n = await saveImage(Buffer.from(await v.arrayBuffer()));
+        if (n) refs.push(n);
+      }
+    }
+    if (!refs.length) throw new Error("Add a photo or screenshot of the product above first, so Gemini shows the real thing.");
+    const kinds = kindsOf(f);
+    if (!kinds.length) throw new Error("Tick at least one kind of picture.");
+    // Made pictures are not used as references for the next ones, except a main photo on white.
+    const id = startJob({ name: str(f, "name") || null, refs: refs.filter((r) => !/^gs_(?!main_)/.test(r)).slice(0, 6), details: str(f, "details") || null, extra: str(f, "extra") || null, kinds, userId: user.id });
+    return { id };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+/** The run's progress, for the panel to show pictures as they arrive. */
+export async function inlineStudioStatus(id: number) {
+  await requireUser();
+  const job = getJob(Number(id));
+  if (!job) return null;
+  return { status: job.status, error: job.error, results: job.results.length ? job.results : job.kinds.map((k) => ({ kind: k, file: null, error: null, note: null })) };
+}
+
+/** Makes one picture of the run again (with optional new words for it). */
+export async function redoInlineStudio(id: number, kind: string, extra?: string) {
+  await requireUser();
+  const job = getJob(Number(id));
+  if (!job || job.status === "running" || !isKind(kind)) return;
+  if (extra !== undefined) {
+    const { db } = await import("@/lib/db");
+    db().prepare(`UPDATE studio_jobs SET extra = ? WHERE id = ?`).run(extra.trim() || null, job.id);
+  }
+  redoJob(job.id, [kind]);
 }

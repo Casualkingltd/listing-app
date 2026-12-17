@@ -80,7 +80,7 @@ export async function deleteGroup(id: number, withPhotos: boolean) {
   db().prepare(`DELETE FROM photo_groups WHERE id = ?`).run(id);
 }
 
-async function copyFile(file: string): Promise<string | null> {
+export async function copyFile(file: string): Promise<string | null> {
   // Image studio pictures keep their gs_<kind>_ start, so channels know they are finished designs.
   const keep = file.match(/^gs_[a-z]+_/)?.[0] ?? "";
   const name = `${keep}${Date.now()}-${crypto.randomBytes(6).toString("hex")}.jpg`;
