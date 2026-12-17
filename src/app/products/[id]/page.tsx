@@ -28,6 +28,7 @@ import { AmazonDetails } from "./AmazonDetails";
 import { ChannelFields } from "@/components/ChannelFields";
 import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProductTabs } from "./ProductTabs";
+import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
@@ -96,6 +97,8 @@ export default async function ProductPage({
       return [c.key, img ? `/files/${k}/${img}?m=${p.photo_mode}` : null];
     }),
   );
+  const amazonAccounts = accounts.filter((a) => a.channel === "amazon");
+  const aplusRows = listAplus(p.id);
   const step = !skuOk ? 1 : approvedCount < listingKeys.length || !listingKeys.length ? 2 : 3;
 
   return (
@@ -478,6 +481,32 @@ export default async function ProductPage({
 
               </>
             ) },
+            ...(amazonAccounts.length ? [{ key: "aplus", label: "A+ content", badge: aplusRows.some((r) => r.amazon.status === "APPROVED") ? "live" : undefined, content: (
+      <div className="card stack" id="aplus">
+        <div className="spread">
+          <h2 style={{ margin: 0 }}>Amazon A+ content</h2>
+          <Link className="button" href={`/products/${p.id}/aplus`}>Open the A+ builder</Link>
+        </div>
+        <p className="hint" style={{ margin: 0 }}>Designed banners under &quot;Product description&quot; and a &quot;From the brand&quot; Brand Story: the AI writes them, ListFlow draws them from your photos and sends them to Amazon for approval.</p>
+        <table>
+          <thead><tr><th>Account</th><th>A+ banners</th><th>Brand Story</th><th></th></tr></thead>
+          <tbody>
+            {amazonAccounts.map((a) => {
+              const r = aplusRows.find((x) => x.account_id === a.id);
+              const st = (s?: string | null, key?: string | null) => (!key ? (r?.doc.modules.some((m) => m.image) ? "Drawn, not sent" : "Not made yet") : s === "APPROVED" ? "Approved" : s === "REJECTED" ? "Rejected" : s === "SUBMITTED" ? "Waiting for review" : s || "Saved");
+              return (
+                <tr key={a.id}>
+                  <td>{a.name}</td>
+                  <td>{st(r?.amazon.status, r?.amazon.key)}</td>
+                  <td>{r?.doc.brand.on ? st(r?.brand_amazon.status, r?.brand_amazon.key) : "Off"}</td>
+                  <td><Link href={`/products/${p.id}/aplus?account=${a.id}`}>Open</Link></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+            ) }] : []),
             { key: "profit", label: "Profit", content: (
               <>
       <div className="card stack" id="profit">

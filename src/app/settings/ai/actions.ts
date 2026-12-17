@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/users";
 import { aiKey, saveAiKey } from "@/lib/aiKey";
+import { imageAiInfo, saveImageAiKey } from "@/lib/aplus/imageAi";
 
 const back = (q: Record<string, string>) => redirect("/settings/ai?" + new URLSearchParams(q).toString());
 
@@ -28,6 +29,29 @@ export async function saveAiKeyAction(f: FormData) {
     ok = await test();
   } catch (e) {
     back({ err: why(e) });
+  }
+  back({ ok });
+}
+
+/** The optional image AI key (OpenAI) for A+ lifestyle photos: saved, then checked with a free call. */
+export async function saveImageAiKeyAction(f: FormData) {
+  await requireAdmin();
+  if (f.get("remove") === "1") {
+    saveImageAiKey("");
+    back({ ok: "Image AI key removed." });
+  }
+  const k = String(f.get("image_key") ?? "").trim();
+  if (k) saveImageAiKey(k);
+  const key = imageAiInfo().key;
+  if (!key) back({ err: "Paste the image AI key first." });
+  let ok = "";
+  try {
+    const res = await fetch("https://api.openai.com/v1/models", { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) });
+    if (res.status === 401) throw new Error("OpenAI did not accept this key. Copy it again from platform.openai.com → API keys.");
+    if (!res.ok) throw new Error(`OpenAI answered ${res.status}.`);
+    ok = "The image AI key works. Lifestyle photos can now be made on each product's A+ page.";
+  } catch (e) {
+    back({ err: e instanceof Error ? e.message : String(e) });
   }
   back({ ok });
 }

@@ -578,6 +578,20 @@ const MIGRATIONS: string[] = [
    );`,
   // When a publish to this account started in the background (cleared when it ends).
   `ALTER TABLE listing_targets ADD COLUMN publishing_at TEXT;`,
+  // Amazon A+ content for a product on one Amazon account: the banners and Brand Story (doc),
+  // and what Amazon holds for each (amazon: the A+ document; brand_amazon: the Brand Story document).
+  `CREATE TABLE aplus (
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     doc TEXT NOT NULL,
+     amazon TEXT,
+     brand_amazon TEXT,
+     instructions TEXT,
+     error TEXT,
+     busy_at TEXT,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (product_id, account_id)
+   );`,
 ];
 
 function migrate(db: Database.Database) {

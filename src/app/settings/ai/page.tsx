@@ -1,13 +1,15 @@
 import { SettingsShell } from "@/components/SettingsShell";
 import { SubmitButton } from "@/components/SubmitButton";
 import { aiKeyInfo } from "@/lib/aiKey";
-import { saveAiKeyAction } from "./actions";
+import { saveAiKeyAction, saveImageAiKeyAction } from "./actions";
+import { imageAiInfo } from "@/lib/aplus/imageAi";
 
 export const dynamic = "force-dynamic";
 
 export default async function AiKeyPage({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const sp = await searchParams;
   const info = aiKeyInfo();
+  const img = imageAiInfo();
   const tail = info.key ? `••••${info.key.slice(-4)}` : "";
   return (
     <SettingsShell title="AI key" intro="The Claude key that reads variations and writes your listings. Get it from console.anthropic.com → API Keys.">
@@ -24,6 +26,25 @@ export default async function AiKeyPage({ searchParams }: { searchParams: Promis
           <span className="hint">Type or paste it here only, never into chat or email. It is stored encrypted and never shown again.</span>
         </label>
         <div><SubmitButton pending="Saving and testing...">{info.key ? "Save and test" : "Save and test"}</SubmitButton></div>
+      </form>
+      <form action={saveImageAiKeyAction} className="card stack" id="image-ai">
+        <h2 style={{ margin: 0 }}>Image AI key (optional)</h2>
+        <p className="hint" style={{ margin: 0 }}>
+          For A+ content: makes lifestyle photos (a family on the bed, the product in a styled room) from your main product photo. Uses OpenAI&apos;s image model; get a key at platform.openai.com → API keys (each picture is charged by OpenAI). Without it, A+ banners use your own photos.
+        </p>
+        <p style={{ margin: 0 }}>
+          Status:{" "}
+          {img.from === "app" ? <span className="badge listed">Key saved here (••••{img.key.slice(-4)})</span> : img.from === "railway" ? <span className="badge listed">Key found in Railway (••••{img.key.slice(-4)})</span> : <span className="badge">No key</span>}
+        </p>
+        <label>
+          OpenAI API key
+          <input type="password" name="image_key" placeholder={img.key ? "Leave blank to keep the key in use and just test it" : "sk-..."} autoComplete="new-password" />
+          <span className="hint">Stored encrypted and never shown again.</span>
+        </label>
+        <div className="spread" style={{ justifyContent: "flex-start" }}>
+          <SubmitButton pending="Saving and testing...">Save and test</SubmitButton>
+          {img.from === "app" && <SubmitButton className="secondary" name="remove" value="1" pending="Removing...">Remove key</SubmitButton>}
+        </div>
       </form>
     </SettingsShell>
   );
