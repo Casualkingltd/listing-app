@@ -255,3 +255,12 @@ export async function etsyRenameShopSection(accountId: number, id: string, name:
     body: new URLSearchParams({ title: etsySectionTitle(name) }).toString(),
   }).catch(sectionsError);
 }
+
+// ---------- Deleting a listing ----------
+
+export async function etsyRemove(accountId: number, listingId: string) {
+  await call(accountId, `/listings/${listingId}`, { method: "DELETE" }).catch((e) => {
+    if ((e as { status?: number }).status === 404) return null;
+    throw e;
+  });
+}

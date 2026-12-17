@@ -645,3 +645,7 @@ div[data-field="accounts"][data-missing] { outline: 1px solid #f97066; outline-o
 .var-picker-grid img { width: 100%; height: 100%; object-fit: contain; }
 @media (max-width: 1100px) { .var-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .var-tile.var-tile-main { grid-column: span 2; grid-row: span 2; } }
 @media (max-width: 800px) { .var-photos { grid-template-columns: 1fr; } .var-colours button.on { clip-path: none; margin-right: 0; } }
+
+/* Products page: delete dialog */
+.pd-check { flex-direction: row !important; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; text-align: left; cursor: pointer; }
+.pd-check input[type=checkbox], .pd-pick { width: 16px; height: 16px; flex: none; }

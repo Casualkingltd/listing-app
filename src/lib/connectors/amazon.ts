@@ -800,3 +800,16 @@ export async function amazonFindProductTypes(accountId: number, q: string) {
   );
   return (r.productTypes ?? []).slice(0, 10).map((t) => ({ value: t.name, label: t.displayName ? `${t.displayName} (${t.name})` : t.name }));
 }
+
+// ---------- Deleting a listing ----------
+
+/** Deletes the listing for each SKU (variations first, then the parent). A SKU Amazon no longer holds counts as gone. */
+export async function amazonRemove(accountId: number, skus: string[]) {
+  const mk = market(accountId);
+  for (const sku of skus) {
+    await call(accountId, `/listings/2021-08-01/items/${seller(accountId)}/${encodeURIComponent(sku)}?marketplaceIds=${mk.id}`, { method: "DELETE" }).catch((e) => {
+      if ((e as { status?: number }).status === 404) return null;
+      throw new Error(`Amazon refused deleting ${sku}: ${e instanceof Error ? e.message : e}`);
+    });
+  }
+}

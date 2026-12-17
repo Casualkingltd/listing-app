@@ -350,3 +350,14 @@ export async function installStarterPromptsAction(f: FormData) {
   ].filter(Boolean);
   redirect(`/prompts?saved=1&info=${enc(parts.join(" ") || "Nothing to add: you already have them all.")}`);
 }
+
+/** Products page: remove the chosen products' listings from the ticked accounts and, if asked, delete them from ListFlow. */
+export async function deleteProductsAction(productIds: number[], accountIds: number[], fromApp: boolean) {
+  await requireUser();
+  const ids = productIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const accs = accountIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const { deleteProducts } = await import("@/lib/productDelete");
+  const results = await deleteProducts(ids, accs, !!fromApp);
+  revalidatePath("/products");
+  return results;
+}
