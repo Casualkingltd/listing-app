@@ -12,7 +12,7 @@ import { saveImage } from "@/lib/images";
 import { COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
-import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
+import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, installStarterPrompts, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
 import { readCategoryChart, setCategoryChart } from "@/lib/sizeCharts";
 import { addStarterCategories, deleteProductCategory, findChannelCategories, getProductCategory, MAPPABLE, saveChannelMap, saveProductCategory, shopAccounts, startShopSync } from "@/lib/categories";
 
@@ -335,4 +335,18 @@ export async function makeDraftsAction(f: FormData) {
     msg = `Made ${r.files.length} photo draft(s).${r.notes.length ? " " + r.notes.join(" ") : ""}`;
   }
   redirect(`/products/${id}?msg=${enc(msg)}#drafts`);
+}
+
+// ---------- Ready-made AI prompts ----------
+
+export async function installStarterPromptsAction(f: FormData) {
+  await requireUser();
+  const r = installStarterPrompts(f.get("replace") === "1");
+  const parts = [
+    r.added.length ? `Added: ${r.added.join(", ")}.` : "",
+    r.replaced.length ? `Replaced with the ready-made text: ${r.replaced.join(", ")}.` : "",
+    r.generalFilled ? `Filled ${r.generalFilled} empty box${r.generalFilled === 1 ? "" : "es"} in General.` : "",
+    r.kept.length ? `Kept yours (same name already there): ${r.kept.join(", ")}.` : "",
+  ].filter(Boolean);
+  redirect(`/prompts?saved=1&info=${enc(parts.join(" ") || "Nothing to add: you already have them all.")}`);
 }
