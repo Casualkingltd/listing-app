@@ -813,3 +813,16 @@ export async function amazonRemove(accountId: number, skus: string[]) {
     });
   }
 }
+
+// ---------- Shared with the A+ content connector ----------
+
+export const amazonMarket = market;
+export const amazonCall = call;
+export const amazonToken = token;
+
+/** ASIN of each SKU on this account (null while Amazon has not given one yet). */
+export async function amazonAsins(accountId: number, skus: string[]): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = {};
+  for (const sku of skus) out[sku] = (await getItem(accountId, sku))?.summaries?.[0]?.asin ?? null;
+  return out;
+}

@@ -1,0 +1,325 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { getProduct, getTargets } from "@/lib/products";
+import { accountOptions } from "@/lib/pickers";
+import { SubmitButton } from "@/components/SubmitButton";
+import { AutoRefresh } from "@/components/AutoRefresh";
+import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from "@/lib/aplus/store";
+import { imageAiReady } from "@/lib/aplus/imageAi";
+import { ICONS, LIMITS, MODULE_INFO, type AmazonSide, type Module } from "@/lib/aplus/types";
+import { aplusCheckAction, aplusFindAsinsAction, aplusSaveAction, aplusSceneAction, aplusSendAction, aplusWriteAction } from "@/app/aplus-actions";
+
+export const dynamic = "force-dynamic";
+
+const STATUS: Record<string, { label: string; cls: string; note: string }> = {
+  SUBMITTED: { label: "Waiting for Amazon's review", cls: "publishing", note: "Amazon usually reviews A+ within 7 working days. ListFlow checks every hour." },
+  APPROVED: { label: "Approved and live", cls: "approved", note: "It shows on the ASINs below. It can take a day to appear on the page." },
+  REJECTED: { label: "Rejected", cls: "error", note: "Open A+ Content Manager in Seller Central to read Amazon's reasons, change the words or pictures here, then send again." },
+  DRAFT: { label: "Saved, not submitted", cls: "", note: "Amazon has it as a draft. Send again to submit it." },
+};
+
+function PhotoPick({ name, value, photos, auto = "Pick for me" }: { name: string; value: string | null; photos: string[]; auto?: string }) {
+  return (
+    <div className="ap-photos" role="radiogroup">
+      <label className="ap-photo ap-auto">
+        <input type="radio" name={name} value="" defaultChecked={!value} />
+        <span>{auto}</span>
+      </label>
+      {photos.map((ph) => (
+        <label key={ph} className="ap-photo">
+          <input type="radio" name={name} value={ph} defaultChecked={value === ph} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/files/${ph}`} alt="" loading="lazy" />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function Field({ label, name, value, max, area }: { label: string; name: string; value: string; max: number; area?: boolean }) {
+  return (
+    <label>
+      <span>{label} <span className="hint">(up to {max})</span></span>
+      {area ? <textarea name={name} defaultValue={value} maxLength={max} rows={3} /> : <input name={name} defaultValue={value} maxLength={max} />}
+    </label>
+  );
+}
+
+function Preview({ image, w, h, label }: { image: string | null; w: number; h: number; label: string }) {
+  if (!image) return <div className="ap-empty">No picture yet: write with AI or press Save and redraw.</div>;
+  return (
+    <div className="ap-preview">
+      <figure>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`/files/${image}`} alt={label} width={w} height={h} />
+        <figcaption>Computer</figcaption>
+      </figure>
+      <figure className="ap-phone">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`/files/${image}`} alt="" />
+        <figcaption>Phone width</figcaption>
+      </figure>
+    </div>
+  );
+}
+
+function ModuleCard({ m, photos, canMake, n }: { m: Module; photos: string[]; canMake: boolean; n: number }) {
+  const info = MODULE_INFO[m.key];
+  const k = `m.${m.key}`;
+  const hasScript = m.key !== "closeups";
+  const hasTagline = m.key !== "closeups";
+  const hasPhoto = m.key !== "features";
+  return (
+    <div className="card stack" id={`m-${m.key}`}>
+      <div className="spread">
+        <h2 style={{ margin: 0 }}>{n}. {info.label}</h2>
+        <label className="inline"><input type="checkbox" name={`${k}.on`} value="1" defaultChecked={m.on} /> Use this banner</label>
+      </div>
+      <p className="hint" style={{ margin: 0 }}>{info.what}</p>
+      <Preview image={m.on ? m.image : null} w={970} h={600} label={m.alt || info.label} />
+      <div className="grid2">
+        {hasScript && <Field label="Script line" name={`${k}.script`} value={m.script} max={LIMITS.script} />}
+        <Field label={m.key === "closeups" ? "Small headline (optional)" : "Headline"} name={`${k}.headline`} value={m.headline} max={LIMITS.headline} />
+        {hasTagline && <Field label="Tagline (colour bar)" name={`${k}.tagline`} value={m.tagline} max={LIMITS.tagline} />}
+        <Field label="Alt text (read by Amazon search and screen readers)" name={`${k}.alt`} value={m.alt} max={LIMITS.alt} />
+      </div>
+      {m.items.length > 0 && (
+        <div className="ap-items">
+          {m.items.map((it, i) => (
+            <fieldset key={i} className="ap-item">
+              <legend>{m.key === "features" ? `Icon ${i + 1}` : m.key === "closeups" ? `Close-up ${i + 1}` : `Panel ${i + 1}`}</legend>
+              <Field label={m.key === "audience" ? "Label" : "Title"} name={`${k}.item.${i}.title`} value={it.title} max={LIMITS.itemTitle} />
+              {m.key === "features" && (
+                <label>
+                  Icon
+                  <select name={`${k}.item.${i}.icon`} defaultValue={it.icon}>
+                    {ICONS.map((ic) => <option key={ic} value={ic}>{ic}</option>)}
+                  </select>
+                </label>
+              )}
+              {m.key === "closeups" && <Field label="One line" name={`${k}.item.${i}.text`} value={it.text} max={LIMITS.itemText} area />}
+              {m.key !== "features" && (
+                <div>
+                  <span className="label-text">Photo</span>
+                  <PhotoPick name={`${k}.item.${i}.photo`} value={it.photo} photos={photos} auto={m.key === "closeups" ? "Zoom on main photo" : "Pick for me"} />
+                </div>
+              )}
+              {m.key === "audience" && (
+                <label>
+                  Scene for the image AI
+                  <textarea name={`${k}.item.${i}.scene`} defaultValue={it.scene} rows={2} />
+                  {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value={`${m.key}.${i}`} pending="Starting...">Make this photo with AI</SubmitButton>}
+                </label>
+              )}
+            </fieldset>
+          ))}
+        </div>
+      )}
+      {hasPhoto && m.key !== "audience" && (
+        <div className="stack">
+          <div>
+            <span className="label-text">{m.key === "closeups" ? "Main product photo" : "Photo"}</span>
+            <PhotoPick name={`${k}.photo`} value={m.photo} photos={photos} />
+          </div>
+          {m.key !== "closeups" && (
+            <label>
+              Scene for the image AI
+              <textarea name={`${k}.scene`} defaultValue={m.scene} rows={2} />
+              {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value={m.key} pending="Starting...">Make this photo with AI</SubmitButton>}
+            </label>
+          )}
+        </div>
+      )}
+      <div><SubmitButton name="back_to" value={`m-${m.key}`} pending="Drawing...">Save and redraw</SubmitButton></div>
+    </div>
+  );
+}
+
+function SideStatus({ title, s }: { title: string; s: AmazonSide }) {
+  if (!s.key) return <p className="muted" style={{ margin: 0 }}>{title}: not sent yet.</p>;
+  const st = STATUS[s.status ?? ""] ?? { label: s.status ?? "Unknown", cls: "", note: "" };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div>
+        <b>{title}:</b> <span className={`badge ${st.cls}`}>{st.label}</span>
+        {s.checked_at && <span className="hint"> Last checked {new Date(s.checked_at).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })}</span>}
+      </div>
+      {st.note && <span className="hint">{st.note}</span>}
+      {s.asins.length > 0 && <span className="hint">ASINs: {s.asins.join(", ")}</span>}
+      {s.messages.length > 0 && <ul className="hint" style={{ margin: 0 }}>{s.messages.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+    </div>
+  );
+}
+
+export default async function AplusPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ account?: string; msg?: string; err?: string }> }) {
+  const { id } = await params;
+  const sp = await searchParams;
+  const p = getProduct(Number(id));
+  if (!p) notFound();
+  if (p.parent_id) notFound();
+  const targets = getTargets(p.id);
+  const amazonAccounts = accountOptions().filter((a) => a.channel === "amazon");
+  const accountId = Number(sp.account) || amazonAccounts.find((a) => targets[a.id])?.id || amazonAccounts[0]?.id;
+  const account = amazonAccounts.find((a) => a.id === accountId);
+
+  if (!account) {
+    return (
+      <>
+        <h1>A+ content: {p.title || p.sku}</h1>
+        <p className="warn">Add an Amazon account first (Accounts), then come back here.</p>
+      </>
+    );
+  }
+
+  const row = getAplus(p.id, account.id);
+  const doc = row.doc;
+  const photos = productPhotos(p, doc);
+  const canMake = imageAiReady();
+  const written = doc.modules.some((m) => m.headline);
+  const hidden = (
+    <>
+      <input type="hidden" name="product_id" value={p.id} />
+      <input type="hidden" name="account_id" value={account.id} />
+    </>
+  );
+  const b = doc.brand;
+  const waitMins = Math.max(minutesUntilCheck(row.amazon), minutesUntilCheck(row.brand_amazon));
+
+  return (
+    <>
+      {row.busy && <AutoRefresh every={3000} />}
+      <div className="spread">
+        <h1 style={{ marginBottom: 4 }}>A+ content</h1>
+        <Link href={`/products/${p.id}`}>{p.title || p.sku}</Link>
+      </div>
+      <p className="hint">The banners under &quot;Product description&quot; on Amazon and the &quot;From the brand&quot; carousel. The AI writes the words, ListFlow draws the pictures from your photos, and sends them to Amazon for approval. Needs Brand Registry.</p>
+      {amazonAccounts.length > 1 && (
+        <div className="ap-accounts">
+          {amazonAccounts.map((a) => (
+            <Link key={a.id} href={`/products/${p.id}/aplus?account=${a.id}`} className={`button ${a.id === account.id ? "" : "secondary"}`}>{a.name}{targets[a.id] ? "" : " (not ticked)"}</Link>
+          ))}
+        </div>
+      )}
+      {sp.msg && <p className="ok">{sp.msg}</p>}
+      {sp.err && <p className="warn">{sp.err}</p>}
+      {row.error && <p className="warn">Last step did not finish: {row.error}</p>}
+      {row.busy && <p className="ok">Working on it: writing, drawing or sending. This page updates by itself.</p>}
+
+      <form action={aplusWriteAction} className="card stack">
+        {hidden}
+        <h2 style={{ margin: 0 }}>{written ? "Write it again with AI" : "1. Write it with AI"}</h2>
+        <label>
+          Your instructions for the AI (optional)
+          <textarea name="instructions" rows={4} defaultValue={row.instructions || defaultInstructions()} placeholder="e.g. Brand voice: warm and family friendly. Mention the poppers closure. Panels: Babies / Adults / Seniors. Colours: purple and blue like our logo." />
+        </label>
+        <label className="inline"><input type="checkbox" name="remember" value="1" /> Use these instructions for every product that has none of its own</label>
+        <div><SubmitButton pending="Starting...">{written ? "Write again (replaces the words)" : "Write A+ content"}</SubmitButton></div>
+        <span className="hint">Uses the Amazon listing, the product details and the photos. Your photo choices are kept.</span>
+      </form>
+
+      {doc.notes.length > 0 && (
+        <div className="warn">
+          <b>Check before sending:</b>
+          <ul style={{ margin: "6px 0 0" }}>{doc.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+        </div>
+      )}
+
+      <form action={aplusSaveAction} className="stack" style={{ gap: 0 }}>
+        {hidden}
+        <div className="card stack">
+          <h2 style={{ margin: 0 }}>2. Colours and pictures</h2>
+          <div className="ap-colours">
+            <label>Main colour <input type="color" name="theme.primary" defaultValue={doc.theme.primary} /></label>
+            <label>Second colour <input type="color" name="theme.secondary" defaultValue={doc.theme.secondary} /></label>
+            <label>Highlight <input type="color" name="theme.accent" defaultValue={doc.theme.accent} /></label>
+          </div>
+          <span className="hint">
+            Each banner is drawn at 970 x 600 px with large text, and shown below at computer and phone width. Most buyers see A+ on a phone: if the phone view is hard to read, shorten the words.
+            {canMake ? " The image AI can make lifestyle photos (people, rooms) from your main photo." : <> To make lifestyle photos (people, rooms) with AI, add an image AI key on <Link href="/settings/ai">Settings → AI key</Link>; until then your own photos are used.</>}
+          </span>
+        </div>
+
+        {doc.modules.map((m, i) => <ModuleCard key={m.key} m={m} photos={photos} canMake={canMake} n={i + 1} />)}
+
+        <div className="card stack" id="brand">
+          <div className="spread">
+            <h2 style={{ margin: 0 }}>Brand Story (&quot;From the brand&quot;)</h2>
+            <label className="inline"><input type="checkbox" name="brand.on" value="1" defaultChecked={b.on} /> Send a Brand Story too</label>
+          </div>
+          <p className="hint" style={{ margin: 0 }}>A swipe carousel above the banners: a background with your logo, an About card, a &quot;What makes us better&quot; card and three questions. Amazon puts your title and text over the left of the background.</p>
+          {b.on && b.images.desktop && (
+            <div className="ap-brand">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/files/${b.images.desktop}`} alt="Brand Story background" className="ap-brand-bg" />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {b.images.better && <img src={`/files/${b.images.better}`} alt="What makes us better card" className="ap-brand-card" />}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {b.images.logo && <img src={`/files/${b.images.logo}`} alt="Logo" className="ap-brand-logo" />}
+            </div>
+          )}
+          <div className="grid2">
+            <Field label="Title" name="brand.title" value={b.title} max={LIMITS.bsTitle} />
+            <Field label="Text over the background" name="brand.description" value={b.description} max={LIMITS.bsDescription} area />
+            <Field label="About card title" name="brand.about_title" value={b.about_title} max={LIMITS.bsTitle} />
+            <Field label="About card text" name="brand.slogan" value={b.slogan} max={LIMITS.bsSlogan} area />
+            <Field label="Facts card title" name="brand.better_title" value={b.better_title} max={LIMITS.bsTitle} />
+            <div className="stack" style={{ gap: 6 }}>
+              <span className="label-text">Facts (only ones you can prove)</span>
+              {[0, 1, 2, 3, 4].map((i) => <input key={i} name={`brand.better.${i}`} defaultValue={b.better[i] ?? ""} maxLength={LIMITS.betterLine} placeholder={i < 3 ? "e.g. UK family business" : "(optional)"} />)}
+            </div>
+          </div>
+          <div className="grid2">
+            {[0, 1, 2].map((i) => (
+              <fieldset key={i} className="ap-item">
+                <legend>Question {i + 1}</legend>
+                <Field label="Question" name={`brand.qa.${i}.q`} value={b.qa[i]?.q ?? ""} max={LIMITS.bsQuestion} />
+                <Field label="Answer" name={`brand.qa.${i}.a`} value={b.qa[i]?.a ?? ""} max={LIMITS.bsAnswer} area />
+              </fieldset>
+            ))}
+          </div>
+          <label>
+            Brand logo (PNG or JPG; shown on the About card) {b.logo && <span className="badge listed">Uploaded</span>}
+            <input type="file" name="brand.logo_file" accept="image/*" />
+          </label>
+          <div>
+            <span className="label-text">Background photo</span>
+            <PhotoPick name="brand.photo" value={b.photo} photos={photos} />
+          </div>
+          <label>
+            Scene for the image AI
+            <textarea name="brand.scene" defaultValue={b.scene} rows={2} />
+            {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction} name="target" value="brand" pending="Starting...">Make the background with AI</SubmitButton>}
+          </label>
+          <div><SubmitButton name="back_to" value="brand" pending="Drawing...">Save and redraw</SubmitButton></div>
+        </div>
+      </form>
+
+      <div className="card stack" id="amazon">
+        <h2 style={{ margin: 0 }}>3. Send to Amazon ({account.name})</h2>
+        <SideStatus title="A+ banners" s={row.amazon} />
+        {b.on && <SideStatus title="Brand Story" s={row.brand_amazon} />}
+        <form action={aplusSendAction} className="stack">
+          {hidden}
+          <label>
+            ASINs to show it on (the main listing and every variation)
+            <textarea name="asins" rows={2} defaultValue={row.amazon.asins.join(", ")} placeholder="B0XXXXXXXX, B0YYYYYYYY" />
+          </label>
+          <div className="spread" style={{ justifyContent: "flex-start" }}>
+            <SubmitButton className="secondary" formAction={aplusFindAsinsAction} pending="Asking Amazon...">Find ASINs from my SKUs</SubmitButton>
+            <SubmitButton pending="Starting...">{row.amazon.key ? "Send changes for approval" : "Send to Amazon for approval"}</SubmitButton>
+          </div>
+          <span className="hint">ListFlow uploads the pictures, checks them with Amazon, saves the content, links the ASINs and submits it. Amazon reviews it (usually within 7 working days); the status above updates every hour.</span>
+        </form>
+        {(row.amazon.key || row.brand_amazon.key) && (
+          <form action={aplusCheckAction}>
+            {hidden}
+            {waitMins > 0 ? <span className="hint">Amazon allows one status check an hour: next check in {waitMins} min.</span> : <SubmitButton className="secondary" pending="Checking...">Check status now</SubmitButton>}
+          </form>
+        )}
+        <p className="hint" style={{ margin: 0 }}>
+          Product video: Amazon&apos;s API takes video only inside Premium A+ modules, and only for brands Amazon has made eligible for Premium A+. Upload the product video in Seller Central under Catalogue → Upload and manage videos.
+        </p>
+      </div>
+    </>
+  );
+}
