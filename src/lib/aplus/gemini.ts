@@ -119,7 +119,12 @@ export async function geminiImage(prompt: string, refs: string[], w: number, h: 
       last = out.map((p) => p.text).filter(Boolean).join(" ").slice(0, 200) || `no picture (${r.json?.candidates?.[0]?.finishReason ?? "unknown"})`;
       throw new Error(`Gemini sent no picture back: ${last}`);
     }
-    const fitted = await sharp(Buffer.from(data, "base64")).resize(w, h, { fit: "cover", position: "centre" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer();
+    const raw = Buffer.from(data, "base64");
+    const meta = await sharp(raw).metadata();
+    // When Gemini's shape differs from Amazon's, cut around what matters (faces, the product), not
+    // simply the middle, so heads and lettering are not cut off.
+    const off = meta.width && meta.height ? Math.abs(meta.width / meta.height - w / h) / (w / h) : 0;
+    const fitted = await sharp(raw).resize(w, h, { fit: "cover", position: off > 0.04 ? sharp.strategy.attention : "centre" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer();
     const name = await saveImage(fitted);
     if (!name) throw new Error("The picture from Gemini could not be read.");
     working.model = model;
