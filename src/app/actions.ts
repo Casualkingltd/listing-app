@@ -144,7 +144,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   }
   const order = String(f.get("photo_order") ?? "").split(",").filter(Boolean);
   const images: string[] = [];
-  if (order.length) {
+  // An empty order means every photo was marked Reference only: none are listed.
+  if (order.length || f.has("photo_order")) {
     for (const o of order) {
       const v = o[0] === "f" ? uploaded[Number(o.slice(1))] : o[0] === "m" ? madeMap[o.slice(1)] : roomMap[Number(o.slice(1))];
       if (v) images.push(v);
