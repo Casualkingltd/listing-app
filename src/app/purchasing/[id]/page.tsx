@@ -1,7 +1,7 @@
 import { BasketButtons } from "../BasketButtons";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
+import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, waNumber, whatsappText } from "@/lib/purchasing";
 import { OpenAndMark } from "@/components/OpenAndMark";
 import { db } from "@/lib/db";
 import { cancelPOAction, emailPOAction, markPOAction, receivePOAction, sendBothPOAction } from "@/app/workflow-actions";
@@ -81,13 +81,13 @@ export default async function POPage({ params, searchParams }: { params: Promise
           <label>Message<textarea name="message" rows={7} defaultValue={message} key={`m-${chosen?.id}`} /><span className="hint">The list of items, with each item&apos;s photo, is added below this message.</span></label>
           <div className="row">
             <SubmitButton pending="Sending...">{po.email_status === "sent" ? "Email again" : "Email to supplier"}</SubmitButton>
-            {po.supplier_email && (
-              <OpenAndMark className="whatsapp" formAction={sendBothPOAction} href={waLink(po.supplier_whatsapp || po.supplier_phone, whatsappText(po, message))}>
+            {(po.supplier_email || waNumber(po.supplier_whatsapp || po.supplier_phone)) && (
+              <OpenAndMark className="whatsapp" formAction={sendBothPOAction} href={waNumber(po.supplier_whatsapp || po.supplier_phone) ? waLink(po.supplier_whatsapp || po.supplier_phone, whatsappText(po, message)) : null}>
                 Send by WhatsApp and email
               </OpenAndMark>
             )}
           </div>
-          <span className="hint">Send by WhatsApp and email opens WhatsApp with the order typed in (press send there) and emails the order with a photo next to each item.</span>
+          <span className="hint">Send by WhatsApp and email opens WhatsApp with the order typed in (press send there) and emails the order with a photo next to each item. If the supplier has only a WhatsApp number or only an email address, it sends by that one.</span>
         </form>
       )}
       <form action={receivePOAction} className="card stack">
