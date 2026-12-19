@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
 import { OpenAndMark } from "@/components/OpenAndMark";
 import { db } from "@/lib/db";
-import { cancelPOAction, emailPOAction, markPOAction, receivePOAction } from "@/app/workflow-actions";
+import { cancelPOAction, emailPOAction, markPOAction, receivePOAction, sendBothPOAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
@@ -79,7 +79,15 @@ export default async function POPage({ params, searchParams }: { params: Promise
           </div>
           <label>Subject<input name="subject" defaultValue={subject} key={`s-${chosen?.id}`} /></label>
           <label>Message<textarea name="message" rows={7} defaultValue={message} key={`m-${chosen?.id}`} /><span className="hint">The list of items, with each item&apos;s photo, is added below this message.</span></label>
-          <div><SubmitButton pending="Sending...">{po.email_status === "sent" ? "Email again" : "Email to supplier"}</SubmitButton></div>
+          <div className="row">
+            <SubmitButton pending="Sending...">{po.email_status === "sent" ? "Email again" : "Email to supplier"}</SubmitButton>
+            {po.supplier_email && (
+              <OpenAndMark className="whatsapp" formAction={sendBothPOAction} href={waLink(po.supplier_whatsapp || po.supplier_phone, whatsappText(po, message))}>
+                Send by WhatsApp and email
+              </OpenAndMark>
+            )}
+          </div>
+          <span className="hint">Send by WhatsApp and email opens WhatsApp with the order typed in (press send there) and emails the order with a photo next to each item.</span>
         </form>
       )}
       <form action={receivePOAction} className="card stack">

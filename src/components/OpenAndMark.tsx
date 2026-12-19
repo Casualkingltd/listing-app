@@ -1,11 +1,12 @@
 "use client";
 
 /** Opens a link (WhatsApp, a supplier website) in a new tab and submits the surrounding form to record it. */
-export function OpenAndMark({ href, children, className = "", copy }: { href: string; children: React.ReactNode; className?: string; copy?: string }) {
+export function OpenAndMark({ href, children, className = "", copy, formAction }: { href: string; children: React.ReactNode; className?: string; copy?: string; formAction?: (f: FormData) => void | Promise<void> }) {
   return (
     <button
       type="submit"
       className={className}
+      formAction={formAction}
       onClick={() => {
         if (copy) navigator.clipboard?.writeText(copy).catch(() => {});
         window.open(href, "_blank", "noopener");

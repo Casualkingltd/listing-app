@@ -104,6 +104,23 @@ export async function emailPOAction(f: FormData) {
   revalidatePath(`/purchasing/${id}`);
 }
 
+/** "Send by WhatsApp and email": the button opens WhatsApp with the order typed in (in the browser),
+ *  and this emails the PO with each item's photo and marks the WhatsApp message as sent. */
+export async function sendBothPOAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const subject = typeof f.get("subject") === "string" ? String(f.get("subject")).trim() : undefined;
+  const message = typeof f.get("message") === "string" ? String(f.get("message")) : undefined;
+  markPO(id, "whatsapp");
+  try {
+    await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
+  } catch {
+    /* error is stored and shown on the PO page */
+  }
+  revalidatePath(`/purchasing/${id}`);
+  revalidatePath("/purchasing");
+}
+
 export async function receivePOAction(f: FormData) {
   const user = await requireUser();
   const id = Number(f.get("id"));
