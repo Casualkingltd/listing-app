@@ -129,7 +129,7 @@ export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = []
         <div className="drop-thumbs">
           {items.map((it, i) => (
             <div key={it.key} className={`drop-thumb${refOnly.has(it.key) ? " ref-only" : ""}`}>
-              <img src={it.url} alt="" />
+              <img src={it.url} alt="" data-zoom title="Click to see it large" />
               {refOnly.has(it.key) ? <span className="drop-main ref">Reference</span> : listed[0]?.key === it.key && <span className="drop-main">Main</span>}
               <div className="row" style={{ gap: 2, justifyContent: "center" }}>
                 <button type="button" className="linklike" onClick={() => move(i, -1)} title="Move left">‹</button>

@@ -1,4 +1,5 @@
 import { StaleAppWatcher } from "@/components/StaleAppWatcher";
+import { ImageZoom } from "@/components/ImageZoom";
 import "./globals.css";
 import { Suspense, type ReactNode } from "react";
 import { headers } from "next/headers";
@@ -28,6 +29,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           </Suspense>
         )}
         <StaleAppWatcher />
+        {user && <ImageZoom />}
         <main>{user && <BackBar />}{children}</main>
       </body>
     </html>
