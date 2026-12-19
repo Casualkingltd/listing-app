@@ -16,7 +16,7 @@ const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolea
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 /** Variations are finished here, before anything else: typed in, or read by the AI from the link or a screenshot. */
-export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", defaultQty = "10", room = [], weight }: { code: string; supplierId: string; sellPrice: string; costPrice?: string; defaultQty?: string; room?: (RoomGroup & { supplier_id?: number | null })[]; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
+export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", defaultQty = "10", room = [], weight, skuBox }: { /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; supplierId: string; sellPrice: string; costPrice?: string; defaultQty?: string; room?: (RoomGroup & { supplier_id?: number | null })[]; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
   const weightG = weight?.value ? String(toGrams(weight.value, weight.unit) ?? "") : "";
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -114,7 +114,8 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     setRows((rs) => rs.map((r) => (r.weightSet ? r : { ...r, weight: weightG })));
   }, [weightG, loaded]);
 
-  const main = boxes ? boxMainSku(boxes, names) : base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
+  const baseMain = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
+  const main = boxes ? boxMainSku(boxes, names) : baseMain;
   // Variation SKU = main SKU + short colour code + size (AY-FLC-JOG-GRY-S): short, no word twice, every one different.
   // The supplier's SKU stays in its own column; it is not added to your SKU, so words are not repeated.
   // Rows whose SKU was changed by hand are kept as typed.
@@ -164,7 +165,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     const h = (e: Event) => {
       const bx = (e as CustomEvent<{ boxes: string[] | null }>).detail.boxes;
       setBoxes(bx);
-      setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : main, bx));
+      setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : baseMain, bx));
     };
     window.addEventListener("lf:apply-sku", h);
     return () => window.removeEventListener("lf:apply-sku", h);
@@ -302,6 +303,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
       {type && <div><button type="button" className="secondary" onClick={makeTable}>{rows.length ? "Make the table again" : "Make the table"}</button></div>}
       {fillMsg && <p className={fillMsg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{fillMsg.text}</p>}
       {msg && <p className={msg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{msg.text}</p>}
+      {skuBox}
 
       {rows.length > 0 && (
         <>
@@ -309,7 +311,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
             <label>
               Main SKU (the listing)
               <input value={main || base} onChange={(e) => { const v = e.target.value; setBase(v); setBoxes(null); const m = v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : ""; rebuild(m); }} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
-              <span className="hint">{boxes ? "Made from the Parent SKU below (shop code + supplier SKU); each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
+              <span className="hint">{boxes ? "Made from the Parent SKU above (shop code + supplier SKU); each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
             </label>
             <div className="row" style={{ alignItems: "flex-end" }}>
               <label style={{ flex: 1 }}>All prices<input value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="19.99 or +10%" /></label>

@@ -83,7 +83,7 @@ export async function fillFormFromScreenshots(files: File[], rooms: string[], va
     const missing = [...new Set(d.not_found)].filter(Boolean);
     return {
       ok: true,
-      text: `Filled ${filled.length ? [...new Set(filled)].join(", ") : "nothing"} from the pictures (green boxes; change anything).${varies && !vars ? " It shows several colours or sizes: tick Read the variations to fill the table." : ""}${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku}: put in the Parent SKU box below the variations: press Apply to use it.` : ""}${missing.length ? ` Not shown in the pictures, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !r.supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
+      text: `Filled ${filled.length ? [...new Set(filled)].join(", ") : "nothing"} from the pictures (green boxes; change anything).${varies && !vars ? " It shows several colours or sizes: tick Read the variations to fill the table." : ""}${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku}: put in the Parent SKU box above the variation table.` : ""}${missing.length ? ` Not shown in the pictures, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !r.supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
     };
   } catch (e) {
     if (isStaleAppError(e) && reloadForUpdate()) return { ok: false, text: "ListFlow was updated. Reloading..." };
