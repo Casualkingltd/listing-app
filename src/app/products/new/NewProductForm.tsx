@@ -9,7 +9,7 @@ import { SizeChartPicker } from "@/components/SizeChartPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type Item, type RoomGroup } from "@/components/PhotoDrop";
 import { StudioPanel } from "./StudioPanel";
-import { FillFromPhotos } from "./FillFromPhotos";
+import { KeepOriginal } from "./FillFromPhotos";
 import { SkuBoxes } from "./SkuBoxes";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
@@ -118,7 +118,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
         <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} canMarkRef /></div>
         <input type="hidden" name="photo_mode" value={keepOriginal ? "original" : "auto"} />
-        <FillFromPhotos items={photoItems} keepOriginal={keepOriginal} onKeepOriginal={(on) => { setKeepOriginal(on); if (on) setStudioOn(false); }} />
+        <KeepOriginal on={keepOriginal} onChange={(on) => { setKeepOriginal(on); if (on) setStudioOn(false); }} />
         {!keepOriginal && <StudioPanel ready={!!studio?.ready} kinds={studio?.kinds ?? []} items={photoItems} onAdd={(files) => { setAddMade((c) => ({ files, seq: c.seq + 1 })); setStudioOn(false); }} />}
         {!keepOriginal && <p className="hint" style={{ margin: 0 }}>Each channel gets a ready version of your photos (sharpened, resized, white background). Tick Keep my original photos above to send them as they are.</p>}
         <div className="grid2">
@@ -146,7 +146,6 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             <span className="hint">Open the page, press Ctrl+S (Cmd+S on Mac), and upload the saved .html file here.</span>
           </label>
         </details>
-        <SkuBoxes code={short} />
       </div>
 
       <div className="card stack">
@@ -174,6 +173,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
         <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} room={room} weight={wt} />
+        <SkuBoxes code={short} />
         <div className="grid2">
           <label data-field="condition">
             Condition
