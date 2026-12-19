@@ -612,6 +612,11 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now')),
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  // Tracksuits added under Men, Women and Kids (the top categories of those names you already have), unless already there.
+  `INSERT INTO product_categories (name, parent_id)
+     SELECT 'Tracksuits', t.id FROM product_categories t
+     WHERE t.parent_id IS NULL AND lower(trim(t.name)) IN ('men', 'women', 'kids')
+       AND NOT EXISTS (SELECT 1 FROM product_categories c WHERE c.parent_id = t.id AND c.name = 'Tracksuits' COLLATE NOCASE);`,
 ];
 
 function migrate(db: Database.Database) {
