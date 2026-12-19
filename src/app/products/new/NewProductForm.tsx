@@ -10,6 +10,7 @@ import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type Item, type RoomGroup } from "@/components/PhotoDrop";
 import { StudioPanel } from "./StudioPanel";
 import { FillFromPhotos } from "./FillFromPhotos";
+import { SkuBoxes } from "./SkuBoxes";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
 import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
@@ -61,6 +62,8 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
 
 export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, preRoom = [], studio, summary, defaults, reqAccounts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; preRoom?: { id: number; file: string }[]; studio?: StudioProps; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
   const [studioOn, setStudioOn] = useState(!!studio?.on);
+  // Keep my original photos: no picture edits and no Gemini pictures for this product.
+  const [keepOriginal, setKeepOriginal] = useState(defaults.photo_mode === "original");
   const [photoItems, setPhotoItems] = useState<Item[]>([]);
   const [addMade, setAddMade] = useState<{ files: string[]; seq: number }>({ files: [], seq: 0 });
   const [state, action] = useActionState<FormState, FormData>(createProduct, undefined);
@@ -114,15 +117,10 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
         <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} canMarkRef /></div>
-        <FillFromPhotos items={photoItems} />
-        <StudioPanel ready={!!studio?.ready} kinds={studio?.kinds ?? []} items={photoItems} onAdd={(files) => { setAddMade((c) => ({ files, seq: c.seq + 1 })); setStudioOn(false); }} />
-        <label>
-          Photos for each channel
-          <select name="photo_mode" defaultValue={defaults.photo_mode}>
-            <option value="auto">Make channel-ready versions (sharpen, enhance, resize, white background)</option>
-            <option value="original">Keep my original photos as they are</option>
-          </select>
-        </label>
+        <input type="hidden" name="photo_mode" value={keepOriginal ? "original" : "auto"} />
+        <FillFromPhotos items={photoItems} keepOriginal={keepOriginal} onKeepOriginal={(on) => { setKeepOriginal(on); if (on) setStudioOn(false); }} />
+        {!keepOriginal && <StudioPanel ready={!!studio?.ready} kinds={studio?.kinds ?? []} items={photoItems} onAdd={(files) => { setAddMade((c) => ({ files, seq: c.seq + 1 })); setStudioOn(false); }} />}
+        {!keepOriginal && <p className="hint" style={{ margin: 0 }}>Each channel gets a ready version of your photos (sharpened, resized, white background). Tick Keep my original photos above to send them as they are.</p>}
         <div className="grid2">
           <label data-field="source">
             Supplier or product link
@@ -148,6 +146,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             <span className="hint">Open the page, press Ctrl+S (Cmd+S on Mac), and upload the saved .html file here.</span>
           </label>
         </details>
+        <SkuBoxes code={short} />
       </div>
 
       <div className="card stack">
@@ -250,7 +249,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         <PromptPicker {...prompts} />
       </div>
 
-      <div className="card stack" id="studio">
+      {!keepOriginal && <div className="card stack" id="studio">
         <h2 style={{ marginTop: 0 }}>Or make the Gemini images after the listing is written</h2>
         {studio?.ready ? (
           <>
@@ -275,7 +274,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         ) : (
           <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> to have Gemini make the main image, infographics, lifestyle, size chart and more. Or use the <Link href="/studio">Image studio</Link>.</p>
         )}
-      </div>
+      </div>}
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
@@ -291,10 +290,10 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <RequiredFields form="form.add-product" accounts={reqAccounts} />
       <div className="row">
         <SubmitButton pending="Writing listings... this takes about a minute">Create listings with AI</SubmitButton>
-        <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); window.location.reload(); }}>Clear the form</button>
+        <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); clearFormMemory("addproduct:sku"); window.location.reload(); }}>Clear the form</button>
         <span className="hint">Next: approve the SKUs, prices and stock, check each channel, then list. Postage and returns come from each account&apos;s Default settings.</span>
       </div>
-      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations"]} skip={["prompt_category_text"]} />
+      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text"]} />
     </form>
   );
 }
