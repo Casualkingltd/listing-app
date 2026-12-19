@@ -321,11 +321,8 @@ export function waNumber(n: string | null | undefined) {
 /** WhatsApp message text for a PO: the message, then the item list. */
 export function whatsappText(po: PO & { lines: POLine[] }, message: string, note?: string) {
   const s = getSettings();
-  // WhatsApp links carry text only, so each photo goes in as a link the supplier can tap (needs APP_URL).
-  const base = (process.env.APP_URL || "").replace(/\/+$/, "");
-  const lines = po.lines
-    .map((l) => `• ${l.qty} x ${l.supplier_sku ? l.supplier_sku + " " : ""}${l.title ?? l.sku}${base && l.photo ? `\n   Photo: ${base}/files/${encodeURIComponent(l.photo)}` : ""}`)
-    .join("\n");
+  // Plain text only: no links. Photos go in the emailed PO.
+  const lines = po.lines.map((l) => `• ${l.qty} x ${l.supplier_sku ? l.supplier_sku + " " : ""}${l.title ?? l.sku}`).join("\n");
   return [
     message.trim(),
     "",
