@@ -3,6 +3,9 @@ import { sendEmail } from "./email";
 import { getSettings, ukNow } from "./settings";
 import { moveStock } from "./orders";
 import { toCsv } from "./csv";
+import sharp from "sharp";
+import fs from "node:fs";
+import { imagePath } from "./images";
 
 export type ShortfallLine = {
   product_id: number;
@@ -98,7 +101,22 @@ export type PO = {
   paid_at: string | null;
   collected_at: string | null;
 };
-export type POLine = { id: number; product_id: number | null; sku: string; supplier_sku: string | null; title: string | null; stock_location: string | null; qty: number; unit_cost: number | null; received_qty: number };
+export type POLine = {
+  id: number;
+  product_id: number | null;
+  sku: string;
+  supplier_sku: string | null;
+  title: string | null;
+  stock_location: string | null;
+  qty: number;
+  unit_cost: number | null;
+  received_qty: number;
+  /** Upload file name of the item's photo: the variation's own photo, else its first photo, else its parent's first photo. */
+  photo?: string | null;
+};
+
+/** SQL for a product's photo (p = the product, pp = its parent). */
+const PHOTO_SQL = `COALESCE(NULLIF(p.image, ''), json_extract(CASE WHEN json_valid(p.images) THEN p.images END, '$[0]'), json_extract(CASE WHEN json_valid(pp.images) THEN pp.images END, '$[0]'))`;
 
 export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   const po = db()
@@ -108,7 +126,14 @@ export function getPO(id: number): (PO & { lines: POLine[] }) | null {
     )
     .get(id) as PO | undefined;
   if (!po) return null;
-  const lines = db().prepare(`SELECT * FROM po_lines WHERE po_id = ? ORDER BY sku`).all(id) as POLine[];
+  const lines = db()
+    .prepare(
+      `SELECT l.*, ${PHOTO_SQL} AS photo FROM po_lines l
+       LEFT JOIN products p ON p.id = l.product_id LEFT JOIN products pp ON pp.id = p.parent_id
+       WHERE l.po_id = ? ORDER BY l.sku`,
+    )
+    .all(id) as POLine[];
+  for (const l of lines) if (l.photo && !fs.existsSync(imagePath(l.photo))) l.photo = null; // deleted photo: show none rather than a broken one
   return { ...po, lines };
 }
 
@@ -185,13 +210,20 @@ export async function emailPurchaseOrder(id: number, opts: { subject?: string; m
   const subject = opts.subject || renderTemplate(tpl?.subject ?? "Purchase order {po_number} from {business_name}", po, contact);
   db().prepare(`UPDATE purchase_orders SET message = ? WHERE id = ?`).run(message, id);
 
+  // Each item's photo goes in the email itself (attached inline), so the supplier sees exactly what to pick.
+  const photos = await poThumbnails(po.lines);
+  const withPhotos = photos.size > 0;
   const rows = po.lines
-    .map((l) => `<tr><td>${esc(l.supplier_sku)}</td><td>${esc(l.sku)}</td><td>${esc(l.title)}</td><td style="text-align:right">${l.qty}</td></tr>`)
+    .map((l) => {
+      const ph = photos.get(l.id);
+      const img = withPhotos ? `<td style="width:110px;text-align:center">${ph ? `<img src="cid:${ph.cid}" width="100" alt="" style="display:block;max-width:100px;height:auto;margin:auto">` : ""}</td>` : "";
+      return `<tr>${img}<td>${esc(l.supplier_sku)}</td><td>${esc(l.sku)}</td><td>${esc(l.title)}</td><td style="text-align:right">${l.qty}</td></tr>`;
+    })
     .join("");
   const html = `<div>${esc(message).replace(/\n/g, "<br>")}</div>
 <p><strong>Purchase order ${esc(po.po_number)}</strong></p>
 <table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse">
-<tr><th>Your code</th><th>Our SKU</th><th>Description</th><th>Qty</th></tr>${rows}</table>
+<tr>${withPhotos ? "<th>Photo</th>" : ""}<th>Your code</th><th>Our SKU</th><th>Description</th><th>Qty</th></tr>${rows}</table>
 ${po.fulfilment === "delivery"
     ? s.business_address ? `<p><strong>Please deliver to:</strong><br>${esc(s.business_address).replace(/\n/g, "<br>")}</p>` : "<p><strong>Please deliver.</strong></p>"
     : "<p><strong>We will collect this order. Please let us know when it is ready.</strong></p>"}
@@ -204,13 +236,36 @@ ${s.vat_number ? `<p>Our VAT number: ${esc(s.vat_number)}</p>` : ""}`;
       html,
       text,
       replyTo: s.business_email || undefined,
-      attachments: [{ filename: `${po.po_number}.csv`, content: poCsv(po), contentType: "text/csv" }],
+      attachments: [
+        { filename: `${po.po_number}.csv`, content: poCsv(po), contentType: "text/csv" },
+        ...[...photos.values()].map((p) => ({ filename: `${p.cid.split("@")[0]}.jpg`, content: p.buf, contentType: "image/jpeg", cid: p.cid })),
+      ],
     });
     db().prepare(`UPDATE purchase_orders SET email_status = 'sent', email_error = NULL, sent_at = datetime('now') WHERE id = ?`).run(id);
   } catch (e) {
     db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run(e instanceof Error ? e.message : String(e), id);
     throw e;
   }
+}
+
+/** Small JPEG copies of each line's photo for the email, keyed by line id. Lines sharing a photo share one copy. */
+async function poThumbnails(lines: POLine[]): Promise<Map<number, { cid: string; buf: Buffer }>> {
+  const byFile = new Map<string, { cid: string; buf: Buffer } | null>();
+  const out = new Map<number, { cid: string; buf: Buffer }>();
+  for (const l of lines) {
+    if (!l.photo) continue;
+    if (!byFile.has(l.photo)) {
+      try {
+        const buf = await sharp(imagePath(l.photo)).resize(240, 240, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 78 }).toBuffer();
+        byFile.set(l.photo, { cid: `po-photo-${byFile.size + 1}@listflow`, buf });
+      } catch {
+        byFile.set(l.photo, null); // file missing or unreadable: send the line without a photo
+      }
+    }
+    const t = byFile.get(l.photo);
+    if (t) out.set(l.id, t);
+  }
+  return out;
 }
 
 /** For suppliers set to "send straight away": order any shortfall now. */
@@ -266,7 +321,11 @@ export function waNumber(n: string | null | undefined) {
 /** WhatsApp message text for a PO: the message, then the item list. */
 export function whatsappText(po: PO & { lines: POLine[] }, message: string, note?: string) {
   const s = getSettings();
-  const lines = po.lines.map((l) => `• ${l.qty} x ${l.supplier_sku ? l.supplier_sku + " " : ""}${l.title ?? l.sku}`).join("\n");
+  // WhatsApp links carry text only, so each photo goes in as a link the supplier can tap (needs APP_URL).
+  const base = (process.env.APP_URL || "").replace(/\/+$/, "");
+  const lines = po.lines
+    .map((l) => `• ${l.qty} x ${l.supplier_sku ? l.supplier_sku + " " : ""}${l.title ?? l.sku}${base && l.photo ? `\n   Photo: ${base}/files/${encodeURIComponent(l.photo)}` : ""}`)
+    .join("\n");
   return [
     message.trim(),
     "",

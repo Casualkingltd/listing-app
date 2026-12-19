@@ -739,3 +739,7 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 @media (max-width: 640px) { .zoom { padding: 16px 8px; } .zoom-nav { width: 36px; height: 52px; font-size: 28px; } }
 .drop-thumb img[data-zoom] { cursor: zoom-in; }
 .studio-result img { cursor: zoom-in; }
+/* Item photos on printed purchase orders and the collection run */
+.print-photo { width: 96px; text-align: center; }
+.print-photo img { display: block; width: 84px; height: 84px; object-fit: contain; margin: auto; background: #fff; }
+@media print { .print-photo img { width: 0.9in; height: 0.9in; } tr { break-inside: avoid; } }

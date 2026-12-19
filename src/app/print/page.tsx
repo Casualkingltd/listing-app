@@ -10,7 +10,7 @@ import { PrintButton } from "./PrintButton";
 
 export const dynamic = "force-dynamic";
 
-type Line = { sku: string; title: string; row: string; supplier: string; qty: number; extra?: string };
+type Line = { sku: string; title: string; row: string; supplier: string; qty: number; extra?: string; photo?: string | null };
 const GROUPS = { sku: "SKU", supplier: "Supplier", item: "Item", row: "Stockroom row" } as const;
 type Group = keyof typeof GROUPS;
 
@@ -28,6 +28,8 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(l);
   }
+  // A photo column only when at least one line has a photo (purchase orders and the collection run).
+  const photos = lines.some((l) => l.photo);
   const keys = [...groups.keys()].sort((a, b) => Number(a.startsWith("No ")) - Number(b.startsWith("No ")) || nat(a, b));
   return (
     <>
@@ -37,10 +39,10 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
           <section key={k} className="print-group">
             <h2>{GROUPS[group]}: {k} <span className="muted">({units(ls.reduce((a, l) => a + l.qty, 0))})</span></h2>
             <table style={{ tableLayout: "fixed" }}>
-              <thead><tr><th style={{ width: 30 }}>✓</th><th>{qtyLabel}</th><th>SKU</th><th>Item</th><th>Row</th><th>Supplier</th><th>Notes</th></tr></thead>
+              <thead><tr><th style={{ width: 30 }}>✓</th>{photos && <th style={{ width: 96 }}>Photo</th>}<th>{qtyLabel}</th><th>SKU</th><th>Item</th><th>Row</th><th>Supplier</th><th>Notes</th></tr></thead>
               <tbody>
                 {ls.map((l, i) => (
-                  <tr key={i}><td>☐</td><td><strong>{l.qty}</strong></td><td>{l.sku}</td><td>{l.title}</td><td>{l.row}</td><td>{l.supplier}</td><td>{l.extra}</td></tr>
+                  <tr key={i}><td>☐</td>{photos && <td className="print-photo">{l.photo && <img src={`/files/${encodeURIComponent(l.photo)}`} alt="" />}</td>}<td><strong>{l.qty}</strong></td><td>{l.sku}</td><td>{l.title}</td><td>{l.row}</td><td>{l.supplier}</td><td>{l.extra}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -133,7 +135,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       const full = getPO(p.id)!;
       for (const l of full.lines) {
         const left = l.qty - l.received_qty;
-        if (left > 0) lines.push({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: p.supplier_name, qty: left, extra: `${p.po_number}${l.supplier_sku ? " · " + l.supplier_sku : ""}${p.paid_at ? " · paid online" : ""}` });
+        if (left > 0) lines.push({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: p.supplier_name, qty: left, extra: `${p.po_number}${l.supplier_sku ? " · " + l.supplier_sku : ""}${p.paid_at ? " · paid online" : ""}`, photo: l.photo });
       }
     }
     body = lines.length ? <Grouped lines={lines} group={group === "row" ? "supplier" : group} qtyLabel="Collect" /> : <p>Nothing to collect.</p>;
@@ -146,7 +148,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
           <div><strong>{s.business_name}</strong><br /><span style={{ whiteSpace: "pre-line" }}>{s.business_address}</span><br />{s.business_email} {s.business_phone}</div>
           <div style={{ textAlign: "right" }}>To: <strong>{po.supplier_name}</strong><br />{po.supplier_email}<br />Date: {po.created_at.slice(0, 10)}<br /><strong>{po.fulfilment === "delivery" ? "For delivery" : "For collection"}</strong>{s.vat_number && <><br />Our VAT no. {s.vat_number}</>}</div>
         </div>
-        <Grouped lines={po.lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: po.supplier_name, qty: l.qty, extra: l.supplier_sku ?? "" }))} group={group === "row" ? "supplier" : group} qtyLabel="Qty" />
+        <Grouped lines={po.lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: po.supplier_name, qty: l.qty, extra: l.supplier_sku ?? "", photo: l.photo }))} group={group === "row" ? "supplier" : group} qtyLabel="Qty" />
       </>
     );
   }
