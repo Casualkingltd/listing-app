@@ -60,11 +60,9 @@ export async function fillFormFromScreenshots(files: File[], rooms: string[], va
     put("b_care", d.care);
     if (r.supplierId) put("supplier_id", String(r.supplierId));
     if (!url) put("source_url", d.source_url);
-    // Parent SKU boxes: the supplier's SKU, and the colour and size when there is only one, if still empty.
-    const empty = (n: string) => !(form.querySelector(`input[name="${n}"]`) as HTMLInputElement | null)?.value.trim();
-    if (d.supplier_sku && empty("sku_box_2")) put("sku_box_2", d.supplier_sku);
-    if (d.colours.length === 1 && empty("sku_box_3")) put("sku_box_3", d.colours[0]);
-    if (d.sizes.length === 1 && empty("sku_box_4")) put("sku_box_4", d.sizes[0]);
+    // Parent SKU: the supplier's SKU, if the box is still empty.
+    const sup = form.querySelector('input[name="supplier_sku"]') as HTMLInputElement | null;
+    if (d.supplier_sku && sup && !sup.value.trim()) put("supplier_sku", d.supplier_sku);
     // What has no box of its own goes into the notes, so the listing AI uses it (reference-only screenshots are not listing photos).
     const extra = [
       d.product_name && `Product: ${d.product_name}`,
@@ -85,7 +83,7 @@ export async function fillFormFromScreenshots(files: File[], rooms: string[], va
     const missing = [...new Set(d.not_found)].filter(Boolean);
     return {
       ok: true,
-      text: `Filled ${filled.length ? [...new Set(filled)].join(", ") : "nothing"} from the pictures (green boxes; change anything).${varies && !vars ? " It shows several colours or sizes: tick Read the variations to fill the table." : ""}${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku}: put in the Parent SKU boxes in step 1.` : ""}${missing.length ? ` Not shown in the pictures, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !r.supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
+      text: `Filled ${filled.length ? [...new Set(filled)].join(", ") : "nothing"} from the pictures (green boxes; change anything).${varies && !vars ? " It shows several colours or sizes: tick Read the variations to fill the table." : ""}${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku}: put in the Parent SKU box below the variations: press Apply to use it.` : ""}${missing.length ? ` Not shown in the pictures, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !r.supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
     };
   } catch (e) {
     if (isStaleAppError(e) && reloadForUpdate()) return { ok: false, text: "ListFlow was updated. Reloading..." };

@@ -146,7 +146,6 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             <span className="hint">Open the page, press Ctrl+S (Cmd+S on Mac), and upload the saved .html file here.</span>
           </label>
         </details>
-        <SkuBoxes code={short} />
       </div>
 
       <div className="card stack">
@@ -174,6 +173,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
         <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} room={room} weight={wt} />
+        <SkuBoxes code={short} />
         <div className="grid2">
           <label data-field="condition">
             Condition

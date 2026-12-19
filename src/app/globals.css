@@ -726,9 +726,6 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .ref-toggle { display: flex; flex-direction: row; align-items: center; gap: 4px; font-size: 11px; font-weight: 400; color: #475467; justify-content: center; }
 .ref-toggle input { width: auto; margin: 0; }
 .ai-filled { background: #f0fdf4 !important; border-color: #86efac !important; }
-/* Add product: the five Parent SKU boxes in a row (two rows on a phone). */
-.sku-box-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-@media (max-width: 760px) { .sku-box-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 /* A picture opened large on the same page (click a picture; Esc or a click outside closes). */
 .zoom { position: fixed; inset: 0; z-index: 1000; background: rgba(15, 18, 25, 0.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 64px; }

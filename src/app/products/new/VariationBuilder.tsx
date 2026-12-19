@@ -309,7 +309,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
             <label>
               Main SKU (the listing)
               <input value={main || base} onChange={(e) => { const v = e.target.value; setBase(v); setBoxes(null); const m = v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : ""; rebuild(m); }} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
-              <span className="hint">{boxes ? "Made from the Parent SKU boxes in step 1; each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
+              <span className="hint">{boxes ? "Made from the Parent SKU below (shop code + supplier SKU); each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
             </label>
             <div className="row" style={{ alignItems: "flex-end" }}>
               <label style={{ flex: 1 }}>All prices<input value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="19.99 or +10%" /></label>
