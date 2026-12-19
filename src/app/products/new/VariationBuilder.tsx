@@ -2,7 +2,7 @@
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
-import { shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
+import { boxMainSku, boxVariantSkus, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
@@ -29,6 +29,8 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     return c ? Object.entries(map).find(([k]) => k.toLowerCase() === c)?.[1] : undefined;
   };
   const [base, setBase] = useState("");
+  // The five SKU boxes in step 1, once applied: each row's SKU is made from them.
+  const [boxes, setBoxes] = useState<string[] | null>(null);
   const [shots, setShots] = useState<File[]>([]);
   // Screenshots picked from Photo room: the supplier's folders come first.
   const [roomPicks, setRoomPicks] = useState<string[]>([]);
@@ -56,6 +58,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
           setRows(s.rows ?? []);
           setBase(s.base ?? "");
           setColourImgs(s.colourImgs ?? {});
+          setBoxes(s.boxes ?? null);
         }
       }
     } catch {}
@@ -64,9 +67,9 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
   useEffect(() => {
     if (!loaded) return;
     try {
-      localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base, colourImgs }));
+      localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base, colourImgs, boxes }));
     } catch {}
-  }, [loaded, type, vals, otherName, names, rows, base, colourImgs]);
+  }, [loaded, type, vals, otherName, names, rows, base, colourImgs, boxes]);
   // Prices follow the selling price above until changed on a row.
   useEffect(() => {
     setRows((rs) => rs.map((r) => (r.priceSet ? r : { ...r, price: sellPrice })));
@@ -81,20 +84,22 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     setRows((rs) => rs.map((r) => (r.weightSet ? r : { ...r, weight: weightG })));
   }, [weightG, loaded]);
 
-  const main = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
+  const main = boxes ? boxMainSku(boxes, names) : base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
   // Variation SKU = main SKU + short colour code + size (AY-FLC-JOG-GRY-S): short, no word twice, every one different.
   // The supplier's SKU stays in its own column; it is not added to your SKU, so words are not repeated.
   // Rows whose SKU was changed by hand are kept as typed.
-  const withSkus = <T extends { options: Record<string, string>; sku: string; touched: boolean }>(rs: T[], ns: string[], m: string): T[] => {
-    if (!m) return rs.map((r) => (r.touched ? r : { ...r, sku: "" }));
+  // With the five SKU boxes applied, each row is boxes 1-2, its own colour and size, then box 5 (the design).
+  const withSkus = <T extends { options: Record<string, string>; sku: string; touched: boolean }>(rs: T[], ns: string[], m: string, bx: string[] | null = boxes): T[] => {
+    if (!m && !bx) return rs.map((r) => (r.touched ? r : { ...r, sku: "" }));
     const free = rs.filter((r) => !r.touched);
-    const skus = variantSkus(m, free.map((r) => r.options), ns, rs.filter((r) => r.touched).map((r) => r.sku));
+    const taken = rs.filter((r) => r.touched).map((r) => r.sku);
+    const skus = bx ? boxVariantSkus(bx, free.map((r) => r.options), ns, taken) : variantSkus(m, free.map((r) => r.options), ns, taken);
     let k = 0;
     return rs.map((r) => (r.touched ? r : { ...r, sku: skus[k++] }));
   };
 
   function rebuild(nextMain: string) {
-    setRows((rs) => withSkus(rs, names, nextMain));
+    setRows((rs) => withSkus(rs, names, nextMain, null));
   }
 
   // The Colours / Sizes boxes show what is in the table.
@@ -123,6 +128,17 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     setRows(withSkus(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: "", cost: costPrice, price: sellPrice, qty: defaultQty, weight: weightG, touched: false, image: imgFor(o) })), ns, main));
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });
   }
+
+  // Step 1's Parent SKU boxes: Apply makes every row's SKU from them (null: back to the AI's main SKU).
+  useEffect(() => {
+    const h = (e: Event) => {
+      const bx = (e as CustomEvent<{ boxes: string[] | null }>).detail.boxes;
+      setBoxes(bx);
+      setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : main, bx));
+    };
+    window.addEventListener("lf:apply-sku", h);
+    return () => window.removeEventListener("lf:apply-sku", h);
+  });
 
   // Step 1's "Read the photos and fill the form" asks for the variations too, from the same pictures.
   useEffect(() => {
@@ -155,6 +171,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
       const b = r.code && m.toUpperCase().startsWith(r.code.toUpperCase() + "-") ? m.slice(r.code.length + 1) : m;
       setBase(b);
       setNames(ns);
+      const mm = boxes ? boxMainSku(boxes, ns) : m;
       const lower = ns.map((n) => n.toLowerCase());
       const t = lower.some((n) => /colou?r/.test(n)) ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "";
       setType(t);
@@ -166,7 +183,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
           })
         : [];
       setColourImgs(r.colourImages ?? {});
-      setRows(withSkus(list, ns, m));
+      setRows(withSkus(list, ns, mm));
       fillFields(ns, list);
       const pics = Object.keys(r.colourImages ?? {}).length;
       setMsg({ ok: true, text: `${pics ? `${pics} colour picture(s) found. ` : ""}Found ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}${r.warning ?? ""}Check them below.` });
@@ -257,8 +274,8 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
           <div className="grid2">
             <label>
               Main SKU (the listing)
-              <input value={main || base} onChange={(e) => { const v = e.target.value; setBase(v); const m = v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : ""; rebuild(m); }} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
-              <span className="hint">{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</span>
+              <input value={main || base} onChange={(e) => { const v = e.target.value; setBase(v); setBoxes(null); const m = v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : ""; rebuild(m); }} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
+              <span className="hint">{boxes ? "Made from the Parent SKU boxes in step 1; each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
             </label>
             <div className="row" style={{ alignItems: "flex-end" }}>
               <label style={{ flex: 1 }}>All prices<input value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} placeholder="19.99 or +10%" /></label>

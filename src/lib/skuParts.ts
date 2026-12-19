@@ -167,3 +167,60 @@ export function stepWeights(options: Record<string, string>[], base: number, pct
   for (const o of options) if (!order.includes(sizeKey(o))) order.push(sizeKey(o));
   return options.map((o) => String(Math.round(base * Math.pow(1 + pct / 100, order.indexOf(sizeKey(o))))));
 }
+
+/** One box of the five-box SKU builder, cleaned: spaces and symbols become dashes. */
+export const boxPart = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+
+/**
+ * The five SKU boxes (Add product): 1 supplier code, 2 supplier SKU, 3 colour in short form, 4 size,
+ * 5 design name (print on demand). Colour and size are turned into SKU form here (Black → BLK, Small → S).
+ */
+export function cleanBoxes(boxes: string[]): string[] {
+  const [code = "", sup = "", colour = "", size = "", design = ""] = boxes;
+  // The design is one part, its words run together: Love Heart → LoveHeart.
+  const d = design.trim().split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+  return [boxPart(code), boxPart(sup), colour.trim() ? skuPart(colour, "Colour") : "", size.trim() ? skuPart(size, "Size") : "", d];
+}
+
+/**
+ * Joins SKU parts, empty ones left out, kept to `max`: the parts named in `cut` lose letters first, in that order
+ * (down to 3 each), so the design is shortened before the supplier's SKU and the code, colour and size are kept.
+ */
+export function fitParts(parts: string[], cut: number[], max = SKU_MAX): string {
+  const p = [...parts];
+  const len = () => p.filter(Boolean).join("-").length;
+  for (const i of cut) while (len() > max && p[i] && p[i].length > 3) p[i] = p[i].slice(0, -1);
+  return fitSku(p.filter(Boolean).join("-"), max);
+}
+
+/** The parent SKU from clean boxes, kept to `max`: the design is shortened first, then the supplier's SKU. */
+export const fitBoxes = (b: string[], max = SKU_MAX) => fitParts(b, [4, 1], max);
+
+/** The SKU the five boxes make, in order, empty boxes left out: AY + 4521 + BLK + M + Skull → AY-4521-BLK-M-Skull. */
+export const boxesSku = (b: string[]) => b.filter(Boolean).join("-");
+
+/**
+ * The five boxes for a variation: its own colour and size go in boxes 3 and 4 (other options, like a pack size,
+ * just before the design), so every row differs. Clean boxes from cleanBoxes. Kept to `max` characters.
+ */
+export function boxVariantSkus(boxes: string[], list: Record<string, string>[], names: string[], taken: string[] = [], max = SKU_MAX): string[] {
+  const cName = names.find((n) => /colou?r/i.test(n));
+  const sName = names.find((n) => /size/i.test(n));
+  const used = new Set(taken.map((s) => s.toUpperCase()));
+  return list.map((o) => {
+    const other = names.filter((n) => n !== cName && n !== sName).map((n) => skuPart(o[n] ?? "", n));
+    const parts = [boxes[0], boxes[1], cName ? skuPart(o[cName] ?? "", cName) : boxes[2], sName ? skuPart(o[sName] ?? "", sName) : boxes[3], ...other, boxes[4]];
+    const want = fitParts(parts, [parts.length - 1, ...other.map((_, k) => 4 + k), 1], max);
+    let sku = want;
+    for (let i = 2; used.has(sku.toUpperCase()); i++) sku = `${fitSku(want, max - String(i).length - 1)}-${i}`;
+    used.add(sku.toUpperCase());
+    return sku;
+  });
+}
+
+/** The listing's main SKU from the boxes: the colour and size boxes are left out when the variations differ by them. */
+export function boxMainSku(boxes: string[], names: string[]): string {
+  const c = names.some((n) => /colou?r/i.test(n));
+  const s = names.some((n) => /size/i.test(n));
+  return fitBoxes(boxes.map((b, i) => ((i === 2 && c) || (i === 3 && s) ? "" : b)));
+}

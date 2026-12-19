@@ -107,7 +107,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       return [];
     }
   })();
-  const typedSku = str(f, "sku") || (varRows.length ? str(f, "var_base") : null);
+  // With variations the table's main SKU wins (it follows the Parent SKU boxes, or what was typed over it).
+  const typedSku = (varRows.length ? str(f, "var_base") : null) || str(f, "sku");
   const code = shopCode(num(f, "supplier_id"));
   const sku = typedSku ? (varRows.length ? uniqueSku(withCode(code, typedSku)) : withCode(code, typedSku)) : uniqueSku(withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
   if (db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku)) {
@@ -290,10 +291,13 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       warnings.push(...r.notes);
     }
   }
-  try {
-    warnings.push(...(await makeAutoMainPhotos(id)));
-  } catch (e) {
-    warnings.push(`Automatic main photos: ${e instanceof Error ? e.message : e}`);
+  // "Keep my original photos": no colour grid or banner photo is added as a main photo either.
+  if (f.get("photo_mode") !== "original") {
+    try {
+      warnings.push(...(await makeAutoMainPhotos(id)));
+    } catch (e) {
+      warnings.push(`Automatic main photos: ${e instanceof Error ? e.message : e}`);
+    }
   }
   // The size chart goes last, after the automatic main photos are made, so it never becomes a main photo.
   addLastPhoto(id, chartPhoto);
