@@ -172,8 +172,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           </label>
           <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
-        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} room={room} weight={wt} />
-        <SkuBoxes code={short} />
+        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} room={room} weight={wt} skuBox={<SkuBoxes code={short} />} />
         <div className="grid2">
           <label data-field="condition">
             Condition
