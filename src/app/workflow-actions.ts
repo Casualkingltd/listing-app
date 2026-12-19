@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { autoSend, cancelPO, createPurchaseOrder, emailPurchaseOrder, markPO, receivePO, sendInstantOrders } from "@/lib/purchasing";
+import { autoSend, cancelPO, createPurchaseOrder, emailPurchaseOrder, markPO, receivePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -102,6 +102,29 @@ export async function emailPOAction(f: FormData) {
     /* error is stored and shown on the PO page */
   }
   revalidatePath(`/purchasing/${id}`);
+}
+
+/** "Send by WhatsApp and email": the button opens WhatsApp with the order typed in (in the browser),
+ *  and this emails the PO with each item's photo and marks the WhatsApp message as sent. */
+export async function sendBothPOAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const subject = typeof f.get("subject") === "string" ? String(f.get("subject")).trim() : undefined;
+  const message = typeof f.get("message") === "string" ? String(f.get("message")) : undefined;
+  // Sends through whichever the supplier has: a WhatsApp number, an email address, or both.
+  const sup = db()
+    .prepare(`SELECT s.email, s.whatsapp, s.phone FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`)
+    .get(id) as { email: string | null; whatsapp: string | null; phone: string | null } | undefined;
+  if (!sup) return;
+  if (waNumber(sup.whatsapp || sup.phone)) markPO(id, "whatsapp");
+  if (sup.email?.trim())
+    try {
+      await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
+    } catch {
+      /* error is stored and shown on the PO page */
+    }
+  revalidatePath(`/purchasing/${id}`);
+  revalidatePath("/purchasing");
 }
 
 export async function receivePOAction(f: FormData) {

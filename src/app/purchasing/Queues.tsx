@@ -1,8 +1,8 @@
 import { BasketButtons } from "./BasketButtons";
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { getPO, poQueues, renderTemplate, sendsByEmail, supplierTemplate, waLink, whatsappText } from "@/lib/purchasing";
-import { emailPOAction, markPOAction } from "@/app/workflow-actions";
+import { getPO, poQueues, renderTemplate, sendsByEmail, supplierTemplate, waLink, waNumber, whatsappText } from "@/lib/purchasing";
+import { emailPOAction, markPOAction, sendBothPOAction } from "@/app/workflow-actions";
 import { CopyButton, OpenAndMark } from "@/components/OpenAndMark";
 import { SubmitButton } from "@/components/SubmitButton";
 
@@ -51,6 +51,12 @@ export function Queues() {
                     <td>{p.units}</td>
                     <td>{p.fulfilment === "delivery" ? "Delivery" : "Collection"}</td>
                     <td className="row">
+                      {(p.supplier_email || waNumber(p.supplier_whatsapp || p.supplier_phone)) && (
+                        <form action={sendBothPOAction}>
+                          <input type="hidden" name="id" value={p.id} />
+                          <OpenAndMark className={p.send_via === "both" ? "whatsapp" : "secondary"} href={waNumber(p.supplier_whatsapp || p.supplier_phone) ? waLink(p.supplier_whatsapp || p.supplier_phone, text) : null}>WhatsApp and email</OpenAndMark>
+                        </form>
+                      )}
                       {(p.send_via === "whatsapp" || p.send_via === "both" || !p.supplier_email) && (
                         <form action={markPOAction}>
                           <input type="hidden" name="id" value={p.id} />
@@ -71,7 +77,7 @@ export function Queues() {
               })}
             </tbody>
           </table>
-          <p className="hint">Send on WhatsApp opens WhatsApp with the order typed in. Press send there; the order is marked as sent here.</p>
+          <p className="hint">Send on WhatsApp opens WhatsApp with the order typed in. Press send there; the order is marked as sent here. WhatsApp and email does both at once: WhatsApp gets the text, and the email shows a photo next to each item. With only a number or only an email address, it sends by that one.</p>
         </div>
       )}
 

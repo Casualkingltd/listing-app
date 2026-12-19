@@ -12,7 +12,7 @@ export async function sendEmail(opts: {
   html: string;
   text: string;
   replyTo?: string;
-  attachments?: { filename: string; content: string; contentType: string }[];
+  attachments?: { filename: string; content: string | Buffer; contentType: string; cid?: string }[];
 }) {
   if (!emailConfigured()) throw new Error("Email is not set up yet (SMTP settings missing).");
   const port = Number(process.env.SMTP_PORT || 587);
