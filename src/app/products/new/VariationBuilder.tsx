@@ -6,6 +6,7 @@ import { boxMainSku, boxVariantSkus, shortSku, sizeKey, stepWeights, variantSkus
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
+import { fillFormFromScreenshots } from "./FillFromPhotos";
 
 type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
 const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
@@ -40,6 +41,35 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
   const folder = folders.find((g) => g.id === folderId) ?? folders[0];
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  // What "Read with AI" does with the screenshots: fill the form, read the variations, or both (remembered).
+  const [fillForm, setFillForm] = useState(true);
+  const [readVars, setReadVars] = useState(true);
+  const [filling, setFilling] = useState(false);
+  const [fillMsg, setFillMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    try {
+      const o = JSON.parse(localStorage.getItem("lf:read-opts") || "null");
+      if (o) { setFillForm(o.fill !== false); setReadVars(o.vars !== false); }
+    } catch {}
+  }, []);
+  const saveOpts = (fill: boolean, vars: boolean) => {
+    setFillForm(fill);
+    setReadVars(vars);
+    try { localStorage.setItem("lf:read-opts", JSON.stringify({ fill, vars })); } catch {}
+  };
+  const readAll = async () => {
+    if (!fillForm && !readVars) return setFillMsg({ ok: false, text: "Tick Fill the form, Read the variations, or both." });
+    const url = (document.querySelector("form.add-product input[name=source_url]") as HTMLInputElement | null)?.value.trim();
+    if (!shots.length && !roomPicks.length && !url) return setFillMsg({ ok: false, text: "Upload screenshots or pick them from Photo room first (or paste the supplier link above)." });
+    setFillMsg(null);
+    setMsg(null);
+    if (readVars) readWithAi();
+    if (fillForm) {
+      setFilling(true);
+      setFillMsg(await fillFormFromScreenshots(shots, roomPicks, readVars));
+      setFilling(false);
+    }
+  };
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
   const [bulkWeight, setBulkWeight] = useState("");
@@ -140,13 +170,6 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     return () => window.removeEventListener("lf:apply-sku", h);
   });
 
-  // Step 1's "Read the photos and fill the form" asks for the variations too, from the same pictures.
-  useEffect(() => {
-    const h = (e: Event) => readWithAi((e as CustomEvent<{ files: File[]; rooms: string[] }>).detail);
-    window.addEventListener("lf:read-variations", h);
-    return () => window.removeEventListener("lf:read-variations", h);
-  });
-
   function readWithAi(extra?: { files: File[]; rooms: string[] }) {
     const form = document.querySelector("form") as HTMLFormElement | null;
     const fd = new FormData();
@@ -212,8 +235,18 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
       <input type="hidden" name="var_type" value={type} />
 
       <div className="var-ai stack">
-        <strong>Let the AI read them</strong>
-        <span className="hint">It reads the colours, sizes, the supplier&apos;s SKU and price (your cost) for each one from the link above, or from screenshots: upload them or pick them from Photo room.</span>
+        <strong>Let the AI read the screenshots</strong>
+        <span className="hint">Upload screenshots of the supplier&apos;s page, label, care label or size chart, or pick them from Photo room. The AI reads them (and the link above) once. Your product photos in step 1 are not read.</span>
+        <div className="row" style={{ gap: 16 }}>
+          <label className="check">
+            <input type="checkbox" checked={fillForm} onChange={(e) => saveOpts(e.target.checked, readVars)} />
+            <span><strong>Fill the form</strong><span className="hint">Price, cost, material, size, weight, origin, features, care, supplier and the supplier&apos;s SKU.</span></span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={readVars} onChange={(e) => saveOpts(fillForm, e.target.checked)} />
+            <span><strong>Read the variations</strong><span className="hint">Colours, sizes, and the supplier&apos;s SKU and price for each, into the table below.</span></span>
+          </label>
+        </div>
         <div className="row">
           <label className="button secondary" style={{ cursor: "pointer" }}>
             Upload screenshots
@@ -226,7 +259,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
           {shots.map((s, i) => (
             <span key={i} className="badge">{s.name} <button type="button" className="linklike" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button></span>
           ))}
-          <button type="button" onClick={() => readWithAi()} disabled={pending}>{pending ? "Reading..." : "Read variations with AI"}</button>
+          <button type="button" onClick={readAll} disabled={pending || filling || (!fillForm && !readVars)}>{pending || filling ? "Reading..." : "✦ Read with AI"}</button>
         </div>
         {roomOpen && folder && (
           <div className="var-room stack">
@@ -244,7 +277,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
                 );
               })}
             </div>
-            <span className="hint">Tick the screenshots that show the colours, sizes, SKUs or prices, then press Read variations with AI.</span>
+            <span className="hint">Tick the screenshots that show the colours, sizes, SKUs, prices, label or size chart, then press Read with AI.</span>
           </div>
         )}
       </div>
@@ -267,6 +300,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
         </div>
       )}
       {type && <div><button type="button" className="secondary" onClick={makeTable}>{rows.length ? "Make the table again" : "Make the table"}</button></div>}
+      {fillMsg && <p className={fillMsg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{fillMsg.text}</p>}
       {msg && <p className={msg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{msg.text}</p>}
 
       {rows.length > 0 && (
