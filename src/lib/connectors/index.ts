@@ -13,10 +13,10 @@ import { getSettings, productDefaults } from "../settings";
 import { parseJson, type Basics } from "../basics";
 import { productChannelFields } from "../channelFields";
 import { categoryForPublish } from "../categories";
-import { log, appUrl, type PublishInput, type PublishResult } from "./common";
-import { ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
+import { log, appUrl, type AccountValues, type PublishInput, type PublishResult } from "./common";
+import { ebayCheckValues, ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
-import { amazonCheckFamily, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
+import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys } from "../shippingAccounts";
@@ -63,16 +63,17 @@ function basicsWithDefaults(raw: string | null | undefined): PublishInput["basic
   return { material: b.material || d.material, origin: b.origin || d.origin, care: b.care || d.care, target: b.target || d.target, features: b.features, size: b.size };
 }
 
-export async function publishTarget(productId: number, accountId: number): Promise<PublishResult> {
+/** What is sent to one account for a product. check: only to look at its values, so approvals are not needed. */
+async function buildInput(productId: number, accountId: number, check = false) {
   const p = getProduct(productId);
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account | undefined;
   if (!p || !a) throw new Error("Product or account not found");
   if (!isConnectable(a.channel)) throw new Error("This marketplace has no direct connection yet; use Export.");
   if (!a.connected) throw new Error("This account is not connected yet.");
-  if (p.sku_ok === 0) throw new Error("Approve the SKUs first (top of the product page).");
+  if (!check && p.sku_ok === 0) throw new Error("Approve the SKUs first (top of the product page).");
   const l = getListings(p.id)[listingKeyFor(a.channel)];
   if (!l) throw new Error("No listing written for this marketplace yet.");
-  if (l.status !== "approved") throw new Error("Approve the listing for this marketplace first.");
+  if (!check && l.status !== "approved") throw new Error("Approve the listing for this marketplace first.");
   const t = db().prepare(`SELECT external_id, offer_id, sku_prefix, status FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(p.id, a.id) as
     | { external_id: string | null; offer_id: string | null; sku_prefix: string | null; status: string | null }
     | undefined;
@@ -135,6 +136,11 @@ export async function publishTarget(productId: number, accountId: number): Promi
       imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),
   };
+  return { p, a, input, kids, prefix };
+}
+
+export async function publishTarget(productId: number, accountId: number): Promise<PublishResult> {
+  const { p, a, input, kids, prefix } = await buildInput(productId, accountId);
   // Marketplaces fetch every photo at once and give up on slow ones (eBay: error 25001), so the
   // channel-ready versions are made here first and are then served straight from disk.
   await warmPhotos([...input.imageUrls, ...(input.variants ?? []).flatMap((v) => [...(v.imageUrls ?? []), ...(v.imageUrl ? [v.imageUrl] : [])])]);
@@ -158,6 +164,28 @@ export async function publishTarget(productId: number, accountId: number): Promi
     log(a.id, "publish", `${p.sku}: ${msg}`, false);
     throw e;
   }
+}
+
+/** Each ticked, connected eBay and Amazon account: the product's values its category does not take as they are,
+ *  and what ListFlow sends instead (matched by rules, then by the AI), or that nothing matches. */
+export async function checkValues(productId: number): Promise<AccountValues[]> {
+  const rows = db()
+    .prepare(
+      `SELECT a.id, a.name, a.channel FROM listing_targets t JOIN accounts a ON a.id = t.account_id
+       WHERE t.product_id = ? AND a.connected = 1 AND a.channel IN ('ebay','amazon') ORDER BY a.channel, a.name`,
+    )
+    .all(productId) as { id: number; name: string; channel: string }[];
+  const out: AccountValues[] = [];
+  for (const r of rows) {
+    const label = `${r.channel === "ebay" ? "eBay" : "Amazon"}: ${r.name}`;
+    try {
+      const { input } = await buildInput(productId, r.id, true);
+      out.push({ accountId: r.id, account: label, rows: r.channel === "ebay" ? await ebayCheckValues(input) : await amazonCheckValues(input) });
+    } catch (e) {
+      out.push({ accountId: r.id, account: label, rows: [], error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return out;
 }
 
 /** Asks Amazon how a product's listing stands: ASINs, variations linked to the main listing, problems. */

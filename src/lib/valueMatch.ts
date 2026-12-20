@@ -87,7 +87,8 @@ function remembered(channel: string, category: string, aspect: string, value: st
   const r = db().prepare(`SELECT mapped FROM value_maps WHERE channel = ? AND category = ? AND aspect = ? AND value = ?`).get(channel, category, aspect, value) as { mapped: string } | undefined;
   return r?.mapped ?? null;
 }
-function remember(channel: string, category: string, aspect: string, value: string, mapped: string) {
+/** Keeps the accepted value for a value, so it is used every time from now on. */
+export function remember(channel: string, category: string, aspect: string, value: string, mapped: string) {
   db()
     .prepare(`INSERT INTO value_maps (channel, category, aspect, value, mapped) VALUES (?, ?, ?, ?, ?) ON CONFLICT(channel, category, aspect, value) DO UPDATE SET mapped = excluded.mapped`)
     .run(channel, category, aspect, value, mapped);
