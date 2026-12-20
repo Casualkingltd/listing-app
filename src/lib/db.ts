@@ -619,6 +619,11 @@ const MIGRATIONS: string[] = [
        AND NOT EXISTS (SELECT 1 FROM product_categories c WHERE c.parent_id = t.id AND c.name = 'Tracksuits' COLLATE NOCASE);`,
   // The photo order chosen on each channel (Photos for each channel, dragged into place): {"amazon": ["a.jpg", "b.jpg"]}.
   `ALTER TABLE products ADD COLUMN channel_order TEXT;`,
+  // Vests added under Men (the top category of that name you already have), unless already there.
+  `INSERT INTO product_categories (name, parent_id)
+     SELECT 'Vests', t.id FROM product_categories t
+     WHERE t.parent_id IS NULL AND lower(trim(t.name)) = 'men'
+       AND NOT EXISTS (SELECT 1 FROM product_categories c WHERE c.parent_id = t.id AND c.name COLLATE NOCASE IN ('Vests', 'Vest'));`,
 ];
 
 function migrate(db: Database.Database) {

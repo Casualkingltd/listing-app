@@ -290,7 +290,7 @@ export async function findChannelCategories(channel: string, q: string): Promise
 // ---------- Starter set ----------
 
 export const STARTER: Record<string, string[]> = {
-  Men: ["T-shirts", "Shirts", "Hoodies & Sweatshirts", "Jeans & Trousers", "Jackets & Coats", "Shorts", "Tracksuits", "Underwear & Socks", "Shoes"],
+  Men: ["T-shirts", "Vests", "Shirts", "Hoodies & Sweatshirts", "Jeans & Trousers", "Jackets & Coats", "Shorts", "Tracksuits", "Underwear & Socks", "Shoes"],
   Women: ["Dresses", "Tops & T-shirts", "Hoodies & Sweatshirts", "Jeans & Trousers", "Jackets & Coats", "Knitwear", "Tracksuits", "Nightwear", "Shoes"],
   Kids: ["Boys clothing", "Girls clothing", "Baby clothing", "School uniform", "Tracksuits", "Nightwear", "Shoes"],
   Beddings: ["Duvet covers & sets", "Fitted sheets", "Flat sheets", "Pillowcases", "Duvets & pillows", "Blankets & throws", "Bedspreads"],
