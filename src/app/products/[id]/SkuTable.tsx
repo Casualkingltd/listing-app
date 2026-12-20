@@ -8,7 +8,7 @@ import { useRef } from "react";
 // One table for SKU, EAN, photo, stock and price: the numbers here go to every channel
 // (each account's own price markup is added on top when it is listed).
 
-export type SkuTableRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; options: Record<string, string>; /** Shipping weight in grams (postage only, never in the listing). */ weight?: string };
+export type SkuTableRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; options: Record<string, string>; /** Shipping weight in grams (postage only, never in the listing). */ weight?: string; /** Variations only. */ supplier_sku?: string; cost?: string; row?: string };
 
 
 /** "19.99" sets the price, "+10%" or "-5%" changes it by a percentage, "+2" or "-1.50" adds or takes off pounds, "x1.2" multiplies. */
@@ -41,6 +41,7 @@ export function SkuTable({
   images,
   aiSku,
   eanDefault,
+  mainCost = "",
 }: {
   productId: number;
   approved: boolean;
@@ -51,6 +52,8 @@ export function SkuTable({
   images: string[];
   aiSku: string | null;
   eanDefault: string;
+  /** The main product's cost, shown in empty variation cost boxes. */
+  mainCost?: string;
 }) {
   const [mainSku, setMainSku] = useState(main.sku);
   const [mainEan, setMainEan] = useState(main.ean);
@@ -180,7 +183,7 @@ export function SkuTable({
   }
 
   const payload = useMemo(() => {
-    const out = shown.map((r) => ({ id: r.id, sku: r.sku, ean: r.ean, image: r.image, qty: r.qty, price: r.price, ...(hasVariants ? { weight: r.weight ?? "" } : {}) }));
+    const out = shown.map((r) => ({ id: r.id, sku: r.sku, ean: r.ean, image: r.image, qty: r.qty, price: r.price, ...(hasVariants ? { weight: r.weight ?? "", supplier_sku: r.supplier_sku ?? "", cost: r.cost ?? "", row: r.row ?? "" } : {}) }));
     if (hasVariants) out.unshift({ id: main.id, sku: mainSku, ean: mainEan, image: "", qty: "", price: "" });
     return JSON.stringify(out);
   }, [shown, hasVariants, main.id, mainSku, mainEan]);
@@ -289,6 +292,9 @@ export function SkuTable({
               <th>Quantity</th>
               <th>Price (£)</th>
               {hasVariants && <th title="Shipping weight with packaging, for postage and shipping compliance. It is not written into the listing.">Weight (g)</th>}
+              {hasVariants && <th title="The supplier's code for this variation, shown on purchase orders">Supplier code</th>}
+              {hasVariants && <th title="What you pay the supplier. Empty: the main product's cost">Cost (£)</th>}
+              {hasVariants && <th title="Where it is kept in the stockroom, for the pick list">Row</th>}
             </tr>
           </thead>
           <tbody>
@@ -311,6 +317,9 @@ export function SkuTable({
                 <td><input value={r.qty} onChange={(e) => set(r.id, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
                 <td><input value={r.price} onChange={(e) => set(r.id, "price", e.target.value)} inputMode="decimal" style={{ width: 90 }} /></td>
                 {hasVariants && <td><input value={r.weight ?? ""} onChange={(e) => setWeight(r.id, e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="g" /></td>}
+                {hasVariants && <td><input value={r.supplier_sku ?? ""} onChange={(e) => set(r.id, "supplier_sku", e.target.value)} style={{ width: 110 }} /></td>}
+                {hasVariants && <td><input value={r.cost ?? ""} onChange={(e) => set(r.id, "cost", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={mainCost} /></td>}
+                {hasVariants && <td><input value={r.row ?? ""} onChange={(e) => set(r.id, "row", e.target.value)} style={{ width: 80 }} placeholder="e.g. Row 4" /></td>}
               </tr>
             ))}
           </tbody>

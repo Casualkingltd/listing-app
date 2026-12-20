@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
-import { createVariants, deleteVariant, listVariants, variantLabel } from "@/lib/variants";
+import { createVariants, listVariants, variantLabel } from "@/lib/variants";
 import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { getProduct } from "@/lib/products";
@@ -97,32 +97,15 @@ export async function createVariantsAction(f: FormData) {
     if (name) options.push({ name, values });
   }
   let msg = "";
+  let bad = "";
   try {
     const made = createVariants(id, options);
-    msg = made ? `Added ${made} variation(s). Set each one's supplier code, price and stock below.` : "Those variations already exist.";
+    msg = made ? `Added ${made} variation(s). Set each one's price, stock, supplier code and cost in the table, then Save.` : "Those variations already exist.";
   } catch (e) {
     msg = e instanceof Error ? e.message : String(e);
+    bad = "&bad=1";
   }
-  redirect(`/products/${id}?msg=${enc(msg)}#variations`);
-}
-
-export async function saveVariantsAction(f: FormData) {
-  await requireUser();
-  const id = Number(f.get("id"));
-  let msg = "Variations saved.";
-  for (const v of listVariants(id)) {
-    if (!f.has(`supplier_sku_${v.id}`)) continue;
-    db().prepare(`UPDATE products SET supplier_sku = ?, cost_price = ?, stock_location = ?, updated_at = datetime('now') WHERE id = ? AND parent_id = ?`)
-      .run(s(f, `supplier_sku_${v.id}`), n(f, `cost_${v.id}`), s(f, `row_${v.id}`), v.id, id);
-  }
-  redirect(`/products/${id}?msg=${enc(msg)}#variations`);
-}
-
-export async function deleteVariantAction(f: FormData) {
-  await requireUser();
-  const id = Number(f.get("id"));
-  deleteVariant(Number(f.get("variant_id")));
-  redirect(`/products/${id}#variations`);
+  redirect(`/products/${id}?skumsg=${enc(msg)}${bad}#skus`);
 }
 
 // ---------- Prompts and channels ----------
