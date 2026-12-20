@@ -19,6 +19,8 @@ import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { RequiredFields, type ReqAccount } from "./RequiredFields";
 import { ChannelFields } from "@/components/ChannelFields";
 import { VariationBuilder } from "./VariationBuilder";
+import { AudienceCheck } from "./AudienceCheck";
+import { AiSuggest } from "./AiSuggest";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
 import type { PostageTable } from "@/lib/profitCalc";
 import { StudioKinds } from "@/components/StudioKinds";
@@ -163,8 +165,34 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         </details>
       </div>
 
+      <div className="card stack" id="category">
+        <h2 style={{ marginTop: 0 }}>2. Category, AI prompt and who it is for</h2>
+        <p className="hint" style={{ margin: 0 }}>These decide each marketplace&apos;s category and details like eBay&apos;s Department, so a wrong one is the most common reason a listing is refused. They stay picked for your next product: check them each time.</p>
+        <AiSuggest form="form.add-product" />
+        <div className="grid2">
+          <ProductCategoryPicker {...categories} />
+          <label data-field="target">
+            Who is it for
+            <input name="b_target" list="targets" defaultValue={defaults.target} placeholder="e.g. Men, or Boys aged 5 to 13" />
+            <datalist id="targets">{TARGETS.map((t) => <option key={t} value={t} />)}</datalist>
+            <span className="hint">Sets Department and gender on every channel.</span>
+          </label>
+        </div>
+        <PromptPicker {...prompts} />
+        <AudienceCheck form="form.add-product" />
+        <SizeChartPicker variant="product" charts={charts} selected={categories.selected} room={room} />
+        <label>
+          Key features
+          <textarea name="b_features" rows={4} placeholder={"One per line, e.g.\nBrushed fleece lining\nFront kangaroo pocket\nElasticated waist with drawcord"} />
+          <span className="hint">The AI builds the bullet points and description around these. Facts you know beat guesses from the photos.</span>
+        </label>
+        <h3 style={{ margin: "8px 0 0" }}>Marketplace required details</h3>
+        <p className="hint" style={{ margin: 0 }}>What each marketplace needs for this category, e.g. Amazon&apos;s Fabric Type or eBay&apos;s Department. Your last values for the category are filled in. Filling them here means nothing stops the listing later.</p>
+        <ChannelFields mode="new" form="form.add-product" />
+      </div>
+
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>2. Price, stock and variations</h2>
+        <h2 style={{ marginTop: 0 }}>3. Price, stock and variations</h2>
         <fieldset className="box price-profit">
           <legend>Price and profit on each channel</legend>
           <div className="grid2">
@@ -206,7 +234,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       </div>
 
       <div className="card stack">
-        <h2 style={{ marginTop: 0 }}>3. Where to list it</h2>
+        <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
         <div data-field="accounts"><AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} /></div>
       </div>
 
@@ -228,20 +256,10 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             </select>
           </label>
           <label>Material<input name="b_material" defaultValue={defaults.material} placeholder="e.g. 80% cotton, 20% polyester" /></label>
-          <label>
-            Target customer
-            <input name="b_target" list="targets" defaultValue={defaults.target} placeholder="e.g. Boys aged 5 to 13" />
-            <datalist id="targets">{TARGETS.map((t) => <option key={t} value={t} />)}</datalist>
-          </label>
           <label data-field="origin">
             Country of origin
             <input name="b_origin" list="countries" defaultValue={defaults.origin} placeholder="e.g. Turkey" />
             <datalist id="countries">{COUNTRIES.map((c) => <option key={c} value={c} />)}</datalist>
-          </label>
-          <div />
-          <label>
-            Key features
-            <textarea name="b_features" rows={4} placeholder={"One per line, e.g.\nBrushed fleece lining\nFront kangaroo pocket"} />
           </label>
           <label>
             Washing and care
@@ -254,16 +272,8 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         </label>
         <div className="row">
           <button type="button" className="secondary" onClick={saveDefaults}>Save as my defaults</button>
-          <span className="hint">{savedMsg || "Keeps quantity, condition, material, size, weight, target customer, origin, care and handling time for every new product."}</span>
+          <span className="hint">{savedMsg || "Keeps quantity, condition, material, size, weight, who it is for, origin, care and handling time for every new product."}</span>
         </div>
-        <h3 style={{ margin: "8px 0 0" }}>Category, size chart and AI prompt</h3>
-        <p className="hint" style={{ margin: 0 }}>They stay selected for your next product until you pick others.</p>
-        <ProductCategoryPicker {...categories} />
-        <SizeChartPicker variant="product" charts={charts} selected={categories.selected} room={room} />
-        <PromptPicker {...prompts} />
-        <h3 style={{ margin: "8px 0 0" }}>Marketplace required details</h3>
-        <p className="hint" style={{ margin: 0 }}>What each marketplace needs for this category, e.g. Amazon&apos;s Fabric Type. Your last values for the category are filled in.</p>
-        <ChannelFields mode="new" form="form.add-product" />
       </details>
 
       <RequiredFields form="form.add-product" accounts={reqAccounts} />

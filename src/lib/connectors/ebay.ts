@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getSettings } from "../settings";
-import { toAccepted } from "../valueMatch";
+import { matchByRules, toAccepted } from "../valueMatch";
+import { audiencesIn, sameAudience } from "../audience";
 import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type ValueCheck, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -156,6 +157,58 @@ async function categoryId(accountId: number, listing: Record<string, unknown>, e
   return id;
 }
 
+/** The product's Department (Men, Women, Boys...): typed on Add product, else the AI's item specific. */
+function departmentOf(p: PublishInput): string {
+  const typed = Object.entries(p.channelFields?.ebay ?? {}).find(([k, v]) => /^department$/i.test(k) && String(v).trim());
+  if (typed) return String(typed[1]).trim();
+  const specifics = (Array.isArray(p.listing.item_specifics) ? p.listing.item_specifics : []) as { name: string; value: string }[];
+  return String(specifics.find((x) => /^department$/i.test(String(x.name)) && x.value)?.value ?? "").trim();
+}
+
+/** Whether eBay's category takes this Department (it has no Department list, or the value is on it). */
+const takesDepartment = (meta: EbayAspect[], dept: string) => {
+  const m = meta.find((a) => sameName(a.localizedAspectName, "Department"));
+  const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
+  return !allowed.length || !!matchByRules(dept, allowed, false) || allowed.some((a) => sameAudience(dept, a));
+};
+
+const fitCache = new Map<string, { at: number; cat: string }>();
+
+/**
+ * The eBay category to list in, with its item specifics. A category the AI or eBay's search picked can be
+ * for other people than the product (a men's product in a women's category: Department "Men" has no match),
+ * so then eBay's suggestions for the product with its Department are tried, and the first whose Department
+ * list has it is used. A category you set yourself on Categories is kept: the problem then says what to change.
+ */
+async function fitCategory(p: PublishInput): Promise<{ cat: string; meta: EbayAspect[]; moved?: string }> {
+  const cat = await categoryId(p.accountId, p.listing, p.extra, p.category?.marketplace);
+  const meta = await categoryAspects(p.accountId, cat).catch(() => [] as EbayAspect[]);
+  const dept = departmentOf(p);
+  if (!dept || !audiencesIn(dept).length || takesDepartment(meta, dept)) return { cat, meta };
+  if (/^\d+$/.test(String(p.category?.marketplace ?? "").trim())) return { cat, meta };
+  const what = String(p.listing.category_suggestion || p.listing.title || "").split(">").pop()!.trim();
+  const key = `${p.accountId}|${dept}|${what}`;
+  const hit = fitCache.get(key);
+  if (hit && Date.now() - hit.at < 86_400_000) return { cat: hit.cat, meta: await categoryAspects(p.accountId, hit.cat).catch(() => meta), moved: cat };
+  for (const q of [`${dept} ${what}`, `${dept} ${String(p.listing.title ?? "")}`]) {
+    const r = await call<{ categorySuggestions?: { category: { categoryId: string } }[] }>(
+      p.accountId,
+      `/commerce/taxonomy/v1/category_tree/3/get_category_suggestions?q=${encodeURIComponent(q.slice(0, 100))}`,
+    ).catch(() => ({ categorySuggestions: [] }));
+    for (const s of (r.categorySuggestions ?? []).slice(0, 6)) {
+      const id = s.category.categoryId;
+      if (id === cat) continue;
+      const m = await categoryAspects(p.accountId, id).catch(() => [] as EbayAspect[]);
+      if (m.length && takesDepartment(m, dept)) {
+        fitCache.set(key, { at: Date.now(), cat: id });
+        console.log(`eBay: ${p.sku} moved from category ${cat} to ${id}, which takes Department "${dept}".`);
+        return { cat: id, meta: m, moved: cat };
+      }
+    }
+  }
+  return { cat, meta };
+}
+
 /** The eBay Store category made from the product's ListFlow category, e.g. "/Men/T-shirts". */
 const storeCategory = (p: PublishInput) => (p.category?.storePath?.length ? { storeCategoryNames: ["/" + p.category.storePath.join("/")] } : {});
 
@@ -269,7 +322,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
     } catch (e) {
       // eBay now takes only its own values for a detail (error 25129): remember that, match the values, and try once more.
       const m = e instanceof Error ? e.message : "";
-      const cat = await categoryId(p.accountId, p.listing, p.extra, p.category?.marketplace).catch(() => "");
+      const cat = await fitCategory(p).then((f) => f.cat).catch(() => "");
       if (cat && /25129/.test(m) && learnStrict(cat, m)) return ebayPublishGroup(p);
       throw e;
     }
@@ -283,8 +336,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
   if (p.price == null) throw new Error("Set a selling price first.");
   if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
   const master = p.master ?? {};
-  const catId = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
-  const meta = await categoryAspects(p.accountId, catId).catch(() => [] as EbayAspect[]);
+  const { cat: catId, meta } = await fitCategory(p);
   const fixedAspects = cleanAspects(await acceptedAspects(meta, catId, aspects));
 
   await call(p.accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(p.sku)}`, {
@@ -410,8 +462,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const variants = p.variants!;
   if (!p.imageUrls.length) throw new Error("eBay needs at least one photo.");
   // Sizes, colours and other details as eBay's category accepts them (XXL → 2XL, Age 5-6 → 5-6 Years).
-  const categoryIdValue = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
-  const meta = await categoryAspects(p.accountId, categoryIdValue).catch(() => [] as EbayAspect[]);
+  const { cat: categoryIdValue, meta } = await fitCategory(p);
   const ebayOpts = await acceptedOptions(meta, categoryIdValue, variants);
   const names = [...new Set(ebayOpts.flatMap((o) => Object.keys(o)))];
   const isOption = (k: string) => names.some((n) => sameName(n, k)) || Object.keys(variants[0]?.options ?? {}).some((n) => sameName(n, k));
@@ -784,6 +835,11 @@ function onlyListed(m: EbayAspect, allowed: string[], vals: string[], map: Recor
   if (m.aspectConstraint?.aspectMode !== "SELECTION_ONLY" || !allowed.length) return;
   const bad = vals.filter((v) => !allowed.includes(map[v] ?? v));
   if (!bad.length) return;
+  if (/^department$/i.test(m.localizedAspectName)) {
+    throw new Error(
+      `eBay's category for this listing is for ${allowed.slice(0, 6).join(", ")}, not "${bad[0]}", so it is the wrong category for this product. Pick the right category on Add product (or set the eBay category for it on Categories), or open "Check values for each channel" under Publish if the Department itself is wrong.`,
+    );
+  }
   throw new Error(
     `eBay takes only its own values for ${m.localizedAspectName}, and ${bad.map((v) => `"${v}"`).join(", ")} ${bad.length > 1 ? "have" : "has"} no match. Open "Check values for each channel" under Publish and pick one, e.g. ${allowed.slice(0, 12).join(", ")}.`,
   );
@@ -830,8 +886,7 @@ async function acceptedOptions(meta: EbayAspect[], cat: string, variants: { opti
 /** The product's values this account's eBay category does not take as they are: what is sent instead, or that nothing matches. */
 export async function ebayCheckValues(p: PublishInput): Promise<ValueCheck[]> {
   const l = p.listing;
-  const cat = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
-  const meta = await categoryAspects(p.accountId, cat).catch(() => [] as EbayAspect[]);
+  const { cat, meta } = await fitCategory(p);
   const variants = p.variants ?? [];
   const optionNames = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
   const isOption = (k: string) => optionNames.some((n) => sameName(n, k));
@@ -988,4 +1043,34 @@ export async function ebayRemove(accountId: number, sku: string, variantSkus: st
   }
   // Deleting the inventory item also deletes its offer and ends the live listing.
   await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
+}
+
+// ---------- Prices of similar items ----------
+
+export type MarketPrices = { count: number; low: number; middle: number; high: number; examples: { title: string; price: number; url: string }[] };
+
+/**
+ * What similar new items sell for on eBay UK now (item price plus postage), from eBay's Browse search:
+ * the cheapest quarter, the middle and the dearest quarter, ignoring the far ends. Null when too few are found.
+ */
+export async function ebayMarketPrices(accountId: number, query: string): Promise<MarketPrices | null> {
+  type Summary = { title?: string; price?: { value?: string; currency?: string }; shippingOptions?: { shippingCost?: { value?: string } }[]; itemWebUrl?: string };
+  const q = query.replace(/[^\p{L}\p{N}\s'&-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (!q) return null;
+  const filter = encodeURIComponent("buyingOptions:{FIXED_PRICE},conditions:{NEW},itemLocationCountry:GB,priceCurrency:GBP");
+  const r = await call<{ itemSummaries?: Summary[] }>(accountId, `/buy/browse/v1/item_summary/search?q=${encodeURIComponent(q)}&filter=${filter}&limit=60`);
+  const items = (r.itemSummaries ?? [])
+    .filter((i) => i.price?.currency === "GBP" && Number(i.price.value) > 0)
+    .map((i) => ({ title: String(i.title ?? ""), price: Math.round((Number(i.price!.value) + (Number(i.shippingOptions?.[0]?.shippingCost?.value) || 0)) * 100) / 100, url: String(i.itemWebUrl ?? "") }));
+  if (items.length < 4) return null;
+  const sorted = [...items].sort((a, b) => a.price - b.price);
+  const at = (f: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * f)))].price;
+  const middle = at(0.5);
+  return {
+    count: items.length,
+    low: at(0.25),
+    middle,
+    high: at(0.75),
+    examples: sorted.filter((i) => i.price >= at(0.25) && i.price <= at(0.75)).slice(0, 3),
+  };
 }
