@@ -606,7 +606,7 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   try {
     submissionId = await sendItem(ctx, item);
   } catch (e) {
-    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e}`);
+    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e} (Amazon product type sent: ${productType})`);
   }
   return { externalId: submissionId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`, offerId: productType };
 }
@@ -821,7 +821,7 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   try {
     parentId = await sendItem(ctx, parent);
   } catch (e) {
-    throw new Error(`Amazon needs changes on the main (parent) listing: ${e instanceof Error ? e.message : e}`);
+    throw new Error(`Amazon needs changes on the main (parent) listing: ${e instanceof Error ? e.message : e} (Amazon product type sent: ${productType})`);
   }
   const problems: string[] = [];
   for (const c of children) {
