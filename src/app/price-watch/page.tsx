@@ -1,3 +1,4 @@
+import { PageTabs, WATCH_TABS } from "@/components/PageTabs";
 import { db } from "@/lib/db";
 import { listWatched, priceLog, targetPrice } from "@/lib/competitors";
 import { addCompetitorsAction, checkNowAction, manualPriceAction, removeCompetitorAction, saveRuleAction, unwatchSkuAction, useSuggestedAction, watchSkuAction } from "@/app/competitor-actions";
@@ -17,6 +18,7 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
   const log = current ? priceLog(current.product_id) : [];
   return (
     <>
+      <PageTabs items={WATCH_TABS} current="/price-watch" />
       <div className="spread">
         <h1>Price Watch</h1>
         <span className="hint">Watch competitors for each SKU and move your price with them, never below your lowest price.</span>

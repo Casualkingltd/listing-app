@@ -441,7 +441,7 @@ export default async function ProductPage({
               </label>
               <div><SubmitButton pending="Sending to Gemini..." >{studioJob?.status === "running" ? "Make more" : "Make the pictures"}</SubmitButton></div>
             </form>
-          ) : <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <a href="/settings/ai#gemini">Settings → AI key</a> to make the main image, infographics, lifestyle and more here.</p>}
+          ) : <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <a href="/settings/ai#gemini">Settings → AI keys</a> to make the main image, infographics, lifestyle and more here.</p>}
         </div>
         {draftImgs.length > 0 && (
         <div id="drafts" className="stack" style={{ marginTop: 14 }}>

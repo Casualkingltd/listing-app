@@ -71,7 +71,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
   const [costPrice, setCostPrice] = useState("");
-  // New products start with the saved Product defaults (Settings → Miscellaneous); a half-typed product restores over them.
+  // New products start with the saved Product defaults (Settings → Defaults and cut-offs); a half-typed product restores over them.
   const [size, setSize] = useState<Size>(defaults.size);
   const [wt, setWt] = useState<Wt>(defaults.weight);
   const [savedMsg, setSavedMsg] = useState("");
@@ -286,7 +286,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             )}
           </>
         ) : (
-          <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> to have Gemini make the main image, infographics, lifestyle, size chart and more. Or use the <Link href="/studio">Image studio</Link>.</p>
+          <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI keys</Link> to have Gemini make the main image, infographics, lifestyle, size chart and more. Or use the <Link href="/studio">Image studio</Link>.</p>
         )}
         <StepNav {...steps} n={3} />
       </div>}

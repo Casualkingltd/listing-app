@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { categoryTexts, listCategories, listingChannels, PROMPT_DEFAULTS } from "@/lib/prompts";
 import { addChannelAction, deleteCategoryAction, deleteChannelAction, installStarterPromptsAction, saveCategoryAction } from "@/app/product-actions";
 import { STARTER_PROMPTS } from "@/lib/starterPrompts";
@@ -17,7 +18,7 @@ export default async function PromptsPage({ searchParams }: { searchParams: Prom
   const isGeneral = p?.id === categories[0]?.id;
   return (
     <>
-      <h1>AI prompts</h1>
+      <h1><Link href="/settings">Settings</Link> <span className="muted">/</span> AI prompts</h1>
       {sp.error && <p className="warn">{sp.error}</p>}
       {sp.saved && <p className="ok">{sp.info ?? "Saved."}</p>}
 

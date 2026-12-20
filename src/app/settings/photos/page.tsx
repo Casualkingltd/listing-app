@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/lib/db";
 import { getPresets, PHOTO_CHANNELS } from "@/lib/imagePresets";
 import { resetPhotoPresetAction, savePhotoPresetAction } from "@/app/workflow-actions";
@@ -16,7 +17,7 @@ export default async function PhotoSettingsPage({ searchParams }: { searchParams
   const sampleImg = sample ? (JSON.parse(sample.images) as string[])[0] : null;
   return (
     <>
-      <h1>Photo settings</h1>
+      <h1><Link href="/settings">Settings</Link> <span className="muted">/</span> Photo settings</h1>
       {saved && <p className="muted">Saved. Channel photos are remade with the new settings.</p>}
       <p className="muted">
         Every photo you add gets a ready-made version for each channel, using these settings: plain borders trimmed, colours and contrast improved, sharpened,

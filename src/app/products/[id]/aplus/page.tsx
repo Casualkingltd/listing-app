@@ -274,7 +274,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
           <div className="ap-engine" role="radiogroup" aria-label="Who makes the pictures">
             <label className={`ap-engine-opt ${gemini ? "on" : ""}`}>
               <input type="radio" name="engine" value="gemini" defaultChecked={gemini} disabled={!hasGemini} />
-              <span><b>Gemini designs each banner</b><span className="hint">Whole designed banners with lifestyle scenes and lettering, from your photos and the words below. About a minute a banner; only changed banners are remade.{!hasGemini && <> Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> first.</>}</span></span>
+              <span><b>Gemini designs each banner</b><span className="hint">Whole designed banners with lifestyle scenes and lettering, from your photos and the words below. About a minute a banner; only changed banners are remade.{!hasGemini && <> Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI keys</Link> first.</>}</span></span>
             </label>
             <label className={`ap-engine-opt ${!gemini ? "on" : ""}`}>
               <input type="radio" name="engine" value="templates" defaultChecked={!gemini} />

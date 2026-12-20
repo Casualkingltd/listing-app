@@ -1,3 +1,4 @@
+import { PageTabs, PHOTO_TABS } from "@/components/PageTabs";
 import { listGroups, listRoomPhotos, ungroupedCount } from "@/lib/photoRoom";
 import { addGroupAction, deleteGroupAction, renameGroupAction } from "@/app/photo-actions";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -25,6 +26,7 @@ export default async function PhotoRoomPage({ searchParams }: { searchParams: Pr
   const addFor = sp.s ? Number(sp.s) : current?.supplier_id ?? "";
   return (
     <>
+      <PageTabs items={PHOTO_TABS} current="/photos" />
       <div className="spread">
         <h1>Photo room</h1>
         <span className="hint">A folder for each supplier, with a folder for each item inside. Pick photos from them on Add product.</span>

@@ -70,7 +70,7 @@ async function runAi(productId: number, opts: { aplus?: boolean } = {}) {
     });
     saveGeneration(productId, gen);
     await ensureTitleVariants(productId);
-    // Amazon A+ for the ticked Amazon accounts, when switched on (Settings → AI key).
+    // Amazon A+ for the ticked Amazon accounts, when switched on (Settings → AI keys).
     if (opts.aplus !== false) autoAplus(productId);
   } catch (e) {
     db()

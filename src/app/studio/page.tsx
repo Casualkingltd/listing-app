@@ -1,3 +1,4 @@
+import { PageTabs, PHOTO_TABS } from "@/components/PageTabs";
 import Link from "next/link";
 import { getJob, kindLabel, recentJobs, studioSettings, studioReady, STUDIO_KINDS, DEFAULT_SKILL, KIND_PROMPTS } from "@/lib/studio";
 import { redoStudioAction, saveStudioSettingsAction, startStudioAction, studioToProductAction, studioToRoomAction } from "@/app/studio-actions";
@@ -19,6 +20,7 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
   const failed = job ? job.results.filter((r) => r.error).length : 0;
   return (
     <>
+      <PageTabs items={PHOTO_TABS} current="/studio" />
       <div className="spread">
         <h1>Image studio</h1>
         <span className="hint">Gemini makes your listing pictures. They go into the product, every channel, A+ and publishing.</span>
@@ -33,7 +35,7 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
       {sp.saved && <p className="ok">Saved. Every new picture uses these instructions.</p>}
       {!ready && (
         <p className="warn">
-          Add your Gemini key first on <Link href="/settings/ai#gemini">Settings → AI key</Link>. The studio uses the same key as the A+ banners.
+          Add your Gemini key first on <Link href="/settings/ai#gemini">Settings → AI keys</Link>. The studio uses the same key as the A+ banners.
         </p>
       )}
 

@@ -4,12 +4,20 @@ import { usePathname, useSearchParams } from "next/navigation";
 
 const SECTIONS: { title: string; links: [string, string, string][] }[] = [
   { title: "", links: [["/", "Home", "⌂"]] },
-  { title: "Listings", links: [["/products", "Products", "▦"], ["/products/new", "Add product", "＋"], ["/photos", "Photo room", "▣"], ["/studio", "Image studio", "✧"], ["/categories", "Categories", "⊞"], ["/prompts", "AI prompts", "✎"], ["/export", "Export", "⇩"]] },
+  { title: "Listings", links: [["/products", "Products", "▦"], ["/photos", "Photos", "▣"]] },
   { title: "Orders", links: [["/orders", "Orders", "☰"], ["/shipping", "Despatch", "➤"], ["/profit", "Profit", "£"]] },
   { title: "Stock & buying", links: [["/stock", "Stock", "▤"], ["/purchasing", "Purchase orders", "✉"], ["/suppliers", "Suppliers", "⚑"]] },
-  { title: "Market watch", links: [["/watch", "Watch list", "◉"], ["/price-watch", "Price watch", "⇅"]] },
-  { title: "", links: [["/settings", "Settings", "⚙"]] },
+  { title: "", links: [["/watch", "Market watch", "◉"], ["/settings", "Settings", "⚙"]] },
 ];
+
+/** Pages without their own menu link, and the link that lights up for them. */
+const ALSO: Record<string, string[]> = {
+  "/products": ["/products/"],
+  "/photos": ["/studio"],
+  "/watch": ["/price-watch"],
+  "/settings": ["/people", "/accounts", "/categories", "/prompts", "/export"],
+};
+
 
 type Group = { key: string; label: string; kind: string; count: number };
 
@@ -17,12 +25,9 @@ export function Sidebar({ userName, logout, groups = [] }: { userName: string; l
   const path = usePathname();
   const sp = useSearchParams();
   const group = path === "/orders" ? sp.get("group") : null;
-  // Settings also covers People and the account pages; Products covers each product's page.
   const active = (href: string) =>
     href === "/" ? path === "/"
-    : href === "/products" ? path === "/products" || (path.startsWith("/products/") && path !== "/products/new")
-    : href === "/settings" ? path.startsWith("/settings") || path.startsWith("/people") || path.startsWith("/accounts")
-    : path === href || path.startsWith(href + "/");
+    : path === href || path.startsWith(href + "/") || (ALSO[href] ?? []).some((p) => path === p || path.startsWith(p.endsWith("/") ? p : p + "/"));
   return (
     <aside className="sidebar">
       <Link href="/" className="brand"><span className="logo">LF</span> ListFlow</Link>

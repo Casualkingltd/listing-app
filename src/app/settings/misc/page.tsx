@@ -18,7 +18,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
     </label>
   );
   return (
-    <SettingsShell title="Miscellaneous" saved={!!saved}>
+    <SettingsShell title="Defaults and cut-offs" saved={!!saved}>
       <form action={saveSettingsAction} className="stack">
         <input type="hidden" name="back" value="/settings/misc" />
         <div className="card stack">
