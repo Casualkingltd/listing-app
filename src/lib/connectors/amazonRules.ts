@@ -72,3 +72,38 @@ export function allowedFor(root: unknown, attrs: Record<string, unknown>, key: s
   }
   return codes ? { codes, names } : null;
 }
+
+/** Whether one schema part says a field must not be there: false, "not required", or at most 0 of it. */
+function forbids(s: S, field: string): boolean {
+  const p = obj(s.properties)?.[field];
+  if (p === false) return true;
+  const po = obj(p);
+  if (po && (po.maxItems === 0 || po.maxUniqueItems === 0 || po.maxLength === 0)) return true;
+  const not = obj(s.not);
+  if (not && Array.isArray(not.required) && not.required.length === 1 && String(not.required[0]) === field) return true;
+  return false;
+}
+
+/**
+ * The parts of a detail with parts that Amazon's rules do not allow for this item as it is now, e.g.
+ * bottoms_size → body_type when the size class is one without body types ("Expected at most '0' of field
+ * 'Bottoms Body Type'"), from the rules that apply to it. Anything missed here is taken out when Amazon refuses it.
+ */
+export function notAllowedParts(root: unknown, attrs: Record<string, unknown>, key: string): string[] {
+  const element = obj(list(attrs[key])[0]);
+  if (!element) return [];
+  const atRoot = applying(root, attrs);
+  const atKey = atRoot.flatMap((s) => applying(obj(s.properties)?.[key], attrs[key]));
+  const atItem = atKey.flatMap((s) => applying(s.items, element));
+  const out: string[] = [];
+  for (const field of Object.keys(element)) {
+    if (field === "marketplace_id" || field === "language_tag" || field === "value" || field === "size") continue;
+    if (atItem.some((s) => forbids(s, field))) out.push(field);
+  }
+  return out;
+}
+
+/** Amazon's "the field 'Bottoms Body Type' for the attribute 'Bottoms Size' is not allowed": the part and the detail, by title. */
+export function refusedParts(message: string): { field: string; attribute: string }[] {
+  return [...message.matchAll(/the field '([^']+)' for the attribute '([^']+)' is not allowed/gi)].map((m) => ({ field: m[1], attribute: m[2] }));
+}

@@ -3,7 +3,7 @@ import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { matchByRules, toAccepted } from "../valueMatch";
-import { allowedFor } from "./amazonRules";
+import { allowedFor, notAllowedParts, refusedParts } from "./amazonRules";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
 // Amazon Selling Partner API, UK marketplace, as a private (own-use) app.
@@ -442,11 +442,37 @@ function refusedFields(ctx: Ctx, it: Item, errors: Issue[]) {
   return fix;
 }
 
+/** Takes out the parts of a detail Amazon said are not allowed for this item. True when anything was taken out. */
+function dropRefusedParts(ctx: Ctx, it: Item, errors: Issue[]): boolean {
+  const low = (x: unknown) => String(x ?? "").toLowerCase().trim();
+  let dropped = false;
+  for (const e of errors) {
+    for (const { field, attribute } of refusedParts(e.message)) {
+      const key = Object.entries(ctx.ts.props).find(([k, v]) => low((v as { title?: string }).title) === low(attribute) || k === low(attribute).replace(/[^a-z0-9]+/g, "_"))?.[0];
+      const els = key ? (it.attrs[key] as Record<string, unknown>[] | undefined) : undefined;
+      if (!key || !Array.isArray(els)) continue;
+      const parts = (ctx.ts.props[key] as { items?: { properties?: Record<string, { title?: string }> } }).items?.properties ?? {};
+      const short = low(field).replace(low(attribute).split(" ")[0], "").trim();
+      const sub = Object.entries(parts).find(([k, v]) => low(v.title) === low(field) || low(v.title) === short || k === short.replace(/[^a-z0-9]+/g, "_"))?.[0];
+      if (!sub) continue;
+      for (const el of els) {
+        if (el && sub in el) {
+          delete el[sub];
+          dropped = true;
+        }
+      }
+    }
+  }
+  return dropped;
+}
+
 /** Sends one item; if Amazon names details missing or wrong, fills them and sends it again (up to twice). */
 async function sendItem(ctx: Ctx, it: Item) {
   const { p, mk, productType } = ctx;
   await completeItems(ctx, [it]);
   let r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
+  // "The field 'Bottoms Body Type' for the attribute 'Bottoms Size' is not allowed": leave that part out and send again.
+  if (r.errors.length && dropRefusedParts(ctx, it, r.errors)) r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
   for (let round = 0; round < 2 && r.errors.length; round++) {
     const fix = refusedFields(ctx, it, r.errors);
     if (!Object.keys(fix).length) break;
@@ -607,6 +633,8 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
       const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
       if (chosen) {
         children[i].attrs[key] = [chosen];
+        // Parts this size class does not take (e.g. Body Type for a waist size) are left out, or Amazon refuses the child.
+        if (ts.root) for (const part of notAllowedParts(ts.root, children[i].attrs, key)) delete chosen[part];
         const sent = nameOf(String(chosen.size), listFor(chosen.size_system as string, chosen.size_class as string).extra);
         if (sent !== raw && !checks.some((c) => c.value === raw && c.aspect === check.aspect)) {
           const l = listFor(chosen.size_system as string, chosen.size_class as string);
