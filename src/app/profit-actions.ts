@@ -225,5 +225,5 @@ export async function saveProductPricesAction(f: FormData) {
     db().prepare(`UPDATE listing_targets SET overrides = ? WHERE product_id = ? AND account_id = ?`).run(JSON.stringify(o), pid, id);
   }
   revalidatePath(`/products/${pid}`);
-  redirect(`/products/${pid}?msg=${encodeURIComponent(changed ? `Prices saved (${changed} account${changed > 1 ? "s" : ""}). They are used the next time each listing is published or updated.` : "No price changed.")}#profit`);
+  redirect(`/products/${pid}?msg=${encodeURIComponent(changed ? `Prices saved (${changed} account${changed > 1 ? "s" : ""}).` : "No price changed.")}${changed ? "&reprice=1" : ""}#profit`);
 }

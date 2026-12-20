@@ -183,17 +183,19 @@ export async function saveSkuTableAction(f: FormData) {
   const approve = f.get("approve") === "1";
   let msg = "";
   let bad = "";
+  let reprice = "";
   try {
     const rows = JSON.parse(String(f.get("rows") || "[]")) as SkuRow[];
     const dels = JSON.parse(String(f.get("delete") || "[]")) as number[];
     const r = saveSkuTable(id, rows, dels, approve, user.id, moveStock);
     msg = `${approve ? "SKUs approved. Now check each channel's listing below." : "Saved."}${r.deleted ? ` Deleted ${r.deleted} variation(s).` : ""}`;
+    if (r.pricesChanged) reprice = "&reprice=1";
   } catch (e) {
     msg = e instanceof Error ? e.message : String(e);
     bad = "&bad=1";
   }
   revalidatePath(`/products/${id}`);
-  redirect(`/products/${id}?skumsg=${enc(msg)}${bad}#${approve && !bad ? "preview" : "skus"}`);
+  redirect(`/products/${id}?skumsg=${enc(msg)}${bad}${reprice}#${approve && !bad ? "preview" : "skus"}`);
 }
 
 export async function saveCategoryAction(f: FormData) {

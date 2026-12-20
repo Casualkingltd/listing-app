@@ -119,6 +119,7 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
   const dels = deleteIds.filter((id) => own.has(id) && id !== productId);
   const keep = rows.filter((r) => own.has(r.id) && !dels.includes(r.id));
   const seen = new Set<string>();
+  let pricesChanged = false;
   for (const r of keep) {
     const sku = cleanSku(r.sku);
     if (!sku) throw new Error("A SKU cannot be empty.");
@@ -138,7 +139,9 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
     // Two passes so swapping SKUs between rows does not clash on the unique index.
     for (const r of keep) d.prepare(`UPDATE products SET sku = ? WHERE id = ?`).run(`__tmp_${r.id}_${Date.now()}`, r.id);
     for (const r of keep) {
-      const cur = d.prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(r.id) as { stock_qty: number };
+      const cur = d.prepare(`SELECT stock_qty, sell_price FROM products WHERE id = ?`).get(r.id) as { stock_qty: number; sell_price: number | null };
+      const newPrice = r.price.trim() ? Math.round(Number(r.price.replace(/[£,]/g, "")) * 100) / 100 : null;
+      if (newPrice != null && newPrice !== cur.sell_price) pricesChanged = true;
       d.prepare(`UPDATE products SET sku = ?, ean = ?, image = ?, sell_price = COALESCE(?, sell_price), updated_at = datetime('now') WHERE id = ?`).run(
         cleanSku(r.sku),
         r.ean.trim() || null,
@@ -158,7 +161,10 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
       if (r.qty.trim() && Number(r.qty) !== cur.stock_qty) moveStock(r.id, Number(r.qty) - cur.stock_qty, "stock count", null, userId);
     }
     if (approve) d.prepare(`UPDATE products SET sku_ok = 1 WHERE id = ?`).run(productId);
+    // With variations, the main product's price is the lowest variation price: profit per account and
+    // each account's markup price are worked out from it.
+    d.prepare(`UPDATE products SET sell_price = COALESCE((SELECT MIN(sell_price) FROM products WHERE parent_id = ? AND sell_price > 0), sell_price) WHERE id = ? AND EXISTS (SELECT 1 FROM products WHERE parent_id = ?)`).run(productId, productId, productId);
   })();
   for (const r of keep) linkUnmatchedItems(r.id, cleanSku(r.sku));
-  return { deleted: dels.length, saved: keep.length };
+  return { deleted: dels.length, saved: keep.length, pricesChanged };
 }
