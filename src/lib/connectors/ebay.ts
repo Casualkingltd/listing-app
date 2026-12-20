@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { getSettings } from "../settings";
 import { toAccepted } from "../valueMatch";
-import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
+import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type ValueCheck, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
@@ -779,6 +779,16 @@ function learnStrict(cat: string, message: string) {
   return names.length > 0;
 }
 
+/** A detail eBay takes only from its list (selection only): stops, in plain words, when a value has no match there. */
+function onlyListed(m: EbayAspect, allowed: string[], vals: string[], map: Record<string, string>) {
+  if (m.aspectConstraint?.aspectMode !== "SELECTION_ONLY" || !allowed.length) return;
+  const bad = vals.filter((v) => !allowed.includes(map[v] ?? v));
+  if (!bad.length) return;
+  throw new Error(
+    `eBay takes only its own values for ${m.localizedAspectName}, and ${bad.map((v) => `"${v}"`).join(", ")} ${bad.length > 1 ? "have" : "has"} no match. Open "Check values for each channel" under Publish and pick one, e.g. ${allowed.slice(0, 12).join(", ")}.`,
+  );
+}
+
 /** Item specifics with eBay's own names and accepted values (XXL → 2XL, Age 5-6 → 5-6 Years). */
 async function acceptedAspects(meta: EbayAspect[], cat: string, aspects: Record<string, string[]>): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
@@ -790,6 +800,7 @@ async function acceptedAspects(meta: EbayAspect[], cat: string, aspects: Record<
       continue;
     }
     const map = await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strictAspect(m, cat));
+    onlyListed(m, allowed, vals, map);
     out[m.localizedAspectName] = [...new Set(vals.map((v) => map[v] ?? v))];
   }
   return out;
@@ -804,6 +815,7 @@ async function acceptedOptions(meta: EbayAspect[], cat: string, variants: { opti
     const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
     const vals = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
     maps[n] = { to: m?.localizedAspectName ?? n, values: m && allowed.length ? await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strictAspect(m, cat)) : {} };
+    if (m) onlyListed(m, allowed, vals, maps[n].values);
   }
   const seen = new Set<string>();
   return variants.map((v) => {
@@ -813,6 +825,37 @@ async function acceptedOptions(meta: EbayAspect[], cat: string, variants: { opti
     seen.add(key);
     return mapped;
   });
+}
+
+/** The product's values this account's eBay category does not take as they are: what is sent instead, or that nothing matches. */
+export async function ebayCheckValues(p: PublishInput): Promise<ValueCheck[]> {
+  const l = p.listing;
+  const cat = await categoryId(p.accountId, l, p.extra, p.category?.marketplace);
+  const meta = await categoryAspects(p.accountId, cat).catch(() => [] as EbayAspect[]);
+  const variants = p.variants ?? [];
+  const optionNames = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
+  const isOption = (k: string) => optionNames.some((n) => sameName(n, k));
+  const fields: Record<string, string[]> = {};
+  for (const n of optionNames) fields[n] = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
+  const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
+  for (const s of specifics) if (s.name && s.value && !isOption(s.name)) fields[s.name] = [String(s.value)];
+  for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim() && !isOption(k)) fields[k] = [String(v).trim()];
+  const rows: ValueCheck[] = [];
+  for (const [name, vals] of Object.entries(fields)) {
+    const m = meta.find((a) => sameName(a.localizedAspectName, name));
+    const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
+    if (!m || !allowed.length) continue;
+    const strict = strictAspect(m, cat);
+    const map = await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strict);
+    for (const v of vals) {
+      const to = map[v] ?? v;
+      if (to === v && allowed.includes(v)) continue;
+      const ok = allowed.includes(to);
+      if (!ok && !strict) continue; // eBay takes its own wording here too
+      rows.push({ field: m.localizedAspectName, value: v, sentAs: ok ? to : null, mustMatch: strict, channel: "ebay", category: cat, aspect: m.localizedAspectName, options: allowed.slice(0, 500) });
+    }
+  }
+  return rows;
 }
 
 /** The item specifics eBay requires in a category (Department, Size Type...), for Add product. Brand comes from the account defaults. */

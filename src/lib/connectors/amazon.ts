@@ -1,4 +1,4 @@
-import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult } from "./common";
+import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -522,11 +522,13 @@ type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumN
  * so the size is matched against the list that applies to that child; where the Size is not on it, another
  * size system or class whose list has it is used. Returns, by SKU, the children whose Size Amazon has no value for.
  */
-async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]): Promise<Record<string, string>> {
+type SizeResult = { problems: Record<string, string>; checks: ValueCheck[] };
+async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]): Promise<SizeResult> {
   const { ts, mk, productType } = ctx;
   const problems: Record<string, string> = {};
+  const checks: ValueCheck[] = [];
   const sizeName = Object.keys(variants[0]?.options ?? {}).find((n) => dimOf(n) === "SIZE");
-  if (!sizeName) return problems;
+  if (!sizeName) return { problems, checks };
   const keys = Object.entries(ts.props)
     .filter(([k, v]) => k !== "size" && (v as SizeProp).items?.properties?.size)
     .map(([k]) => k)
@@ -576,6 +578,11 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
           first ??= { tryItem, allowed, extra };
           if (!allowed.length) continue;
           let code = idx >= 0 && allowed.includes(codes[idx]) ? codes[idx] : null;
+          if (!code && hit && allowed.includes(hit)) code = hit;
+          if (!code) {
+            const labels = allowed.map((x) => nameOf(x, extra));
+            if (hit && labels.includes(hit)) code = allowed[labels.indexOf(hit)];
+          }
           if (!code) {
             const labels = allowed.map((x) => nameOf(x, extra));
             const m = matchByRules(raw, [...labels, ...allowed], false);
@@ -596,18 +603,27 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
         const code = allowed.includes(got) ? got : labels.includes(got) ? allowed[labels.indexOf(got)] : null;
         if (code) chosen = { ...tryItem, size: code };
       }
+      const field = String((ts.props[key] as { title?: string }).title || key);
+      const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
       if (chosen) {
         children[i].attrs[key] = [chosen];
+        const sent = nameOf(String(chosen.size), listFor(chosen.size_system as string, chosen.size_class as string).extra);
+        if (sent !== raw && !checks.some((c) => c.value === raw && c.aspect === check.aspect)) {
+          const l = listFor(chosen.size_system as string, chosen.size_class as string);
+          checks.push({ ...check, sentAs: sent, options: l.allowed.map((x) => nameOf(x, l.extra)) });
+        }
       } else if (first?.allowed.length) {
-        const shown = first.allowed.slice(0, 30).map((x) => nameOf(x, first!.extra));
-        problems[v.sku] = `Amazon has no size "${raw}" for this item. Change the Size to one Amazon takes, e.g. ${shown.join(", ")}${first.allowed.length > 30 ? "..." : ""}.`;
+        const shown = first.allowed.map((x) => nameOf(x, first!.extra));
+        problems[v.sku] = `Amazon has no size "${raw}" for this item. Change the Size to one Amazon takes, e.g. ${shown.slice(0, 30).join(", ")}${shown.length > 30 ? "..." : ""}.`;
+        if (!checks.some((c) => c.value === raw && c.aspect === check.aspect)) checks.push({ ...check, sentAs: null, options: shown });
       }
     }
   }
-  return problems;
+  return { problems, checks };
 }
 
-async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
+/** The parent and child items of a variation family, with every detail worked out, ready to send. */
+async function buildFamily(p: PublishInput) {
   const mk = market(p.accountId);
   const mp = mk.id;
   const productType = productTypeOf(p);
@@ -666,7 +682,14 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   await completeItems(ctx, [parent, ...children]);
   // Each child's size details (apparel_size and the like) come from its own Size, never from a guess:
   // two children with the same size and colour are shown by Amazon as one, hiding the others.
-  const sizeProblems = await setSizeDetails(ctx, variants, children);
+  const sizes = await setSizeDetails(ctx, variants, children);
+  return { ctx, parent, children, sizes, accepted, names, parentSku, productType, ts };
+}
+
+async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
+  const variants = p.variants!;
+  const { ctx, parent, children, sizes, parentSku, productType } = await buildFamily(p);
+  const sizeProblems = sizes.problems;
 
   let parentId = "";
   try {
@@ -692,6 +715,24 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   return { externalId: parentId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(parentSku)}`, offerId: productType };
 }
 
+
+/** The product's variation values Amazon's category does not take as they are: what is sent instead, or that nothing matches. */
+export async function amazonCheckValues(p: PublishInput): Promise<ValueCheck[]> {
+  if (!p.variants?.length) return [];
+  const { accepted, names, sizes, productType, ts } = await buildFamily(p);
+  const rows: ValueCheck[] = [];
+  for (const n of names) {
+    const map = accepted[n];
+    if (!map) continue;
+    const attr = ATTR_FOR[dimOf(n)] ?? n.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const list = ((ts.props[attr] as { items?: { properties?: { value?: { enum?: unknown[] } } } } | undefined)?.items?.properties?.value?.enum ?? []).map(String);
+    for (const [v, to] of Object.entries(map)) {
+      if (to === v && list.includes(v)) continue;
+      rows.push({ field: n, value: v, sentAs: list.includes(to) ? to : null, mustMatch: true, channel: "amazon", category: productType, aspect: attr, options: list.slice(0, 500) });
+    }
+  }
+  return [...rows, ...sizes.checks];
+}
 
 // ---------- Checking a variation family on Amazon ----------
 

@@ -80,6 +80,21 @@ export function appUrl() {
 }
 
 /** What a connector needs to publish one product to one account. */
+/** One value of a product as a marketplace category takes it. sentAs null: nothing on the category's list matches. */
+export type ValueCheck = {
+  field: string;
+  value: string;
+  sentAs: string | null;
+  /** The category takes only values from its list. */
+  mustMatch: boolean;
+  /** Where a picked value is kept (value_maps), so it is used from then on. */
+  channel: string;
+  category: string;
+  aspect: string;
+  options: string[];
+};
+export type AccountValues = { accountId: number; account: string; rows: ValueCheck[]; error?: string };
+
 export type PublishInput = {
   accountId: number;
   productId: number;

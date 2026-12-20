@@ -26,6 +26,7 @@ import { SkuTable } from "./SkuTable";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { OpenForHash } from "@/components/OpenForHash";
 import { AmazonDetails } from "./AmazonDetails";
+import { ValueCheck } from "./ValueCheck";
 import { ChannelFields } from "@/components/ChannelFields";
 import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProfitTable } from "./ProfitTable";
@@ -417,6 +418,7 @@ export default async function ProductPage({
             <SubmitButton pending="Publishing...">{skuOk && approvedCount === listingKeys.length ? "Publish to the ticked accounts" : "Approve and publish"}</SubmitButton>
             <span className="hint">Approves the SKUs and every channel&apos;s listing as they are now, then lists on every ticked, connected account. Stock then stays in step by itself.</span>
           </form>
+          {accounts.some((a) => targets[a.id] && (a.channel === "amazon" || a.channel === "ebay")) && <ValueCheck productId={p.id} />}
           {accounts.some((a) => targets[a.id] && a.channel === "amazon") && <AmazonDetails productId={p.id} raw={p.amazon_attrs} />}
           {accounts.some((a) => targets[a.id] && ["amazon", "ebay", "tiktok"].includes(a.channel)) && (
             <details>
