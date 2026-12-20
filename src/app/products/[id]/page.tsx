@@ -28,6 +28,8 @@ import { AmazonDetails } from "./AmazonDetails";
 import { ChannelFields } from "@/components/ChannelFields";
 import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProductTabs } from "./ProductTabs";
+import { ProfitTable } from "./ProfitTable";
+import { saveProductPricesAction } from "@/app/profit-actions";
 import { productTabTodo } from "@/lib/productTabs";
 import { TAB_LABEL, TAB_ORDER } from "@/lib/tabOrder";
 import { listAplus } from "@/lib/aplus/store";
@@ -572,26 +574,15 @@ export default async function ProductPage({
           <h2 style={{ margin: 0 }}>Profit on each account</h2>
           <a href="/profit?tab=fees" className="hint">Fees and postage costs</a>
         </div>
+        {msg && /^(Prices saved|No price changed)/.test(msg) && <p className="ok" style={{ margin: 0 }}>{msg}</p>}
         {p.cost_price == null && <p className="warn" style={{ margin: 0 }}>Add the cost price on the Details tab to see profit.</p>}
         {p.sell_price == null && <p className="warn" style={{ margin: 0 }}>Add a selling price on the Details tab to see profit.</p>}
-        <table className="profit-table">
-          <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th></tr></thead>
-          <tbody>
-            {productProfit(p).map(({ account, label, price, line }) => (
-              <tr key={account.id} className={account.active ? "" : "muted"}>
-                <td>{label}{!account.active && " (not in use)"}</td>
-                <td>{price == null ? "-" : `£${price.toFixed(2)}`}{line && line.revenue !== price ? <span className="muted"> +£{(line.revenue - (price ?? 0)).toFixed(2)} post</span> : null}</td>
-                <td>{line ? `£${line.fees.toFixed(2)}` : "-"}</td>
-                <td>{line && line.vat ? `£${line.vat.toFixed(2)}` : "-"}</td>
-                <td>{line?.cost != null ? `£${line.cost.toFixed(2)}` : "-"}</td>
-                <td>{line ? `£${(line.postage + line.packaging).toFixed(2)}` : "-"}</td>
-                <td className={line?.profit != null && line.profit < 0 ? "error" : ""}><b>{line?.profit != null ? `£${line.profit.toFixed(2)}` : "-"}</b></td>
-                <td className={line?.margin != null && line.margin < 0 ? "error" : ""}>{line?.margin != null ? `${line.margin}%` : "-"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
+        <ProfitTable
+          productId={p.id}
+          action={saveProductPricesAction}
+          rows={productProfit(p).map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, typed: r.typed, ticked: !!targets[r.account.id], calc: r.calc }))}
+        />
+        <p className="hint" style={{ margin: 0 }}>Type a price for any ticked account: profit and margin update as you type, and Save prices keeps it for this product on that account. Leave it at the markup price to keep following the account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>
 
               </>
@@ -723,7 +714,7 @@ export default async function ProductPage({
             ))}
           </tbody>
         </table>
-        <p className="hint" style={{ margin: 0 }}>Price per account includes that account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
+        <p className="hint" style={{ margin: 0 }}>Type a price for any ticked account: profit and margin update as you type, and Save prices keeps it for this product on that account. Leave it at the markup price to keep following the account&apos;s markup. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>
 
       {m && (
