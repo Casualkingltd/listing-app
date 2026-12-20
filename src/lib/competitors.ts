@@ -2,7 +2,7 @@ import * as cheerio from "cheerio";
 import { db } from "./db";
 import { get } from "./watch";
 import { applyPrice as withAccountSettings, getAccountSettings, getTargetOverrides } from "./accountSettings";
-import { targetPriceFor } from "./profit";
+import { feesFor, targetPriceFor } from "./profit";
 import { marketplaceLabel } from "./channels";
 
 // Price check (automatic repricing). Each product has a rule: the lowest price you will go to
@@ -339,7 +339,15 @@ export async function runMarketCheck(productId: number): Promise<string> {
   if (rest.length) {
     try {
       const { researchPrices } = await import("./priceResearch");
-      const found = await researchPrices({ product: name, target: "", cost: p.cost_price, channels: rest.map((k) => ({ key: k, label: marketplaceLabel(k) })), ebay });
+      const found = await researchPrices({ product: name, target: "", cost: p.cost_price, channels: rest.map((k) => {
+          // One price per marketplace here: the fees of its first account on this item.
+          const acc = accounts.find((a) => a.channel === k);
+          const fees = acc ? feesFor({ id: acc.account_id, channel: k }) : null;
+          const feePct = fees ? Math.round(((Number(fees.fee_pct) || 0) + (Number(fees.payment_pct) || 0) + (Number(fees.ads_pct) || 0)) * 10) / 10 : 0;
+          return { key: k, label: marketplaceLabel(k), marketplace: marketplaceLabel(k), feePct };
+        }),
+        ebay,
+      });
       for (const [k, c] of Object.entries(found)) market[k] = { low: c.low ?? c.price, middle: c.price, high: c.high, count: null, from: "ai", why: c.why, sources: c.sources, at: now };
       const missing = rest.filter((k) => !found[k]);
       if (missing.length) notes.push(`The AI found no prices on ${missing.map(marketplaceLabel).join(", ")}.`);
