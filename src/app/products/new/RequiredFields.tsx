@@ -1,4 +1,5 @@
 "use client";
+import { revealStep } from "./Steps";
 import { useEffect, useState } from "react";
 
 // Shows which boxes on Add product must be filled, for ListFlow itself and for the
@@ -145,6 +146,12 @@ export function RequiredFields({ form, accounts }: { form: string; accounts: Req
   }, [form, accounts]);
 
   const go = (field: string) => {
+    // The box may be on another step of Add product: open that step first, then scroll once it shows.
+    const target = field.startsWith("cf:") ? document.querySelector(`${form} [name="${CSS.escape(field.slice(3))}"]`) : document.querySelector(`${form} [data-field="${field}"]`);
+    revealStep(target);
+    setTimeout(() => jump(field), 60);
+  };
+  const jump = (field: string) => {
     if (field.startsWith("cf:")) {
       const input = document.querySelector<HTMLElement>(`${form} [name="${CSS.escape(field.slice(3))}"]`);
       input?.scrollIntoView({ behavior: "smooth", block: "center" });

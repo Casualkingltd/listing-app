@@ -13,6 +13,7 @@ import { KeepOriginal } from "./FillFromPhotos";
 import { SkuBoxes } from "./SkuBoxes";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
+import { StepBar, StepNav, useSteps, STEP_KEY } from "./Steps";
 import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
 import type { ProductDefaults } from "@/lib/settings";
 import { saveProductDefaultsAction } from "@/app/workflow-actions";
@@ -75,6 +76,9 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const [wt, setWt] = useState<Wt>(defaults.weight);
   const [savedMsg, setSavedMsg] = useState("");
   const [tooBig, setTooBig] = useState("");
+  // One step at a time with Back and Next. Every box stays in the form (only hidden), so nothing typed is lost.
+  const steps = useSteps();
+  const show = (n: number) => (steps.all || steps.step === n ? undefined : { display: "none" });
   const saveDefaults = async () => {
     const el = document.querySelector("form.add-product") as HTMLFormElement | null;
     if (!el) return;
@@ -97,7 +101,14 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const sup = suppliers.find((x) => String(x.id) === supplierId);
   const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
   return (
-    <form action={action} className="stack add-product" onSubmit={(e) => {
+    <form action={action} className="stack add-product" onKeyDown={(e) => {
+      // Enter in a box does not send the form half-way through: it goes to the next step instead.
+      const t = e.target as HTMLElement;
+      if (e.key === "Enter" && !steps.all && steps.step < 5 && t.tagName === "INPUT") {
+        e.preventDefault();
+        steps.go(steps.step + 1);
+      }
+    }} onSubmit={(e) => {
       // The server takes up to 60 MB in one go. Photos are made smaller when added, but a big saved page or many HEIC photos can still be too much.
       const total = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input[type=file]")].reduce((t, i) => t + [...(i.files ?? [])].reduce((u, f) => u + f.size, 0), 0);
       if (total > 55 * 1024 * 1024) {
@@ -109,11 +120,12 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       setTooBig("");
       markFormSent("addproduct");
     }}>
+      <StepBar {...steps} />
       {state?.error && <p className="warn">{state.error}</p>}
       {tooBig && <p className="warn">{tooBig}</p>}
       <p className="hint" style={{ margin: 0 }}>Boxes marked <span className="req-key">Needed by …</span> must be filled for ListFlow or for the channels you list on; they stay red until they are.</p>
 
-      <div className="card stack">
+      <div className="card stack" data-step={1} style={show(1)}>
         <h2 style={{ marginTop: 0 }}>1. Photos and source</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Create listings.</p>}
         <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} onChange={setPhotoItems} add={addMade} canMarkRef /></div>
@@ -146,9 +158,10 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             <span className="hint">Open the page, press Ctrl+S (Cmd+S on Mac), and upload the saved .html file here.</span>
           </label>
         </details>
+        <StepNav {...steps} n={1} />
       </div>
 
-      <div className="card stack">
+      <div className="card stack" data-step={2} style={show(2)}>
         <h2 style={{ marginTop: 0 }}>2. Product basics</h2>
         <p className="hint" style={{ margin: 0 }}>The same on every channel. The AI uses these as facts.</p>
         <fieldset className="box price-profit">
@@ -237,18 +250,20 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           Anything else for the AI
           <textarea name="notes" rows={3} defaultValue={studio?.notes || undefined} placeholder="e.g. Pack of 3. Mention it is a great gift. Price £12.99." />
         </label>
+        <StepNav {...steps} n={2} />
       </div>
 
-      <div className="card stack">
+      <div className="card stack" data-step={3} style={show(3)}>
         <h2 style={{ marginTop: 0 }}>3. Category, size chart and AI prompt</h2>
         <p className="hint">Both stay selected for your next product until you pick others.</p>
         <ProductCategoryPicker {...categories} />
         <h3 style={{ margin: "8px 0 0" }}>Size chart</h3>
         <SizeChartPicker variant="product" charts={charts} selected={categories.selected} room={room} />
         <PromptPicker {...prompts} />
+        {keepOriginal && <StepNav {...steps} n={3} />}
       </div>
 
-      {!keepOriginal && <div className="card stack" id="studio">
+      {!keepOriginal && <div className="card stack" id="studio" data-step={3} style={show(3)}>
         <h2 style={{ marginTop: 0 }}>Or make the Gemini images after the listing is written</h2>
         {studio?.ready ? (
           <>
@@ -273,26 +288,29 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         ) : (
           <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> to have Gemini make the main image, infographics, lifestyle, size chart and more. Or use the <Link href="/studio">Image studio</Link>.</p>
         )}
+        <StepNav {...steps} n={3} />
       </div>}
 
-      <div className="card stack">
+      <div className="card stack" data-step={4} style={show(4)}>
         <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
         <div data-field="accounts"><AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} /></div>
+        <StepNav {...steps} n={4} />
       </div>
 
-      <div className="card stack">
+      <div className="card stack" data-step={5} style={show(5)}>
         <h2 style={{ marginTop: 0 }}>5. Marketplace required details</h2>
         <p className="hint" style={{ margin: 0 }}>What each marketplace requires for this category, e.g. Amazon&apos;s Fabric Type and Country of Origin. Your last values for the category are filled in; change them when they differ.</p>
         <ChannelFields mode="new" form="form.add-product" />
       </div>
 
-      <RequiredFields form="form.add-product" accounts={reqAccounts} />
+      <div style={show(5)}><RequiredFields form="form.add-product" accounts={reqAccounts} /></div>
       <div className="row">
-        <SubmitButton pending="Writing listings... this takes about a minute">Create listings with AI</SubmitButton>
-        <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); clearFormMemory("addproduct:sku"); window.location.reload(); }}>Clear the form</button>
+        {!steps.all && steps.step === 5 && <button type="button" className="secondary" onClick={() => steps.go(4)}>← Back to Where to list it</button>}
+        {(steps.all || steps.step === 5) && <SubmitButton pending="Writing listings... this takes about a minute">Create listings with AI</SubmitButton>}
+        <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); clearFormMemory("addproduct:sku"); clearFormMemory(STEP_KEY); window.location.reload(); }}>Clear the form</button>
         <span className="hint">Next: approve the SKUs, prices and stock, check each channel, then list. Postage and returns come from each account&apos;s Default settings.</span>
       </div>
-      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text"]} />
+      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku", STEP_KEY]} skip={["prompt_category_text"]} />
     </form>
   );
 }
