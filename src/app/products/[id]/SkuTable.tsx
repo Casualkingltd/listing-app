@@ -263,7 +263,7 @@ export function SkuTable({
             <strong>Choose the photo</strong>{" "}
             <span className="hint">
               for {photoRows.length === 1 ? photoRows[0].sku : `${photoRows.length} rows`}
-              {photoColours.length === 1 && photoRows.length > 1 ? ` (every ${photoColours[0]} row)` : ""}. This photo shows here and goes to the supplier on purchase orders. Tick rows first to pick for just those.
+              {photoColours.length === 1 && photoRows.length > 1 ? ` (every ${photoColours[0]} row)` : ""}. This photo shows here and goes to the supplier on purchase orders. For a colour with variation photos it becomes that colour\u2019s main photo when you save, so every SKU of that colour gets it.
             </span>
           </div>
           {images.length ? (

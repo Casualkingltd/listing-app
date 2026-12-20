@@ -1,7 +1,7 @@
 import { db, type ProductRow } from "./db";
 import { fitSku, SKU_MAX, skuPart, variantSku } from "./skuParts";
 import { listedQty } from "./stockControl";
-import { colourOf, parseColourPhotos, type ColourPhotos } from "./colourPhotos";
+import { COLOUR_PHOTO_MAX, colourOf, parseColourPhotos } from "./colourPhotos";
 
 // Variations (size, colour...) are child products: each has its own SKU, stock,
 // supplier code and price, so orders, stock and purchase orders work per variation.
@@ -115,32 +115,42 @@ export function createVariantRows(
 /**
  * Gives every SKU the main photo of its colour (Photos → Add variation photos), so the SKU table,
  * purchase orders and channels show the right colour. Only colours arranged there are touched.
- * A SKU with no photo, or with a photo of another colour, gets its colour's main photo. A photo picked
- * on the SKU row stays otherwise, until that colour's main photo changes (pass the colour photos from
- * before the change as `before`).
  * Returns how many SKUs changed.
  */
-export function syncSkuPhotosToColours(parentId: number, before?: ColourPhotos): number {
+export function syncSkuPhotosToColours(parentId: number): number {
   const p = db().prepare(`SELECT colour_photos FROM products WHERE id = ?`).get(parentId) as { colour_photos: string | null } | undefined;
   if (!p) return 0;
   const map = parseColourPhotos(p.colour_photos);
-  const mainOf = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || "";
   const set = db().prepare(`UPDATE products SET image = ? WHERE id = ?`);
   let changed = 0;
   for (const k of listVariants(parentId)) {
     const c = colourOf(k.options);
-    if (!c) continue;
-    const v = map[c];
-    const main = mainOf(v);
+    const v = c ? map[c] : undefined;
+    const main = (Array.isArray(v) ? v[0] : v) || "";
     if (!main || k.image === main) continue;
-    const list = Array.isArray(v) ? v : [main];
-    const mainMoved = before !== undefined && mainOf(before[c]) !== main;
-    const img = k.image ?? "";
-    const otherColour = !!img && !list.includes(img) && Object.entries(map).some(([o, x]) => o !== c && (Array.isArray(x) ? x : [x]).includes(img));
-    if (!img || mainMoved || otherColour) {
-      set.run(main, k.id);
-      changed++;
-    }
+    set.run(main, k.id);
+    changed++;
   }
   return changed;
+}
+
+/**
+ * A photo picked on a SKU row (SKU table → Choose photo) becomes that colour's main photo, so the
+ * variation photos and every SKU of the colour follow it. `before`: each SKU's photo before saving.
+ */
+export function skuPhotosToColourMains(parentId: number, before: Record<number, string | null>) {
+  const p = db().prepare(`SELECT colour_photos FROM products WHERE id = ?`).get(parentId) as { colour_photos: string | null } | undefined;
+  if (!p) return;
+  const map = parseColourPhotos(p.colour_photos);
+  let touched = false;
+  for (const k of listVariants(parentId)) {
+    const c = colourOf(k.options);
+    const v = c ? map[c] : undefined;
+    if (!c || !v || !k.image || k.image === (before[k.id] ?? null)) continue;
+    const main = Array.isArray(v) ? v[0] : v;
+    if (k.image === main) continue;
+    map[c] = Array.isArray(v) ? [k.image, ...v.filter((n) => n !== k.image)].slice(0, COLOUR_PHOTO_MAX) : k.image;
+    touched = true;
+  }
+  if (touched) db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(JSON.stringify(map), parentId);
 }
