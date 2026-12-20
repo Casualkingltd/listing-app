@@ -30,7 +30,7 @@ const RawSchema = z.object({
   size_unit: t("Unit of the size: cm, mm or in"),
   weight: t("Item weight as a number, if printed"),
   weight_unit: t("Unit of the weight: g, kg, oz or lb"),
-  target: t("Who it is for, e.g. 'Boys', 'Girls', 'Kids (unisex)', 'Men', 'Women', 'Baby', with the age range if shown, e.g. 'Boys aged 5 to 13'"),
+  target: t("Who it is for, e.g. 'Boys', 'Girls', 'Unisex Kids', 'Men', 'Women', 'Unisex Adults', 'Baby', with the age range if shown, e.g. 'Boys aged 5 to 13'"),
   origin: t("Country of origin, e.g. from 'Made in Turkey' on the label"),
   features: z.array(z.string()).describe("Up to 8 key features clearly visible or stated (fabric, fit, pockets, closure, lining...), each 2 to 8 words. Only what is shown"),
   care: t("Washing and care instructions from the care label or page, as one or two sentences"),

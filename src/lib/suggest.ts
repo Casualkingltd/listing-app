@@ -13,7 +13,7 @@ const Schema = z.object({
   product_name: z.string().describe("What the product is in plain words, e.g. 'Men's cargo trousers with elasticated waist'"),
   category_id: z.number().describe("The id of the ONE category from the seller's list that fits best (the most specific one), or 0 if none fits"),
   prompt_id: z.number().describe("The id of the AI prompt from the seller's list that fits this kind of product best, or 0 if none fits"),
-  target: z.string().describe("Who it is for, one of: Men, Women, Boys, Girls, Kids (unisex), Baby, Adults (unisex), Teens; with the age range if shown, e.g. 'Boys aged 5 to 13'. Empty if not clear"),
+  target: z.string().describe("Who it is for, one of: Men, Women, Boys, Girls, Unisex Kids, Baby, Unisex Adults, Teens; with the age range if shown, e.g. 'Boys aged 5 to 13'. Empty if not clear"),
   features: z.array(z.string()).describe("Up to 8 key features a buyer cares about that are shown or stated (fabric, fit, pockets, closure, lining, pack size...), each 2 to 8 words. Only what is shown or stated"),
   search_words: z.string().describe("4 to 7 words a UK shopper would type on eBay to find this exact kind of product, no brand unless it is a known brand, e.g. 'mens cargo trousers elasticated waist'"),
   price_low: z.number().describe("Your estimate in GBP of a low but normal UK online selling price for one, or 0 if you cannot tell"),

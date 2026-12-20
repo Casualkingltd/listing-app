@@ -97,7 +97,14 @@ export function basicsForAi(b: Basics | null, pkg: Package | null): string {
   if (b?.material) lines.push(`Material: ${b.material}`);
   if (b?.size && (b.size.l || b.size.w || b.size.h)) lines.push(`Product size (L × W × H): ${[b.size.l, b.size.w, b.size.h].map((x) => x || "?").join(" × ")} ${b.size.unit}`);
   // Weight is for postage and shipping compliance only: it is never given to the AI, so it never appears in a listing.
-  if (b?.target) lines.push(`Target customer: ${b.target}`);
+  if (b?.target) {
+    lines.push(`Target customer: ${b.target}`);
+    // Unisex has its own Department on each channel; say which, so the AI never picks Men or Women for it.
+    if (/unisex/i.test(b.target)) {
+      const kids = /kid|child|boy|girl|baby|junior|year/i.test(b.target);
+      lines.push(`Department / gender on every channel: Unisex (eBay Department "${kids ? "Unisex Kids" : "Unisex Adults"}", Amazon department "${kids ? "Unisex Kids" : "Unisex Adults"}", target gender Unisex). Never Men or Women.`);
+    }
+  }
   if (b?.features) lines.push(`Key features:\n${b.features}`);
   if (b?.care) lines.push(`Care: ${b.care}`);
   if (b?.origin) lines.push(`Country of origin: ${b.origin}`);

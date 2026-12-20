@@ -799,3 +799,6 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .fix-note .button { white-space: nowrap; }
 .fix-target:target, .card:target { outline: 3px solid #e59a12; outline-offset: 4px; border-radius: 8px; animation: fix-flash 1.2s ease-in-out 3; scroll-margin-top: 90px; }
 @keyframes fix-flash { 50% { outline-color: transparent; } }
+.target-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.target-chips .chip { padding: 3px 10px; font-size: 13px; font-weight: 500; border-radius: 999px; background: #fff; color: inherit; border: 1px solid var(--line-strong); }
+.target-chips .chip:hover { background: #f2f4f7; }
