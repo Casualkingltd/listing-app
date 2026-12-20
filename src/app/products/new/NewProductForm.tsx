@@ -8,7 +8,7 @@ import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
 import { SizeChartPicker } from "@/components/SizeChartPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
-import { KeepOriginal } from "./FillFromPhotos";
+import { KeepOriginal, setField } from "./FillFromPhotos";
 import { SkuBoxes } from "./SkuBoxes";
 import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
 import { useEffect } from "react";
@@ -31,7 +31,7 @@ type StudioProps = { ready: boolean; kinds: StudioKind[]; on: boolean; fromStudi
 type Acc = Parameters<typeof AccountPicker>[0]["accounts"];
 
 const COUNTRIES = ["United Kingdom", "China", "Turkey", "Bangladesh", "India", "Pakistan", "Vietnam", "Portugal", "Italy", "Poland", "Romania", "Sri Lanka", "Cambodia"];
-const TARGETS = ["Boys", "Girls", "Kids (unisex)", "Baby", "Men", "Women", "Adults (unisex)", "Teens"];
+const TARGETS = ["Men", "Women", "Unisex Adults", "Boys", "Girls", "Unisex Kids", "Baby", "Teens"];
 
 type Size = { l: string; w: string; h: string; unit: string };
 
@@ -173,9 +173,16 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <ProductCategoryPicker {...categories} />
           <label data-field="target">
             Who is it for
-            <input name="b_target" list="targets" defaultValue={defaults.target} placeholder="e.g. Men, or Boys aged 5 to 13" />
-            <datalist id="targets">{TARGETS.map((t) => <option key={t} value={t} />)}</datalist>
-            <span className="hint">Sets Department and gender on every channel.</span>
+            <input name="b_target" defaultValue={defaults.target} placeholder="e.g. Men, Unisex Adults, or Boys aged 5 to 13" />
+            <span className="target-chips">
+              {TARGETS.map((t) => (
+                <button key={t} type="button" className="chip" onClick={(e) => {
+                  const box = (e.currentTarget.closest("label") as HTMLElement).querySelector<HTMLInputElement>('input[name="b_target"]');
+                  if (box && setField(box.form!, "b_target", t)) box.classList.remove("ai-filled");
+                }}>{t}</button>
+              ))}
+            </span>
+            <span className="hint">Sets Department and gender on every channel. Unisex goes as eBay&apos;s &quot;Unisex Adults&quot; or &quot;Unisex Kids&quot;.</span>
           </label>
         </div>
         <PromptPicker {...prompts} />
