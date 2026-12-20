@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
 import {
   addCompetitor, applyAccountPrice, clearAccountPrice, getWatched, removeCompetitor, runRule, saveAccountRule, saveRule,
-  setCompetitorMarketplace, setFloor, setManualPrice, targetFor, unwatchSku, watchSku,
+  saveRepriceSettings, setCompetitorMarketplace, setFloor, setManualPrice, targetFor, unwatchSku, watchSku,
 } from "@/lib/competitors";
 import { assertPublic } from "@/lib/watch";
 
@@ -41,17 +41,16 @@ export async function quickWatchAction(f: FormData) {
   const p = productBySku(sku);
   const back = (msg: string, bad = false) => redirect(`/?pc=${enc(msg)}${bad ? "&pcbad=1" : ""}#price-check`);
   if (!p) back(`No product with SKU ${sku}.`, true);
-  if (floor == null || floor <= 0) back("Type the lowest price you will sell at.", true);
   const id = watchSku(p!.id);
   try {
-    setFloor(id, floor!);
+    setFloor(id, floor);
   } catch (e) {
     back(errText(e), true);
   }
   // The first check (links and the AI market search) can take a minute: it runs on its own.
   void runRule(id, { market: true }).catch((e) => console.error("[price check]", e));
   revalidatePath("/");
-  back(`${sku}: lowest price £${floor!.toFixed(2)}. Checking competitors now; prices for each account show here in a minute or two.`);
+  back(`${sku}: ${floor != null ? `lowest price £${floor.toFixed(2)}` : "lowest price is the profit floor"}. Checking competitors now; prices for each account change here in a minute or two.`);
 }
 
 /** Home → Price check: change just the lowest price. */
@@ -60,17 +59,35 @@ export async function quickFloorAction(f: FormData) {
   const id = Number(f.get("id"));
   const floor = num(f, "floor");
   try {
-    setFloor(id, floor ?? 0);
+    setFloor(id, floor);
   } catch (e) {
     redirect(`/?pc=${enc(errText(e))}&pcbad=1#price-check`);
   }
-  redirect(`/?pc=${enc(`Lowest price set to £${floor!.toFixed(2)}.`)}#price-check`);
+  redirect(`/?pc=${enc(floor != null ? `Lowest price set to £${floor.toFixed(2)}.` : "Lowest price is the profit floor again.")}#price-check`);
+}
+
+/** Home → Price check settings: minimum profit and beat-by for every SKU. */
+export async function repriceSettingsAction(f: FormData) {
+  await requireUser();
+  try {
+    saveRepriceSettings(num(f, "min_profit") ?? 2, num(f, "beat_by") ?? 0.05);
+  } catch (e) {
+    redirect(`/?pc=${enc(errText(e))}&pcbad=1#price-check`);
+  }
+  redirect(`/?pc=${enc("Saved. Every SKU uses these from the next check.")}#price-check`);
+}
+
+export async function turnOnAction(f: FormData) {
+  await requireUser();
+  const id = watchSku(Number(f.get("id")));
+  void runRule(id).catch((e) => console.error("[price check]", e));
+  go(id, "Price check is on again for this SKU.");
 }
 
 export async function unwatchSkuAction(f: FormData) {
   await requireUser();
   unwatchSku(Number(f.get("id")));
-  redirect(`/price-watch?msg=${enc("Stopped watching that product. Each account goes back to its normal price the next time it is published.")}`);
+  go(Number(f.get("id")), "Price check is off for this SKU. Each account goes back to its normal price the next time it is published.");
 }
 
 export async function saveRuleAction(f: FormData) {

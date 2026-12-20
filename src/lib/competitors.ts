@@ -2,7 +2,8 @@ import * as cheerio from "cheerio";
 import { db } from "./db";
 import { get } from "./watch";
 import { applyPrice as withAccountSettings, getAccountSettings, getTargetOverrides } from "./accountSettings";
-import { feesFor, targetPriceFor } from "./profit";
+import { feesFor, priceForProfit, targetPriceFor } from "./profit";
+import { getSettings } from "./settings";
 import { marketplaceLabel } from "./channels";
 
 // Price check (automatic repricing). Each product has a rule: the lowest price you will go to
@@ -14,7 +15,7 @@ import { marketplaceLabel } from "./channels";
 
 export type Rule = {
   product_id: number;
-  mode: "auto" | "suggest";
+  mode: "auto" | "suggest" | "off";
   floor_price: number | null;
   ceiling_price: number | null;
   beat_by: number;
@@ -47,6 +48,8 @@ export type AccountPrice = {
   changed_at: string | null;
   /** The price this account gets without the price check. */
   base_price: number | null;
+  /** The price that leaves your minimum profit (Price check settings, £2 by default) after every cost on this account. */
+  profit_floor: number | null;
 };
 export type Watched = Rule & {
   sku: string;
@@ -61,8 +64,21 @@ export type Watched = Rule & {
 export type Cheapest = { label: string; total: number; url: string | null; ai: boolean };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-/** One automatic change never moves a price by more than this; a bigger jump waits for you to press Use. */
-export const MAX_AUTO_MOVE = 0.3;
+
+/** Price check settings: the lowest profit it goes down to (£ after every cost) and how far under the cheapest competitor. */
+export function repriceSettings() {
+  const s = getSettings();
+  const n = (v: string, d: number) => (v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+  return { minProfit: n(s.reprice_min_profit, 2), beatBy: n(s.reprice_beat_by, 0.05) };
+}
+
+/** The cost, weight and size used for the profit floor: a product with variations uses its dearest variation, so none sells below the profit. */
+function costBasis(productId: number) {
+  const p = db().prepare(`SELECT cost_price, weight_g, package, ship_cost FROM products WHERE id = ?`).get(productId) as { cost_price: number | null; weight_g: number | null; package: string | null; ship_cost: number | null } | undefined;
+  if (!p) return null;
+  const kids = db().prepare(`SELECT MAX(cost_price) AS cost, MAX(weight_g) AS w FROM products WHERE parent_id = ?`).get(productId) as { cost: number | null; w: number | null };
+  return { cost_price: kids.cost ?? p.cost_price, weight_g: kids.w ?? p.weight_g, package: p.package, ship_cost: p.ship_cost };
+}
 
 /** Which marketplace a competitor link is on, from its web address (null: another website). */
 export function marketplaceOf(url: string): string | null {
@@ -108,7 +124,13 @@ export function listAccountPrices(productId: number): AccountPrice[] {
        ORDER BY a.channel, a.name COLLATE NOCASE`,
     )
     .all(productId) as Omit<AccountPrice, "base_price">[];
-  return rows.map((r) => ({ ...r, base_price: basePrice(p, { id: r.account_id, channel: r.channel }) }));
+  const basis = costBasis(productId);
+  const { minProfit } = repriceSettings();
+  return rows.map((r) => ({
+    ...r,
+    base_price: basePrice(p, { id: r.account_id, channel: r.channel }),
+    profit_floor: basis ? priceForProfit({ id: r.account_id, channel: r.channel }, basis, { gbp: minProfit }) : null,
+  }));
 }
 
 function parseMarket(s: string | null): Record<string, MarketEntry> {
@@ -145,17 +167,38 @@ export function priceLog(productId: number, limit = 60) {
   }[];
 }
 
-/** Starts watching a product (a variation's SKU watches its parent). Returns the product the rule is on. */
+/** Starts watching a product (a variation's SKU watches its parent), automatic and on. Returns the product the rule is on. */
 export function watchSku(productId: number): number {
   const id = listingIdOf(productId);
-  db().prepare(`INSERT OR IGNORE INTO price_rules (product_id) VALUES (?)`).run(id);
+  db().prepare(`INSERT OR IGNORE INTO price_rules (product_id, mode, beat_by, beat_unit) VALUES (?, 'auto', ?, 'gbp')`).run(id, repriceSettings().beatBy);
+  db().prepare(`UPDATE price_rules SET mode = 'auto' WHERE product_id = ? AND mode = 'off'`).run(id);
   return id;
 }
-/** Stops watching: competitor links go, and every account goes back to its normal price at the next publish. */
+
+/** The price check is always on: every product live or chosen on a selling account is watched, automatically. */
+export function watchEverything() {
+  db()
+    .prepare(
+      `INSERT OR IGNORE INTO price_rules (product_id, mode, beat_by, beat_unit)
+       SELECT DISTINCT t.product_id, 'auto', ?, 'gbp' FROM listing_targets t JOIN products p ON p.id = t.product_id JOIN accounts a ON a.id = t.account_id
+       WHERE p.parent_id IS NULL AND a.active = 1 AND t.status IN ('listed', 'selected', 'error')`,
+    )
+    .run(repriceSettings().beatBy);
+}
+
+/** Turns the price check off for one product (it stays off; Turn on starts it again). Every account goes back to its normal price at the next publish. */
 export function unwatchSku(productId: number) {
-  db().prepare(`DELETE FROM competitors WHERE product_id = ?`).run(productId);
-  db().prepare(`DELETE FROM price_rule_accounts WHERE product_id = ?`).run(productId);
-  db().prepare(`DELETE FROM price_rules WHERE product_id = ?`).run(productId);
+  db().prepare(`UPDATE price_rule_accounts SET price = NULL, target = NULL, note = NULL WHERE product_id = ?`).run(productId);
+  db().prepare(`UPDATE price_rules SET mode = 'off' WHERE product_id = ?`).run(productId);
+}
+
+/** Price check settings for every product: minimum profit and beat-by (both in £). */
+export function saveRepriceSettings(minProfit: number, beatBy: number) {
+  if (!(minProfit >= 0) || !(beatBy >= 0)) throw new Error("Type amounts of £0 or more.");
+  const set = db().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+  set.run("reprice_min_profit", String(r2(minProfit)));
+  set.run("reprice_beat_by", String(r2(beatBy)));
+  db().prepare(`UPDATE price_rules SET beat_by = ?, beat_unit = 'gbp'`).run(r2(beatBy));
 }
 
 export function saveRule(
@@ -163,11 +206,8 @@ export function saveRule(
   r: { mode: string; floor: number | null; ceiling: number | null; beatBy: number; beatUnit: string; matchPostage: boolean; everyHours: number; useAi: boolean; aiEveryHours: number },
 ) {
   if (r.floor != null && r.floor <= 0) throw new Error("The lowest price must be more than £0.");
-  if (r.mode === "auto" && r.floor == null) {
-    const own = db().prepare(`SELECT COUNT(*) AS n FROM price_rule_accounts WHERE product_id = ? AND enabled = 1 AND floor_price IS NULL`).get(productId) as { n: number };
-    const accounts = listAccountPrices(productId).filter((a) => a.enabled);
-    if (!accounts.length || own.n > 0 || accounts.some((a) => a.floor_price == null)) throw new Error("Set the lowest price you will go to before turning on automatic changes.");
-  }
+  if (r.mode === "auto" && r.floor == null && listAccountPrices(productId).some((a) => a.enabled && a.floor_price == null && a.profit_floor == null))
+    throw new Error("Add the cost price (for the £ profit floor) or type a lowest price before turning on automatic changes.");
   if (r.floor != null && r.ceiling != null && r.ceiling < r.floor) throw new Error("The highest price cannot be below the lowest price.");
   db()
     .prepare(`UPDATE price_rules SET mode = ?, floor_price = ?, ceiling_price = ?, beat_by = ?, beat_unit = ?, match_postage = ?, every_hours = ?, use_ai = ?, ai_every_hours = ? WHERE product_id = ?`)
@@ -178,8 +218,12 @@ export function saveRule(
 }
 
 /** Just the lowest price (Home → Price check). */
-export function setFloor(productId: number, floor: number) {
-  if (!(floor > 0)) throw new Error("Type the lowest price you will sell at.");
+export function setFloor(productId: number, floor: number | null) {
+  if (floor == null) {
+    db().prepare(`UPDATE price_rules SET floor_price = NULL WHERE product_id = ?`).run(productId);
+    return;
+  }
+  if (!(floor > 0)) throw new Error("Type the lowest price you will sell at, or leave it blank for the profit floor.");
   const r = db().prepare(`SELECT ceiling_price FROM price_rules WHERE product_id = ?`).get(productId) as { ceiling_price: number | null } | undefined;
   if (r?.ceiling_price != null && r.ceiling_price < floor) throw new Error("That is above your highest price.");
   db().prepare(`UPDATE price_rules SET floor_price = ? WHERE product_id = ?`).run(r2(floor), productId);
@@ -374,8 +418,8 @@ export function cheapestFor(w: TargetInput, channel: string): Cheapest | null {
   return list.reduce((a, b) => (b.total < a.total ? b : a));
 }
 
-export function targetFor(w: TargetInput, acc: Pick<AccountPrice, "channel" | "floor_price" | "ceiling_price">, ourPostage = 0): { price: number | null; cheapest: Cheapest | null; note: string; floor: number | null; ceiling: number | null } {
-  const floor = acc.floor_price ?? w.floor_price;
+export function targetFor(w: TargetInput, acc: Pick<AccountPrice, "channel" | "floor_price" | "ceiling_price" | "profit_floor">, ourPostage = 0): { price: number | null; cheapest: Cheapest | null; note: string; floor: number | null; ceiling: number | null } {
+  const floor = acc.floor_price ?? w.floor_price ?? acc.profit_floor ?? null;
   const ceiling = acc.ceiling_price ?? w.ceiling_price;
   const cheapest = cheapestFor(w, acc.channel);
   if (!cheapest) return { price: null, cheapest: null, note: `No competitor prices for ${marketplaceLabel(acc.channel)} yet.`, floor, ceiling };
@@ -385,7 +429,7 @@ export function targetFor(w: TargetInput, acc: Pick<AccountPrice, "channel" | "f
   let note = `Cheapest is ${cheapest.label} at £${cheapest.total.toFixed(2)}.`;
   if (floor != null && p < floor) {
     p = floor;
-    note += ` Held at your lowest price £${floor.toFixed(2)}.`;
+    note += ` Held at your lowest price £${floor.toFixed(2)}${acc.floor_price == null && w.floor_price == null ? ` (£${repriceSettings().minProfit.toFixed(2)} profit after every cost)` : ""}.`;
   }
   if (ceiling != null && p > ceiling) {
     p = ceiling;
@@ -410,7 +454,7 @@ export async function applyAccountPrice(productId: number, accountId: number, pr
   const acc = listAccountPrices(productId).find((a) => a.account_id === accountId);
   if (!acc) return { changed: false, pushed: false, error: "That account does not have this product." };
   const old = currentPrice(acc);
-  const floor = acc.floor_price ?? (db().prepare(`SELECT floor_price FROM price_rules WHERE product_id = ?`).get(productId) as { floor_price: number | null } | undefined)?.floor_price ?? null;
+  const floor = acc.floor_price ?? (db().prepare(`SELECT floor_price FROM price_rules WHERE product_id = ?`).get(productId) as { floor_price: number | null } | undefined)?.floor_price ?? acc.profit_floor;
   if (floor != null && price < floor) throw new Error(`£${price.toFixed(2)} is below your lowest price £${floor.toFixed(2)}.`);
   db()
     .prepare(
@@ -438,7 +482,7 @@ export function clearAccountPrice(productId: number, accountId: number) {
 /** Checks every competitor of one product, the AI market when due, works out each account's price and (in auto mode) applies it. */
 export async function runRule(productId: number, opts: { apply?: boolean; market?: boolean } = {}) {
   const w = getWatched(productId);
-  if (!w) return null;
+  if (!w || w.mode === "off") return null;
   for (const c of w.competitors.filter((c) => c.active)) await checkCompetitor(c.id);
   const aiDue = !w.ai_checked_at || Date.parse(`${w.ai_checked_at.replace(" ", "T")}Z`) <= Date.now() - w.ai_every_hours * 3600_000;
   const notes: string[] = [];
@@ -450,16 +494,15 @@ export async function runRule(productId: number, opts: { apply?: boolean; market
   const auto = opts.apply ?? fresh.mode === "auto";
   let changed = 0;
   let suggested = 0;
+  let blocked = 0;
   for (const a of fresh.accounts.filter((a) => a.enabled)) {
     const t = targetFor(fresh, a);
     let note = t.note;
     const now = currentPrice(a);
     if (t.price != null && t.price !== now) {
-      const jump = now ? Math.abs(t.price - now) / now : 0;
-      if (auto && t.floor == null) note += " Not changed: set your lowest price first.";
-      else if (auto && jump > MAX_AUTO_MOVE && opts.apply == null) {
-        note += ` Not changed: a ${Math.round(jump * 100)}% jump needs you to press Use.`;
-        suggested++;
+      if (auto && t.floor == null) {
+        note += " Not changed: add the cost price (or a lowest price) first.";
+        blocked++;
       } else if (auto) {
         const r = await applyAccountPrice(productId, a.account_id, t.price, t.note).catch((e) => ({ changed: false, pushed: false, error: e instanceof Error ? e.message : String(e) }));
         note += ` Changed £${now?.toFixed(2) ?? "-"} → £${t.price.toFixed(2)}${r.pushed ? " and sent to the live listing" : ""}.${r.error ? ` Problem: ${r.error}` : ""}`;
@@ -476,7 +519,7 @@ export async function runRule(productId: number, opts: { apply?: boolean; market
       )
       .run(productId, a.account_id, t.price, note.slice(0, 500));
   }
-  const summary = [changed ? `${changed} account price(s) changed.` : null, suggested ? `${suggested} suggested change(s) waiting.` : null, !changed && !suggested ? "Every account's price is right." : null, ...notes].filter(Boolean).join(" ");
+  const summary = [changed ? `${changed} account price(s) changed.` : null, suggested ? `${suggested} suggested change(s) waiting.` : null, blocked ? `${blocked} account(s) wait for a cost price.` : null, !changed && !suggested && !blocked ? "Every account's price is right." : null, ...notes].filter(Boolean).join(" ");
   db().prepare(`UPDATE price_rules SET last_run = datetime('now'), last_note = ? WHERE product_id = ?`).run(summary.slice(0, 500), productId);
   return { changed, suggested, note: summary };
 }
@@ -486,7 +529,7 @@ export function waitingSuggestions(): number {
   return (db()
     .prepare(
       `SELECT COUNT(DISTINCT ra.product_id) AS n FROM price_rule_accounts ra JOIN price_rules r ON r.product_id = ra.product_id
-       WHERE ra.enabled = 1 AND ra.target IS NOT NULL AND (ra.note LIKE '%Suggested £%' OR ra.note LIKE '%needs you to press Use%')`,
+       WHERE r.mode != 'off' AND ra.enabled = 1 AND (ra.note LIKE '%Suggested £%' OR ra.note LIKE '%Not changed%')`,
     )
     .get() as { n: number }).n;
 }
@@ -496,8 +539,9 @@ export async function competitorTick() {
   if (busy) return;
   busy = true;
   try {
+    watchEverything();
     const due = db()
-      .prepare(`SELECT product_id FROM price_rules WHERE last_run IS NULL OR last_run <= datetime('now', '-' || every_hours || ' hours') ORDER BY last_run IS NOT NULL, last_run LIMIT 3`)
+      .prepare(`SELECT product_id FROM price_rules WHERE mode != 'off' AND (last_run IS NULL OR last_run <= datetime('now', '-' || every_hours || ' hours')) ORDER BY last_run IS NOT NULL, last_run LIMIT 3`)
       .all() as { product_id: number }[];
     for (const d of due) await runRule(d.product_id).catch((e) => console.error("[competitors]", e));
   } finally {

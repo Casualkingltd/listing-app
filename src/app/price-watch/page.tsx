@@ -1,10 +1,10 @@
 import { PageTabs, WATCH_TABS } from "@/components/PageTabs";
 import { db } from "@/lib/db";
-import { currentPrice, listWatched, MAX_AUTO_MOVE, priceLog, targetFor } from "@/lib/competitors";
+import { currentPrice, listWatched, priceLog, repriceSettings, targetFor } from "@/lib/competitors";
 import { MARKETPLACES, marketplaceLabel } from "@/lib/channels";
 import {
   addCompetitorsAction, checkNowAction, competitorMarketplaceAction, manualPriceAction, removeCompetitorAction, resetAccountPriceAction,
-  saveAccountRuleAction, saveRuleAction, unwatchSkuAction, useAccountPriceAction, watchSkuAction,
+  saveAccountRuleAction, saveRuleAction, turnOnAction, unwatchSkuAction, useAccountPriceAction, watchSkuAction,
 } from "@/app/competitor-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -21,6 +21,7 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
   const current = watched.find((w) => String(w.product_id) === sp.sku) ?? null;
   const skus = db().prepare(`SELECT sku FROM products WHERE status != 'generating' ORDER BY sku LIMIT 3000`).all() as { sku: string }[];
   const log = current ? priceLog(current.product_id) : [];
+  const rs = repriceSettings();
   const channels = current ? [...new Set(current.accounts.map((a) => a.channel))] : [];
   const anyMove = current?.accounts.some((a) => {
     const t = targetFor(current, a);
@@ -31,7 +32,7 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
       <PageTabs items={WATCH_TABS} current="/price-watch" />
       <div className="spread">
         <h1>Price Watch</h1>
-        <span className="hint">Each selling account gets its own price from the competitors on that marketplace, never below your lowest price.</span>
+        <span className="hint">Always on: every account gets its own price, £{rs.beatBy.toFixed(2)} under the cheapest competitor on that marketplace, never below £{rs.minProfit.toFixed(2)} profit after every cost.</span>
       </div>
       {sp.msg && <p className={sp.bad ? "warn" : "ok"}>{sp.msg}</p>}
 
@@ -52,9 +53,9 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
               {watched.map((w) => (
                 <tr key={w.product_id} className={current?.product_id === w.product_id ? "selected" : ""}>
                   <td><a href={`/price-watch?sku=${w.product_id}#rule`}><strong>{w.sku}</strong></a><div className="hint">{w.title}</div></td>
-                  <td>{w.floor_price == null ? <span className="badge error">Not set</span> : gbp(w.floor_price)}</td>
+                  <td>{w.floor_price != null ? gbp(w.floor_price) : w.cost_price == null && w.accounts.every((a) => a.profit_floor == null) ? <span className="badge error">Add cost price</span> : <span className="hint">£{rs.minProfit.toFixed(2)} profit</span>}</td>
                   <td><AccountPriceChips w={w} /></td>
-                  <td><span className={`badge ${w.mode === "auto" ? "approved" : ""}`}>{w.mode === "auto" ? "Auto" : "Suggest"}</span></td>
+                  <td><span className={`badge ${w.mode === "auto" ? "approved" : w.mode === "off" ? "error" : ""}`}>{w.mode === "auto" ? "Auto" : w.mode === "off" ? "Off" : "Suggest"}</span></td>
                   <td className="hint">{w.last_run ? `${w.last_run} UTC` : "Not yet"}</td>
                 </tr>
               ))}
@@ -71,10 +72,10 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
               <input type="hidden" name="id" value={current.product_id} />
               <h3 style={{ margin: 0 }}>Price rule (every account)</h3>
               <div className="grid2">
-                <label className="required">
+                <label>
                   Lowest price you will go to (£)
-                  <input name="floor" inputMode="decimal" defaultValue={current.floor_price ?? ""} placeholder={current.cost_price ? `cost is £${current.cost_price.toFixed(2)}` : "e.g. 14.99"} />
-                  <span className="hint">No account ever goes below this. An account can have its own below.</span>
+                  <input name="floor" inputMode="decimal" defaultValue={current.floor_price ?? ""} placeholder={`blank: £${rs.minProfit.toFixed(2)} profit`} />
+                  <span className="hint">Blank: each account goes down to the price that still leaves £{rs.minProfit.toFixed(2)} profit after cost, fees, VAT, postage and packaging (shown per account below).</span>
                 </label>
                 <label>
                   Highest price (£)
@@ -115,11 +116,13 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
                   <option value="suggest">Suggest the new price; I press Use</option>
                   <option value="auto">Change my price on each account automatically</option>
                 </select>
-                <span className="hint">Automatic changes never go below the lowest price, and a jump of more than {Math.round(MAX_AUTO_MOVE * 100)}% in one go waits for you to press Use.</span>
+                <span className="hint">Automatic changes never go below the lowest price.</span>
               </label>
               <div className="row">
                 <SubmitButton pending="Saving...">Save rule</SubmitButton>
-                <ConfirmButton className="danger-outline" formAction={unwatchSkuAction} message={`Stop watching ${current.sku}? Its competitor links are removed and every account goes back to its normal price.`}>Stop watching</ConfirmButton>
+                {current.mode === "off"
+                  ? <SubmitButton className="secondary" formAction={turnOnAction} pending="...">Turn price check on</SubmitButton>
+                  : <ConfirmButton className="danger-outline" formAction={unwatchSkuAction} message={`Turn the price check off for ${current.sku}? Every account goes back to its normal price.`}>Turn off for this SKU</ConfirmButton>}
               </div>
             </form>
 
@@ -166,7 +169,7 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
                               <input type="hidden" name="id" value={current.product_id} />
                               <input type="hidden" name="account" value={a.account_id} />
                               <label className="row" style={{ flexDirection: "row", fontWeight: 400, gap: 4 }} title="Include this account in the price check"><input type="checkbox" name="enabled" defaultChecked={!!a.enabled} style={{ width: "auto" }} />on</label>
-                              <input name="floor" inputMode="decimal" defaultValue={a.floor_price ?? ""} placeholder={current.floor_price != null ? current.floor_price.toFixed(2) : "lowest"} style={{ width: 72 }} />
+                              <input name="floor" inputMode="decimal" defaultValue={a.floor_price ?? ""} placeholder={current.floor_price != null ? current.floor_price.toFixed(2) : a.profit_floor != null ? a.profit_floor.toFixed(2) : "lowest"} title={a.profit_floor != null ? `£${a.profit_floor.toFixed(2)} leaves £${rs.minProfit.toFixed(2)} profit on this account` : "Add a cost price for the profit floor"} style={{ width: 72 }} />
                               <input name="ceiling" inputMode="decimal" defaultValue={a.ceiling_price ?? ""} placeholder={current.ceiling_price != null ? current.ceiling_price.toFixed(2) : "highest"} style={{ width: 72 }} />
                               <button className="secondary" style={{ padding: "4px 10px" }}>Save</button>
                             </form>

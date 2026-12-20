@@ -48,6 +48,9 @@ export const SETTING_KEYS = [
   "stock_min", // lowest level when it follows sales speed (default 5)
   "stock_max", // highest level (default 50)
   "stock_alert_email", // "1": email stock alerts to the business email
+  // Price check
+  "reprice_min_profit", // lowest profit (£) after every cost that the price check goes down to (default 2)
+  "reprice_beat_by", // £ under the cheapest competitor (default 0.05)
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 

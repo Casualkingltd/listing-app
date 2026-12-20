@@ -229,9 +229,15 @@ export function targetPriceFor(productId: number, account: { id: number; channel
   const o = getTargetOverrides(productId, account.id) as { target_pct?: string; target_gbp?: string };
   const pct = o.target_pct ? Number(o.target_pct) : null;
   const gbp = o.target_gbp ? Number(o.target_gbp) : null;
-  if ((pct == null && gbp == null) || sku.cost_price == null) return null;
+  if (pct == null && gbp == null) return null;
+  return priceForProfit(account, sku, pct != null ? { pct } : { gbp });
+}
+
+/** The price on one account that leaves this profit after cost, fees, VAT, postage and packaging. Null without a cost price. */
+export function priceForProfit(account: { id: number; channel: string }, sku: { cost_price: number | null; weight_g: number | null; package?: string | null; ship_cost?: number | null }, target: { pct?: number | null; gbp?: number | null }): number | null {
+  if (sku.cost_price == null) return null;
   const postage = postageCosts();
   const w = sku.weight_g ?? (Number(getSettings().default_weight_g) || 100);
   const post = sku.ship_cost ?? postage[bandFor(w, packageCm(sku.package), postage).key];
-  return priceForTarget(pct != null ? { pct } : { gbp }, feesFor(account), sku.cost_price, post + postage.packaging_cost);
+  return priceForTarget(target, feesFor(account), sku.cost_price, post + postage.packaging_cost);
 }

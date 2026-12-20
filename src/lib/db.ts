@@ -652,6 +652,8 @@ const MIGRATIONS: string[] = [
      changed_at TEXT,
      PRIMARY KEY (product_id, account_id)
    );`,
+  // Price check is always on and automatic, 5p under the cheapest competitor (Arif, 20 Dec).
+  `UPDATE price_rules SET mode = 'auto', beat_by = 0.05, beat_unit = 'gbp';`,
 ];
 
 function migrate(db: Database.Database) {
