@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { setChannelMainAction } from "@/app/product-actions";
+import { useEffect, useState, useTransition } from "react";
+import { setChannelMainAction, setChannelOrderAction } from "@/app/product-actions";
 
 type Row = { key: string; label: string; images: string[] };
 
@@ -29,6 +29,13 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
   const [over, setOver] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
   const [pending, start] = useTransition();
+  // A photo being dragged along its channel's row, and the row's order while it moves.
+  const [drag, setDrag] = useState<{ row: string; img: string; list: string[]; from: string[] } | null>(null);
+  // Orders just dragged, shown until the saved page comes back.
+  const [local, setLocal] = useState<Record<string, string[]>>({});
+  const [lastOrder, setLastOrder] = useState<{ row: string; order: string[] } | null>(null);
+  const rowsSig = JSON.stringify(rows.map((r) => r.images));
+  useEffect(() => setLocal({}), [rowsSig]);
 
   const save = (next: Record<string, string>, note: string) => {
     setMains(next);
@@ -45,6 +52,29 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
     });
   };
 
+  const saveOrder = (keys: string[], order: string[], note: string) => {
+    start(async () => {
+      try {
+        await setChannelOrderAction(productId, keys, order);
+        setStatus(note);
+      } catch {
+        setStatus("Could not save. Please try again.");
+      }
+    });
+  };
+
+  const finishDrag = () => {
+    if (!drag) return;
+    const { row, list, from } = drag;
+    setDrag(null);
+    if (list.join("|") === from.join("|")) return;
+    const order = [mainOf(row), ...list].filter(Boolean) as string[];
+    const label = rows.find((r) => r.key === row)?.label ?? row;
+    setLocal((l) => ({ ...l, [row]: list }));
+    setLastOrder({ row, order });
+    saveOrder([row], order, `Photo order saved on ${label}.`);
+  };
+
   const mainOf = (key: string) => {
     const own = rows.find((r) => r.key === key)?.images ?? images;
     return mains[key] && own.includes(mains[key]) ? mains[key] : own[0];
@@ -54,7 +84,7 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
   const dropProps = (target: string) => ({
     onDragOver: (e: React.DragEvent) => {
       e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
+      e.dataTransfer.dropEffect = drag ? "move" : "copy";
       if (over !== target) setOver(target);
     },
     onDragLeave: () => setOver((o) => (o === target ? null : o)),
@@ -91,19 +121,37 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
     );
   };
 
-  const thumb = (rowKey: string, img: string) => (
+  const thumb = (rowKey: string, img: string, list: string[]) => (
     <a
       key={img}
       href={`/files/${rowKey}/${img}`}
       target="_blank"
       download={`${sku}-${rowKey}-${images.indexOf(img) + 1}.jpg`}
       draggable
+      className={`photo-thumb${drag?.row === rowKey && drag.img === img ? " dragging" : ""}`}
       onDragStart={(e) => {
         e.dataTransfer.setData("application/x-listflow-photo", img);
         e.dataTransfer.setData("text/plain", img);
-        e.dataTransfer.effectAllowed = "copy";
+        e.dataTransfer.effectAllowed = "copyMove";
+        setDrag({ row: rowKey, img, list, from: list });
       }}
-      title={`Photo ${images.indexOf(img) + 1}: drag onto a Main image box, or click to download`}
+      onDragOver={(e) => {
+        if (!drag || drag.row !== rowKey) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        if (drag.img === img) return;
+        // Moving over a photo puts the dragged one in its place; the others shift along.
+        const next = drag.list.filter((i) => i !== drag.img);
+        const at = drag.list.indexOf(img);
+        next.splice(at, 0, drag.img);
+        if (next.join("|") !== drag.list.join("|")) setDrag({ ...drag, list: next });
+      }}
+      onDrop={(e) => {
+        // The order is saved when the drag ends, just below.
+        if (drag && drag.row === rowKey) e.preventDefault();
+      }}
+      onDragEnd={finishDrag}
+      title={`Photo ${images.indexOf(img) + 1}: drag left or right to change the order, drag onto a Main image box, or click to download`}
     >
       <img src={`/files/${rowKey}/${img}?m=${mode}`} alt="" loading="lazy" draggable={false} style={{ width: 80, height: 80, objectFit: "contain", background: "#fff", cursor: "grab" }} />
     </a>
@@ -115,20 +163,40 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
         {box("*", allSame ? mainOf(rows[0]?.key) : undefined, true)}
         <div className="stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
           <strong>Main image for every channel</strong>
-          <span className="hint">Drag any photo from above onto this box to use it as the first photo everywhere. To use a different one on one channel, drag it onto that channel&apos;s box below.</span>
+          <span className="hint">Drag any photo from above onto this box to use it as the first photo everywhere. To use a different one on one channel, drag it onto that channel&apos;s box below. Drag photos left or right in a row to change their order on that channel.</span>
           <span className={status.startsWith("Could not") || status.startsWith("Drag") ? "error" : "ok"} style={{ minHeight: 20 }}>
             {pending ? "Saving..." : status}
+            {!pending && lastOrder && status.startsWith("Photo order saved on") && rows.length > 1 && (
+              <button
+                type="button"
+                className="secondary"
+                style={{ marginLeft: 10, padding: "2px 10px" }}
+                onClick={() => {
+                  const { order, row } = lastOrder;
+                  setLastOrder(null);
+                  setLocal(Object.fromEntries(rows.filter((r) => r.key !== row).map((r) => {
+                    const m = mainOf(r.key);
+                    const known = new Set(order);
+                    const queue = order.filter((i) => r.images.includes(i));
+                    return [r.key, r.images.map((i) => (known.has(i) ? queue.shift()! : i)).filter((i) => i !== m)];
+                  })));
+                  saveOrder(rows.map((r) => r.key), order, "This photo order is now used on every channel.");
+                }}
+              >
+                Use this order on every channel
+              </button>
+            )}
           </span>
         </div>
       </div>
       {rows.map((r) => {
         const main = mainOf(r.key);
-        const rest = r.images.filter((i) => i !== main);
+        const rest = drag?.row === r.key ? drag.list : (local[r.key] ?? r.images.filter((i) => i !== main));
         return (
           <div key={r.key} className="row" style={{ alignItems: "flex-start", gap: 10, marginBottom: 8 }}>
             <span style={{ width: 120, fontWeight: 600, paddingTop: 4 }}>{r.label}</span>
             {box(r.key, main)}
-            <div className="photos">{rest.map((img) => thumb(r.key, img))}</div>
+            <div className="photos">{rest.map((img) => thumb(r.key, img, rest))}</div>
           </div>
         );
       })}

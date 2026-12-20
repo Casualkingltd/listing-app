@@ -44,6 +44,21 @@ export async function setChannelMainAction(f: FormData) {
 
 const PHOTO_NAME = /^[\w.-]+\.(jpe?g|png|webp)$/i;
 
+/** Saves the photo order dragged on one channel, or on several at once (Use this order on every channel). */
+export async function setChannelOrderAction(id: number, keys: string[], order: string[]) {
+  await requireUser();
+  const row = db().prepare(`SELECT channel_order FROM products WHERE id = ?`).get(id) as { channel_order: string | null } | undefined;
+  if (!row) return;
+  let map: Record<string, string[]> = {};
+  try {
+    map = row.channel_order ? JSON.parse(row.channel_order) : {};
+  } catch {}
+  const clean = [...new Set((Array.isArray(order) ? order : []).filter((x) => typeof x === "string" && PHOTO_NAME.test(x)))];
+  for (const k of Array.isArray(keys) ? keys : []) if (typeof k === "string" && /^[\w-]+$/.test(k)) map[k] = clean;
+  db().prepare(`UPDATE products SET channel_order = ? WHERE id = ?`).run(JSON.stringify(map), id);
+  revalidatePath(`/products/${id}`);
+}
+
 /** Saves each colour's photos, in order (Photos tab → Variation photos). A colour left out goes back to its default photos. */
 export async function setColourPhotosAction(id: number, map: ColourPhotos) {
   await requireUser();

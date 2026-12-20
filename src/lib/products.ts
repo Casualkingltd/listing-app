@@ -88,14 +88,24 @@ export function getTargets(productId: number): Record<number, Target> {
   return Object.fromEntries(rows.map((r) => [r.account_id, r]));
 }
 
-/** Photos in the order a channel should get them: that channel's chosen main photo first. */
-export function imagesForChannel(p: { images: string[]; channel_main: string | null; channel_only?: string | null }, listingKey: string): string[] {
+/** Photos in the order a channel should get them: the order dragged on that channel, with its chosen main photo first. */
+export function imagesForChannel(p: { images: string[]; channel_main: string | null; channel_only?: string | null; channel_order?: string | null }, listingKey: string): string[] {
   // Photos made for one channel only are left out everywhere else.
   let only: Record<string, string> = {};
   try {
     only = p.channel_only ? JSON.parse(p.channel_only) : {};
   } catch {}
-  const images = p.images.filter((i) => !only[i] || only[i] === listingKey);
+  let images = p.images.filter((i) => !only[i] || only[i] === listingKey);
+  let order: string[] = [];
+  try {
+    order = (p.channel_order ? (JSON.parse(p.channel_order) as Record<string, string[]>)[listingKey] : null) ?? [];
+  } catch {}
+  if (Array.isArray(order) && order.length) {
+    // Photos in the saved order fill the places those photos take, in that order; photos added since keep their own place.
+    const known = new Set(order);
+    const queue = order.filter((i) => images.includes(i));
+    images = images.map((i) => (known.has(i) ? queue.shift()! : i));
+  }
   const main = p.channel_main ? (JSON.parse(p.channel_main) as Record<string, string>)[listingKey] : null;
   if (!main || !images.includes(main)) return images;
   return [main, ...images.filter((i) => i !== main)];

@@ -755,3 +755,7 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .step-bar ol button.on .n { background: var(--accent); color: #fff; }
 .step-bar .step-all { font-size: 13px; color: var(--muted); }
 .step-nav { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+
+/* Photos for each channel: drag a photo left or right to change the order */
+.photo-thumb { display: inline-block; border-radius: 8px; transition: opacity 0.1s; }
+.photo-thumb.dragging { opacity: 0.35; outline: 2px dashed var(--accent, #2563eb); outline-offset: 2px; }
