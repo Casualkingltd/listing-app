@@ -4,7 +4,7 @@ import { db, type Account } from "../db";
 import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
 import { channelImage } from "../imagePresets";
-import { accountSku, applyPrice, bufferedQty, getAccountSettings, isFba, listingForAccount } from "../accountSettings";
+import { accountSku, applyPrice, bufferedQty, getAccountSettings, getTargetOverrides, isFba, listingForAccount } from "../accountSettings";
 import { listVariants, stockSignature } from "../variants";
 import { listedQty } from "../stockControl";
 import { ensureTitleVariants } from "../titleVariants";
@@ -79,6 +79,9 @@ export async function publishTarget(productId: number, accountId: number): Promi
   // Each account of the same marketplace gets its own wording of the title (Settings → Listing defaults).
   await ensureTitleVariants(p.id, listingKeyFor(a.channel));
   const applied = listingForAccount({ accountId: a.id, accountChannel: a.channel, productId: p.id, sellPrice: p.sell_price, masterBrand: p.master?.brand ?? null, listing: l.parsed });
+  // A target profit (% or £) is worked out now from today's cost, fees and postage, as Price and profit shows it.
+  const targetNow = targetPriceFor(p.id, a, { cost_price: p.cost_price, weight_g: p.weight_g, package: p.package, ship_cost: p.ship_cost });
+  if (targetNow != null) (applied.extra as Record<string, unknown>).Price = targetNow;
   const base = appUrl();
   const kids = listVariants(p.id);
   if (kids.length && a.channel === "etsy") throw new Error("This product has variations. Direct publishing of variations works for eBay, Amazon and TikTok now; for Etsy use Export for the moment.");
@@ -105,6 +108,9 @@ export async function publishTarget(productId: number, accountId: number): Promi
     const g = colourGallery(c, colourMap, channelImgs, skuPhotos).photos.filter((n) => !only[n] || only[n] === channelKey);
     return g.length ? g : channelImgs;
   };
+  // A fixed £ price typed for this product on this account (Price and profit, "Price £") goes to every variation too.
+  const over = getTargetOverrides(p.id, a.id) as { price?: string; target_pct?: string; target_gbp?: string };
+  const fixedPrice = over.price && !over.target_pct && !over.target_gbp && Number(over.price) > 0 ? Number(over.price) : null;
   const input: PublishInput = {
     accountId: a.id,
     productId: p.id,
@@ -124,7 +130,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
     channelFields: productChannelFields(p.channel_fields),
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
-      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
+      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? fixedPrice ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
       imageUrl: galleryOf(k)[0] ? urlOf(galleryOf(k)[0]) : null,
       imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),

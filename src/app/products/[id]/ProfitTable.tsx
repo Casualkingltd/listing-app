@@ -56,6 +56,12 @@ export function ProfitTable({ productId, rows, action }: { productId: number; ro
   const set = (id: number, x: Partial<{ mode: Mode; v: string }>) => setSt((s) => ({ ...s, [id]: { ...s[id], ...x } }));
   const applyAll = () => setSt((s) => Object.fromEntries(rows.map((r) => [r.id, r.ticked ? { ...all } : s[r.id]])));
 
+  // Tell the channel previews below each ticked account's price as it is typed.
+  const priceKey = JSON.stringify(rows.filter((r) => r.ticked).map((r) => [r.id, priceOf(r, st[r.id].mode, st[r.id].v, base)]));
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("lf:account-prices", { detail: Object.fromEntries(JSON.parse(priceKey) as [number, number | null][]) }));
+  }, [priceKey]);
+
   return (
     <form action={action} className="stack">
       <input type="hidden" name="product_id" value={productId} />

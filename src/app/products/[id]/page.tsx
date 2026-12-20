@@ -100,6 +100,10 @@ export default async function ProductPage({
   const aiSku = m?.sku_words ? uniqueSku(withCode(code, m.sku_words), p.id) : null;
   const listingKeys = Object.keys(listings);
   const approvedCount = listingKeys.filter((k) => listings[k].status === "approved").length;
+  // Each ticked account's price, as it will be listed, for the channel previews.
+  const profitRows = productProfit(p);
+  const accountPrices: Record<string, { id: number; name: string; price: number | null }[]> = {};
+  for (const r of profitRows.filter((r) => targets[r.account.id])) (accountPrices[listingKeyFor(r.account.channel)] ??= []).push({ id: r.account.id, name: r.account.name, price: r.price });
   const accountsFor: Record<string, string[]> = {};
   for (const a of accounts.filter((a) => targets[a.id])) (accountsFor[listingKeyFor(a.channel)] ??= []).push(a.name);
   const photoKeys = new Set<string>(PHOTO_CHANNELS.map((c) => c.key));
@@ -324,7 +328,7 @@ export default async function ProductPage({
         <ProfitTable
           productId={p.id}
           action={saveProductPricesAction}
-          rows={productProfit(p).map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, mode: r.mode, target: r.target, ticked: !!targets[r.account.id], calc: r.calc, rule: markupRule(r.account.id) }))}
+          rows={profitRows.map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, mode: r.mode, target: r.target, ticked: !!targets[r.account.id], calc: r.calc, rule: markupRule(r.account.id) }))}
         />
         <p className="hint" style={{ margin: 0 }}>For each ticked account, set the price by the account markup, a price in £, or a target profit in % or £. Profit and margin update as you type, and Save prices keeps it for this product on that account. Variations with their own cost get their own price from a target profit. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>
@@ -334,7 +338,7 @@ export default async function ProductPage({
           <h2 style={{ marginTop: 0 }}>Check every channel</h2>
           {skumsg && !bad && /approved/.test(skumsg) && <p className="ok">{skumsg}</p>}
           <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit one. Approve and publish below approves them all at once.</p>
-          <ListingPreview channels={channelsList} listings={listings} images={previewImages} price={p.sell_price} sku={p.sku} accountsFor={accountsFor} />
+          <ListingPreview channels={channelsList} listings={listings} images={previewImages} price={p.sell_price} sku={p.sku} accountsFor={accountsFor} accountPrices={accountPrices} />
         </div>
       )}
 
