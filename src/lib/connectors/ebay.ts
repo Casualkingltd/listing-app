@@ -1053,14 +1053,14 @@ export type MarketPrices = { count: number; low: number; middle: number; high: n
  * What similar new items sell for on eBay UK now (item price plus postage), from eBay's Browse search:
  * the cheapest quarter, the middle and the dearest quarter, ignoring the far ends. Null when too few are found.
  */
-export async function ebayMarketPrices(accountId: number, query: string): Promise<MarketPrices | null> {
-  type Summary = { title?: string; price?: { value?: string; currency?: string }; shippingOptions?: { shippingCost?: { value?: string } }[]; itemWebUrl?: string };
+export async function ebayMarketPrices(accountId: number, query: string, excludeItemIds: string[] = []): Promise<MarketPrices | null> {
+  type Summary = { legacyItemId?: string; title?: string; price?: { value?: string; currency?: string }; shippingOptions?: { shippingCost?: { value?: string } }[]; itemWebUrl?: string };
   const q = query.replace(/[^\p{L}\p{N}\s'&-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
   if (!q) return null;
   const filter = encodeURIComponent("buyingOptions:{FIXED_PRICE},conditions:{NEW},itemLocationCountry:GB,priceCurrency:GBP");
   const r = await call<{ itemSummaries?: Summary[] }>(accountId, `/buy/browse/v1/item_summary/search?q=${encodeURIComponent(q)}&filter=${filter}&limit=60`);
   const items = (r.itemSummaries ?? [])
-    .filter((i) => i.price?.currency === "GBP" && Number(i.price.value) > 0)
+    .filter((i) => i.price?.currency === "GBP" && Number(i.price.value) > 0 && !excludeItemIds.includes(String(i.legacyItemId ?? "")))
     .map((i) => ({ title: String(i.title ?? ""), price: Math.round((Number(i.price!.value) + (Number(i.shippingOptions?.[0]?.shippingCost?.value) || 0)) * 100) / 100, url: String(i.itemWebUrl ?? "") }));
   if (items.length < 4) return null;
   const sorted = [...items].sort((a, b) => a.price - b.price);

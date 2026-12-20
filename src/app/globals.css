@@ -805,3 +805,15 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .profit-table td.ai-price { min-width: 170px; }
 .profit-table button.small, .ai-price button.small { padding: 2px 10px; font-size: 12px; }
 .ai-price-bar { align-items: center; flex-wrap: wrap; gap: 8px; }
+
+/* Price check: one chip per selling account (price now, and the suggested move) */
+.rp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rp-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; background: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-chip .rp-acc { color: var(--muted); }
+.rp-chip.is-down { border-color: #fecdca; background: #fef3f2; }
+.rp-chip.is-up { border-color: #abefc6; background: #ecfdf3; }
+.rp-move { font-weight: 600; }
+.rp-chip.is-down .rp-move { color: var(--bad); }
+.rp-chip.is-up .rp-move { color: var(--ok); }
+.rp-ok { color: var(--ok); }
+.rp-floor { font-size: 11px; font-weight: 600; color: #b54708; background: #fffaeb; border: 1px solid #fedf89; border-radius: 99px; padding: 0 6px; }

@@ -4,6 +4,11 @@ import { currentUser } from "@/lib/users";
 import { marketplaceLabel } from "@/lib/channels";
 import { ChannelMark } from "@/components/Brand";
 import { listAccounts } from "@/lib/products";
+import { db } from "@/lib/db";
+import { currentPrice, listWatched, targetFor, waitingSuggestions } from "@/lib/competitors";
+import { quickFloorAction, quickWatchAction, useAccountPriceAction } from "@/app/competitor-actions";
+import { AccountPriceChips } from "@/components/AccountPriceChips";
+import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -26,8 +31,11 @@ function Stat({ href, value, label, note, tone }: { href: string; value: string 
   );
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ pw?: string }> }) {
-  const { pw } = await searchParams;
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ pw?: string; pc?: string; pcbad?: string }> }) {
+  const { pw, pc, pcbad } = await searchParams;
+  const watched = listWatched();
+  const priceWaiting = waitingSuggestions();
+  const skus = db().prepare(`SELECT sku FROM products WHERE status != 'generating' ORDER BY sku LIMIT 3000`).all() as { sku: string }[];
   const user = await currentUser();
   const d = dashboard(14);
   const max = Math.max(1, ...d.series.map((s) => s.sales));
@@ -41,6 +49,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     d.po.toSend > 0 && { href: "/purchasing", text: `${plural(d.po.toSend, "purchase order")} ready to send`, tone: "warn" },
     d.po.toPay > 0 && { href: "/purchasing", text: `${plural(d.po.toPay, "website order")} to pay`, tone: "warn" },
     d.stock.lowCount > 0 && { href: "/stock", text: `${plural(d.stock.lowCount, "SKU")} at 2 or fewer`, tone: "warn" },
+    priceWaiting > 0 && { href: "/#price-check", text: `${plural(priceWaiting, "product")} with a new suggested price`, tone: "warn" },
     d.listings.drafts > 0 && { href: "/products", text: `${plural(d.listings.drafts, "product")} waiting for approval`, tone: "warn" },
   ].filter(Boolean) as { href: string; text: string; tone: string }[];
 
@@ -143,6 +152,68 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 ))}
               </tbody>
             </table>
+          )}
+        </section>
+
+        <section className="card dash-wide" id="price-check">
+          <div className="spread" style={{ alignItems: "baseline" }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Price check</h2>
+              <span className="muted" style={{ fontSize: 13 }}>Give a SKU your lowest price. The AI keeps checking competitors and moves the price on each account up or down, never below it.</span>
+            </div>
+            <Link href="/price-watch">Price watch</Link>
+          </div>
+          {pc && <p className={pcbad ? "warn" : "ok"} style={{ margin: "10px 0 0" }}>{pc}</p>}
+          <form action={quickWatchAction} className="row" style={{ marginTop: 12, alignItems: "flex-end" }}>
+            <label style={{ flex: 2, minWidth: 200 }}>
+              SKU
+              <input name="sku" list="pc-skus" placeholder="Type or pick a SKU" required />
+              <datalist id="pc-skus">{skus.map((s) => <option key={s.sku} value={s.sku} />)}</datalist>
+            </label>
+            <label style={{ flex: 1, minWidth: 140 }}>
+              Lowest price (£)
+              <input name="floor" inputMode="decimal" placeholder="e.g. 12.99" required />
+            </label>
+            <SubmitButton pending="Starting...">Start price check</SubmitButton>
+          </form>
+          {watched.length > 0 && (
+            <div className="table-scroll">
+              <table className="dash-table">
+                <thead><tr><th>SKU</th><th>Lowest</th><th>Each account: price now → suggested</th><th>Mode</th><th></th></tr></thead>
+                <tbody>
+                  {watched.map((w) => {
+                    const moves = w.accounts.some((a) => {
+                      const t = targetFor(w, a);
+                      return a.enabled && t.price != null && t.price !== currentPrice(a);
+                    });
+                    return (
+                      <tr key={w.product_id}>
+                        <td><Link href={`/price-watch?sku=${w.product_id}#rule`}><strong>{w.sku}</strong></Link><div className="muted" style={{ fontSize: 13 }}>{w.title}</div></td>
+                        <td>
+                          <form action={quickFloorAction} className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+                            <input type="hidden" name="id" value={w.product_id} />
+                            <input name="floor" inputMode="decimal" defaultValue={w.floor_price ?? ""} placeholder="set" style={{ width: 72 }} aria-label={`Lowest price for ${w.sku}`} />
+                            <button className="secondary" style={{ padding: "4px 8px" }}>Save</button>
+                          </form>
+                        </td>
+                        <td><AccountPriceChips w={w} /><div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{w.last_run ? `Checked ${w.last_run} UTC` : "First check running..."}</div></td>
+                        <td><span className={`badge ${w.mode === "auto" ? "approved" : ""}`} title={w.mode === "auto" ? "Prices change by themselves" : "You press Use to change prices"}>{w.mode === "auto" ? "Auto" : "Suggest"}</span></td>
+                        <td>
+                          {moves && (
+                            <form action={useAccountPriceAction}>
+                              <input type="hidden" name="id" value={w.product_id} />
+                              <input type="hidden" name="account" value="all" />
+                              <input type="hidden" name="back" value="home" />
+                              <SubmitButton pending="Changing...">Use suggested</SubmitButton>
+                            </form>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
 
