@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
+import { priceResearchAction, type PriceResult } from "@/app/suggest-actions";
+import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
 
-export type SummaryAccount = { id: number; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
+export type SummaryAccount = { id: number; channel: string; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
 
 const num = (v: FormDataEntryValue | null) => {
   const n = Number(String(v ?? "").replace(/[£,\s]/g, ""));
@@ -10,7 +12,8 @@ const num = (v: FormDataEntryValue | null) => {
 };
 const grams = (v: number | null, unit: string) => (v == null ? null : v * (unit === "kg" ? 1000 : unit === "lb" ? 453.592 : unit === "oz" ? 28.3495 : 1));
 
-type Target = { pct: string; gbp: string; last: "pct" | "gbp" };
+// A channel's price comes from a target margin (% or £) or, once accepted, from the AI's suggested price.
+type Target = { pct: string; gbp: string; price?: string; last: "pct" | "gbp" | "price" };
 const TKEY = "lf.targets";
 // Saved targets from this browser, tidied so an old or broken entry can never stop the page.
 const tidy = (raw: unknown): Record<number, Target> => {
@@ -19,7 +22,7 @@ const tidy = (raw: unknown): Record<number, Target> => {
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
-    out[Number(k)] = { pct: typeof o.pct === "string" ? o.pct : "", gbp: typeof o.gbp === "string" ? o.gbp : "", last: o.last === "gbp" ? "gbp" : "pct" };
+    out[Number(k)] = { pct: typeof o.pct === "string" ? o.pct : "", gbp: typeof o.gbp === "string" ? o.gbp : "", price: typeof o.price === "string" ? o.price : "", last: o.last === "gbp" ? "gbp" : o.last === "price" ? "price" : "pct" };
   }
   return out;
 };
@@ -99,6 +102,8 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
     const t = tidy({ 1: targets[a.id] ?? empty })[1] ?? empty;
     const tp = t.pct.trim() === "" ? null : Number(t.pct);
     const tg = t.gbp.trim() === "" ? null : Number(t.gbp);
+    const tpr = Number(t.price);
+    if (t.last === "price") return { t, want: Number.isFinite(tpr) && tpr > 0 ? tpr : null, hasTarget: true };
     const want =
       v.cost == null ? null : t.last === "pct" && tp != null && Number.isFinite(tp) ? priceFor({ pct: tp }, a, v.cost, post, pack) : t.last === "gbp" && tg != null && Number.isFinite(tg) ? priceFor({ gbp: tg }, a, v.cost, post, pack) : null;
     return { t, want, hasTarget: (t.last === "pct" ? tp : tg) != null };
@@ -128,8 +133,48 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   const saved: Record<number, { price: number; pct?: string; gbp?: string }> = {};
   for (const a of accounts) {
     const { t, want } = wantFor(a);
-    if (want != null) saved[a.id] = { price: want, ...(t.last === "pct" ? { pct: t.pct } : { gbp: t.gbp }) };
+    if (want != null) saved[a.id] = { price: want, ...(t.last === "pct" ? { pct: t.pct } : t.last === "gbp" ? { gbp: t.gbp } : {}) };
   }
+  // AI suggested prices: one per marketplace, after looking up what similar items sell for there.
+  const [ai, setAi] = useState<{ busy: boolean; res: PriceResult | null }>({ busy: false, res: null });
+  const aiPrices = ai.res?.ok ? ai.res.prices : {};
+  const findPrices = async () => {
+    const form = document.querySelector("form.add-product") as HTMLFormElement | null;
+    if (!form) return;
+    const all = new FormData(form);
+    const fd = new FormData();
+    const files = all.getAll("photos").filter((x): x is File => typeof x !== "string" && x.size > 0 && x.type.startsWith("image/"));
+    for (const x of files.slice(0, 6)) fd.append("img", x);
+    const g = (k: string) => String(all.get(k) ?? "").trim();
+    fd.set("room_photos", g("room_photos"));
+    fd.set("url", g("source_url"));
+    fd.set("typed", ["notes", "b_features", "b_material"].map(g).filter(Boolean).join("\n"));
+    fd.set("product", g("ai_product"));
+    fd.set("search_words", g("ai_search_words"));
+    fd.set("target", g("b_target"));
+    fd.set("cost", g("b_cost"));
+    setAi({ busy: true, res: null });
+    try {
+      setAi({ busy: false, res: await priceResearchAction(fd) });
+    } catch (e) {
+      if (isStaleAppError(e) && reloadForUpdate()) return;
+      setAi({ busy: false, res: { ok: false, error: "Could not reach ListFlow. Try again." } });
+    }
+  };
+  const aiFor = (a: SummaryAccount) => aiPrices[a.channel];
+  const useAi = (list: SummaryAccount[]) => {
+    const next: Record<number, Target> = { ...targets };
+    for (const a of list) {
+      const p = aiFor(a);
+      if (p) next[a.id] = { pct: "", gbp: "", price: p.price.toFixed(2), last: "price" };
+    }
+    setTargets(next);
+    try {
+      localStorage.setItem(TKEY, JSON.stringify(next));
+    } catch {}
+  };
+  const withAi = accounts.filter((a) => aiFor(a));
+
   return (
     <div className="stack">
       <input type="hidden" name="target_prices" value={JSON.stringify(saved)} />
@@ -137,12 +182,23 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
       <div className="hint">
         Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
       </div>
+      <div className="row ai-price-bar">
+        <button type="button" className="secondary" onClick={findPrices} disabled={ai.busy}>{ai.busy ? "Looking up prices on each marketplace... about a minute" : ai.res?.ok ? "Look up the AI prices again" : "Find AI suggested prices"}</button>
+        {withAi.length > 0 && <button type="button" onClick={() => useAi(withAi)}>Use the AI price on every channel</button>}
+        <span className="hint">
+          {ai.res && !ai.res.ok
+            ? <span className="error">{ai.res.error}</span>
+            : ai.res?.ok
+              ? `What similar new items sell for now on each marketplace, for "${ai.res.product}". Press Use on a channel to take its price; you can still change it.`
+              : "The AI looks up what similar items sell for on each marketplace you sell on, and suggests a price for each. Nothing changes until you press Use."}
+        </span>
+      </div>
       <div className="table-scroll">
         <table className="profit-table">
-          <thead><tr><th>Account</th><th>Price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th></tr></thead>
+          <thead><tr><th>Account</th><th>Price</th><th>AI suggested price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th></tr></thead>
           <tbody>
             <tr className="tgt-all">
-              <td colSpan={8}><strong>All channels</strong> <span className="hint">Type a target here to set it and the prices for every channel. You can still change any channel below.</span></td>
+              <td colSpan={9}><strong>All channels</strong> <span className="hint">Type a target here to set it and the prices for every channel. You can still change any channel below.</span></td>
               <td><input className="tgt" inputMode="decimal" aria-label="Target margin % for all channels" value={all.last === "pct" ? all.pct : ""} placeholder="%" onChange={(e) => setAll({ pct: e.target.value, gbp: "", last: "pct" })} /></td>
               <td><input className="tgt" inputMode="decimal" aria-label="Target margin £ for all channels" value={all.last === "gbp" ? all.gbp : ""} placeholder="£" onChange={(e) => setAll({ pct: "", gbp: e.target.value, last: "gbp" })} /></td>
             </tr>
@@ -161,7 +217,28 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
                   <td>{a.label}</td>
                   <td>
                     {price == null ? "-" : <strong>£{price.toFixed(2)}</strong>}
-                    {hasTarget && (v.cost == null ? <div className="hint">add the cost</div> : want == null ? <div className="hint error">target too high</div> : <div className="hint">from target</div>)}
+                    {t.last === "price" && want != null
+                      ? <div className="hint">AI price <button type="button" className="linklike" onClick={() => setT(a.id, { pct: "", gbp: "", last: "pct" })}>undo</button></div>
+                      : hasTarget && (v.cost == null ? <div className="hint">add the cost</div> : want == null ? <div className="hint error">target too high</div> : <div className="hint">from target</div>)}
+                  </td>
+                  <td className="ai-price">
+                    {(() => {
+                      const s = aiFor(a);
+                      if (!s) return <span className="hint">{ai.busy ? "..." : "-"}</span>;
+                      const at = calcProfit({ price: s.price, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
+                      const inUse = t.last === "price" && Number(t.price) === s.price;
+                      return (
+                        <>
+                          <strong>£{s.price.toFixed(2)}</strong>{" "}
+                          {inUse ? <span className="badge approved">In use</span> : <button type="button" className="secondary small" onClick={() => useAi([a])}>Use</button>}
+                          <div className="hint" title={[s.why, ...s.sources].join("\n")}>
+                            {s.low != null && s.high != null ? `Sells for £${s.low.toFixed(2)}-£${s.high.toFixed(2)}. ` : ""}
+                            {at.profit != null ? <span className={at.profit < 0 ? "error" : ""}>Profit £{at.profit.toFixed(2)}{at.margin != null ? ` (${at.margin}%)` : ""}</span> : "Add the cost for profit"}
+                          </div>
+                          {s.sources[0] && <div className="hint"><a href={s.sources[0]} target="_blank" rel="noreferrer">Where it was found</a></div>}
+                        </>
+                      );
+                    })()}
                   </td>
                   <td>{l ? `£${l.fees.toFixed(2)}` : "-"}</td>
                   <td>{l?.vat ? `£${l.vat.toFixed(2)}` : "-"}</td>

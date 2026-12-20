@@ -62,6 +62,9 @@ export function AiSuggest({ form }: { form: string }) {
   const m = res?.ok ? res.market : null;
   return (
     <div className="ai-suggest stack">
+      {/* What the AI says the product is, for the AI suggested prices in Price and profit. */}
+      <input type="hidden" name="ai_product" value={s?.product_name ?? ""} />
+      <input type="hidden" name="ai_search_words" value={s?.search_words ?? ""} />
       <div className="row">
         <button type="button" onClick={run} disabled={busy}>{busy ? "Looking at the photos..." : "Let the AI pick these"}</button>
         <span className="hint">From the photos and link in box 1: picks the category and AI prompt, who it is for, the key features, and finds what similar items sell for.</span>

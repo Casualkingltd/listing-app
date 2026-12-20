@@ -10,6 +10,8 @@ import { listProductCategories } from "@/lib/categories";
 import { listCategories } from "@/lib/prompts";
 import { suggestProduct, type Suggestion } from "@/lib/suggest";
 import { ebayMarketPrices, type MarketPrices } from "@/lib/connectors/ebay";
+import { researchPrices, type ChannelPrice } from "@/lib/priceResearch";
+import { marketplaceLabel } from "@/lib/channels";
 
 export type SuggestResult =
   | { ok: true; s: Suggestion; market: MarketPrices | null; marketNote: string }
@@ -71,4 +73,39 @@ export async function suggestAction(f: FormData): Promise<SuggestResult> {
     }
   }
   return { ok: true, s, market, marketNote };
+}
+
+export type PriceResult = { ok: true; prices: Record<string, ChannelPrice>; product: string } | { ok: false; error: string };
+
+/**
+ * Add product → Price and profit: a suggested selling price for each marketplace the seller lists on,
+ * after looking up what similar items sell for there. The product is read from the photos and link
+ * when "Let the AI pick these" has not named it yet.
+ */
+export async function priceResearchAction(f: FormData): Promise<PriceResult> {
+  await requireUser();
+  let product = String(f.get("product") ?? "").trim();
+  let search = String(f.get("search_words") ?? "").trim();
+  let target = String(f.get("target") ?? "").trim();
+  if (!product) {
+    const r = await suggestAction(f);
+    if (!r.ok) return r;
+    product = r.s.product_name;
+    search = r.s.search_words;
+    target ||= r.s.target;
+  }
+  const cost = Number(f.get("cost"));
+  const accounts = db().prepare(`SELECT DISTINCT channel FROM accounts WHERE active = 1`).all() as { channel: string }[];
+  const channels = accounts.map((a) => ({ key: a.channel, label: marketplaceLabel(a.channel) }));
+  if (!channels.length) return { ok: false, error: "Connect a selling account first." };
+  let ebay: MarketPrices | null = null;
+  const ebayAcc = db().prepare(`SELECT id FROM accounts WHERE channel = 'ebay' AND active = 1 ORDER BY id LIMIT 1`).get() as { id: number } | undefined;
+  if (ebayAcc) ebay = await ebayMarketPrices(ebayAcc.id, search || product).catch(() => null);
+  try {
+    const prices = await researchPrices({ product, target, cost: Number.isFinite(cost) && cost > 0 ? cost : null, channels, ebay });
+    if (!Object.keys(prices).length) return { ok: false, error: "The AI found no prices this time. Try again." };
+    return { ok: true, prices, product };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }
