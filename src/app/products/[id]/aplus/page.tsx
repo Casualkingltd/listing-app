@@ -5,7 +5,8 @@ import { accountOptions } from "@/lib/pickers";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AplusSaveBar } from "@/components/AplusSaveBar";
 import { ProductNav } from "@/components/ProductNav";
-import { productTabTodo } from "@/lib/productTabs";
+import { listAplus } from "@/lib/aplus/store";
+import { aplusNextStep, productTabTodo } from "@/lib/productTabs";
 import { TAB_LABEL, TAB_ORDER } from "@/lib/tabOrder";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from "@/lib/aplus/store";
@@ -205,6 +206,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
   const b = doc.brand;
   const todo = unfinished(doc);
   const tabTodo = productTabTodo(p.id);
+  const allRows = listAplus(p.id);
   const waitMins = Math.max(minutesUntilCheck(row.amazon), minutesUntilCheck(row.brand_amazon));
 
   return (
@@ -228,7 +230,16 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
       {amazonAccounts.length > 1 && (
         <div className="ap-accounts">
           {amazonAccounts.map((a) => (
-            <Link key={a.id} href={`/products/${p.id}/aplus?account=${a.id}`} className={`button ${a.id === account.id ? "" : "secondary"}`}>{a.name}{targets[a.id] ? "" : " (not ticked)"}</Link>
+            (() => {
+              const next = aplusNextStep(allRows.find((r) => r.account_id === a.id), !!targets[a.id]);
+              return (
+                <Link key={a.id} href={`/products/${p.id}/aplus?account=${a.id}`} title={next.text} className={`button ${a.id === account.id ? "" : "secondary"} ap-acc-${next.level}`}>
+                  {next.level === "todo" && <span className="ptab-dot" aria-hidden />}
+                  {a.name}{targets[a.id] ? "" : " (not ticked)"}
+                  {next.level !== "off" && <span className="ap-acc-why">{next.short}</span>}
+                </Link>
+              );
+            })()
           ))}
         </div>
       )}

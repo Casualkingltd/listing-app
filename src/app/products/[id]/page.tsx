@@ -30,7 +30,7 @@ import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProductTabs } from "./ProductTabs";
 import { ProfitTable } from "./ProfitTable";
 import { saveProductPricesAction } from "@/app/profit-actions";
-import { productTabTodo } from "@/lib/productTabs";
+import { aplusNextStep, productTabTodo } from "@/lib/productTabs";
 import { TAB_LABEL, TAB_ORDER } from "@/lib/tabOrder";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
@@ -549,17 +549,19 @@ export default async function ProductPage({
         </div>
         <p className="hint" style={{ margin: 0 }}>Designed banners under &quot;Product description&quot; and a &quot;From the brand&quot; Brand Story: the AI writes them, ListFlow draws them from your photos and sends them to Amazon for approval.</p>
         <table>
-          <thead><tr><th>Account</th><th>A+ banners</th><th>Brand Story</th><th></th></tr></thead>
+          <thead><tr><th>Account</th><th>A+ banners</th><th>Brand Story</th><th>Next step</th><th></th></tr></thead>
           <tbody>
             {amazonAccounts.map((a) => {
               const r = aplusRows.find((x) => x.account_id === a.id);
               const st = (s?: string | null, key?: string | null) => (!key ? (r?.doc.modules.some((m) => m.image) ? "Drawn, not sent" : "Not made yet") : s === "APPROVED" ? "Approved" : s === "REJECTED" ? "Rejected" : s === "SUBMITTED" ? "Waiting for review" : s || "Saved");
+              const next = aplusNextStep(r, !!targets[a.id]);
               return (
-                <tr key={a.id}>
-                  <td>{a.name}</td>
+                <tr key={a.id} className={`step-${next.level}`}>
+                  <td>{next.level === "todo" && <span className="ptab-dot" aria-hidden /> } {a.name}</td>
                   <td>{st(r?.amazon.status, r?.amazon.key)}</td>
                   <td>{r?.doc.brand.on ? st(r?.brand_amazon.status, r?.brand_amazon.key) : "Off"}</td>
-                  <td><Link href={`/products/${p.id}/aplus?account=${a.id}`}>Open</Link></td>
+                  <td>{next.text}</td>
+                  <td><Link className={next.level === "todo" ? "button" : ""} href={`/products/${p.id}/aplus?account=${a.id}`}>{next.level === "todo" ? "Do it" : "Open"}</Link></td>
                 </tr>
               );
             })}
