@@ -795,3 +795,7 @@ button.save-dirty:hover { background: #e08e00; border-color: #e08e00; }
 button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: var(--line); color: var(--muted); box-shadow: none; cursor: default; opacity: 1; }
 .follows-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #fff4d6; color: #8a5a00; font-size: 11px; font-weight: 600; }
 .reprice { background: #fff8e6; border: 1px solid #f5c26b; border-radius: 10px; padding: 10px 12px; justify-content: space-between; }
+.fix-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fix-note .button { white-space: nowrap; }
+.fix-target:target, .card:target { outline: 3px solid #e59a12; outline-offset: 4px; border-radius: 8px; animation: fix-flash 1.2s ease-in-out 3; scroll-margin-top: 90px; }
+@keyframes fix-flash { 50% { outline-color: transparent; } }

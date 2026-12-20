@@ -11,6 +11,7 @@ import {
 } from "../connectors/amazonAplus";
 import { applyCopy, writeAplusCopy } from "./ai";
 import { makePictures, PicturesError } from "./design";
+import { withFix } from "./fix";
 import { blankDoc, emptyAmazon, MODULE_KEYS, type AmazonSide, type AplusDoc, type Module } from "./types";
 
 export type AplusRow = {
@@ -255,8 +256,11 @@ export async function sendToAmazon(productId: number, accountId: number, asins: 
     const found = await findAsins(productId, accountId);
     asins = found.asins;
     if (!asins.length) {
-      const skus = found.missing.slice(0, 4).join(", ");
-      throw new Error(`Amazon has no ASIN for ${skus || "this product's SKUs"} on this account. Type the ASINs in the box (you can find them in Seller Central under Manage All Inventory) and press Send again.`);
+      const skus = found.missing.slice(0, 3).join(", ") + (found.missing.length > 3 ? ` and ${found.missing.length - 3} more` : "");
+      const t = db().prepare(`SELECT status FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(productId, accountId) as { status: string } | undefined;
+      if (t?.status !== "listed")
+        throw new Error(withFix("listing", "Publish it first", `This product is not listed on ${a.name} yet, so Amazon has no ASIN to put the A+ content on. Publish it to ${a.name} on the Listing & publish tab. Once Amazon shows it as live (from a few minutes to a few hours), come back and press Send again.`));
+      throw new Error(withFix("#asins", "Type the ASINs", `Amazon has not given an ASIN yet for ${skus} on ${a.name}. Either Amazon is still processing the listing (wait a little and press Send again), or it is listed there under other SKUs. If you know the ASINs (Seller Central → Manage All Inventory), type them in the ASINs box and press Send.`));
     }
     saveAplusRow(productId, accountId, { amazon: { ...getAplus(productId, accountId).amazon, asins } });
   }
@@ -266,7 +270,7 @@ export async function sendToAmazon(productId: number, accountId: number, asins: 
   const row = getAplus(productId, accountId);
   const mods = row.doc.modules.filter((m) => m.on);
   if (!mods.length) throw new Error("Switch on at least one banner.");
-  if (mods.some((m) => !m.image)) throw new Error("Some banners have no picture yet. Press Save and redraw first.");
+  if (mods.some((m) => !m.image)) throw new Error(withFix(`#m-${mods.find((m) => !m.image)!.key}`, "Show me", "Some banners have no picture yet. Press Save all changes at the bottom first."));
   if (mods.length > 7) throw new Error("Amazon takes at most 7 banners.");
   const locale = localeOf(accountId);
 
@@ -281,8 +285,8 @@ export async function sendToAmazon(productId: number, accountId: number, asins: 
 
   const b = row.doc.brand;
   if (b.on) {
-    if (!b.images.desktop || !b.images.mobile || !b.images.better) throw new Error("The Brand Story has no pictures yet. Press Save and redraw first.");
-    if (!b.images.logo) throw new Error("Upload your brand logo for the Brand Story (or switch the Brand Story off). The A+ banners were sent.");
+    if (!b.images.desktop || !b.images.mobile || !b.images.better) throw new Error(withFix("#brand", "Show me", "The Brand Story has no pictures yet. Press Save all changes at the bottom first."));
+    if (!b.images.logo) throw new Error(withFix("#brand", "Add the logo", "The A+ banners were sent, but the Brand Story needs your brand logo. Upload it in the Brand Story card (or switch the Brand Story off), press Save all changes, then Send again."));
     const pics = [b.images.desktop, b.images.mobile, b.images.logo, b.images.better];
     const qa = b.qa.filter((x) => x.q.trim() && x.a.trim());
     const brand_amazon = await sendOne(accountId, row.brand_amazon, asins, (up) => ({
