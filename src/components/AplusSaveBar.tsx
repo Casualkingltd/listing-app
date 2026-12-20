@@ -1,0 +1,71 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { useFormStatus } from "react-dom";
+
+/** The bar that stays at the bottom of the A+ editor: one button saves every banner and the Brand Story,
+ *  and the text says plainly whether everything is saved, still being made, or has unsaved edits. */
+export function AplusSaveBar({ busy, gemini, error }: { busy: boolean; gemini: boolean; error: string | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [dirty, setDirty] = useState(false);
+  const [justDone, setJustDone] = useState(false);
+  const wasBusy = useRef(busy);
+  const s = useFormStatus();
+
+  useEffect(() => {
+    const form = ref.current?.closest("form");
+    if (!form) return;
+    const mark = () => setDirty(true);
+    const clear = () => setDirty(false);
+    form.addEventListener("input", mark);
+    form.addEventListener("change", mark);
+    form.addEventListener("submit", clear);
+    return () => {
+      form.removeEventListener("input", mark);
+      form.removeEventListener("change", mark);
+      form.removeEventListener("submit", clear);
+    };
+  }, []);
+
+  // Warn before leaving the page with edits that are not saved.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (wasBusy.current && !busy) setJustDone(true);
+    if (busy) setJustDone(false);
+    wasBusy.current = busy;
+  }, [busy]);
+
+  let state: "saving" | "dirty" | "error" | "done";
+  let text: string;
+  if (s.pending) {
+    state = "saving";
+    text = "Saving...";
+  } else if (dirty) {
+    state = "dirty";
+    text = "You have changes that are not saved yet. Press Save all changes before sending to Amazon.";
+  } else if (busy) {
+    state = "saving";
+    text = gemini ? "Saved. Gemini is remaking the banners you changed (about a minute each). Wait for the next message before sending." : "Saved. Drawing the pictures...";
+  } else if (error) {
+    state = "error";
+    text = "The last step did not finish (see the message at the top of the page).";
+  } else {
+    state = "done";
+    text = justDone ? "Done: everything is saved and the banners are ready. You can send to Amazon now." : "Everything is saved. You can send to Amazon.";
+  }
+
+  return (
+    <div ref={ref} className={`ap-savebar ap-savebar-${state}`} role="status" aria-live="polite">
+      <span>{text}</span>
+      <div className="spread" style={{ justifyContent: "flex-end", gap: 8 }}>
+        {state === "done" && <a className="button secondary" href="#amazon">Go to Send</a>}
+        <button type="submit" disabled={s.pending}>{s.pending ? "Saving..." : "Save all changes"}</button>
+      </div>
+    </div>
+  );
+}

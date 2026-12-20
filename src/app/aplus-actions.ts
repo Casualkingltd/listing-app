@@ -100,7 +100,7 @@ export async function aplusSaveAction(f: FormData) {
   if (engineOf(doc) === "gemini") {
     // Gemini takes up to a minute a picture: it runs in the background and only changed banners are remade.
     inBackground(productId, accountId, () => redraw(productId, accountId, doc));
-    redirect(page(productId, accountId, { msg: "Saved. Gemini is remaking the banners you changed." }, str(f, "back_to") ? `#${str(f, "back_to")}` : ""));
+    redirect(page(productId, accountId, { msg: "Saved. Gemini is remaking the banners you changed: the bar at the bottom says when they are ready." }, str(f, "back_to") ? `#${str(f, "back_to")}` : ""));
   }
   try {
     await redraw(productId, accountId, doc);
@@ -175,6 +175,7 @@ export async function aplusSendAction(f: FormData) {
   const { productId, accountId } = ids(f);
   const asins = [...new Set(str(f, "asins").toUpperCase().split(/[\s,;]+/).filter(Boolean))];
   const row = getAplus(productId, accountId);
+  if (row.busy) redirect(page(productId, accountId, { err: "The banners are still being saved. Wait for \"Everything is saved\", then press Send." }, "#amazon"));
   saveAplusRow(productId, accountId, { amazon: { ...row.amazon, asins } });
   inBackground(productId, accountId, () => sendToAmazon(productId, accountId, asins));
   redirect(page(productId, accountId, {}, "#amazon"));
