@@ -6,6 +6,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { AplusSaveBar } from "@/components/AplusSaveBar";
 import { ProductNav } from "@/components/ProductNav";
 import { productTabTodo } from "@/lib/productTabs";
+import { TAB_LABEL, TAB_ORDER } from "@/lib/tabOrder";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from "@/lib/aplus/store";
 import { imageAiReady } from "@/lib/aplus/imageAi";
@@ -215,9 +216,11 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
       </div>
       <ProductNav
         items={[
-          ...([["listing", "Listing"], ["details", "Details & stock"], ["photos", "Photos"], ["variations", "Variations"]] as const).map(([k, label]) => ({ href: `/products/${p.id}#tab-${k}`, label, todo: tabTodo[k] })),
-          { href: `/products/${p.id}/aplus?account=${account.id}`, label: "A+ content", current: true, todo: todo.length ? todo.map((t) => `${t.label}: ${t.why}`).join(" ") : tabTodo.aplus },
-          { href: `/products/${p.id}#tab-profit`, label: "Profit", todo: tabTodo.profit },
+          ...TAB_ORDER.map((k, i) =>
+            k === "aplus"
+              ? { href: `/products/${p.id}/aplus?account=${account.id}`, step: i + 1, label: TAB_LABEL[k], current: true, todo: todo.length ? todo.map((t) => `${t.label}: ${t.why}`).join(" ") : tabTodo.aplus }
+              : { href: `/products/${p.id}#tab-${k}`, step: i + 1, label: TAB_LABEL[k], todo: tabTodo[k] },
+          ),
           { href: "/products", label: "All products" },
         ]}
       />

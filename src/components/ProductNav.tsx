@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-type Item = { href: string; label: string; todo?: string; current?: boolean };
+type Item = { href: string; label: string; todo?: string; current?: boolean; step?: number };
 
 /** The product's tab row on pages outside the product page (the A+ builder): every link goes straight to
  *  that tab. A dot marks a tab that is not complete; the current tab says "not saved" while its form has typed changes. */
@@ -33,6 +33,7 @@ export function ProductNav({ items }: { items: Item[] }) {
             aria-current={t.current ? "page" : undefined}
             title={unsaved ? "Changes not saved yet" : t.todo || undefined}
           >
+            {t.step != null && <span className="ptab-step">{t.step}</span>}
             {t.label}
             {unsaved ? <span className="ptab-flag">not saved</span> : t.todo ? <span className="ptab-dot" aria-label={t.todo} /> : null}
           </Link>

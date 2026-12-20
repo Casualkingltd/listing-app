@@ -787,3 +787,6 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .ptabs .todo { color: #9a5b00; }
 .ptabs .unsaved { color: #b42318; }
 .ptab-flag { background: #fde8e6; color: #b42318; border-radius: 999px; font-size: 11px; padding: 0 7px; line-height: 18px; font-weight: 700; }
+.ptab-step { font-size: 11px; font-weight: 700; width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--line); color: var(--muted); }
+.ptabs button.active .ptab-step { background: var(--accent); color: #fff; }
+.ptabs a.active .ptab-step { background: var(--accent); color: #fff; }

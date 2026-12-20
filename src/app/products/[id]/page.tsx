@@ -29,6 +29,7 @@ import { ChannelFields } from "@/components/ChannelFields";
 import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProductTabs } from "./ProductTabs";
 import { productTabTodo } from "@/lib/productTabs";
+import { TAB_LABEL, TAB_ORDER } from "@/lib/tabOrder";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
@@ -121,8 +122,10 @@ export default async function ProductPage({
         <ProductTabs
           storageKey={`lf.product.${p.id}.tab`}
           links={[{ href: "/products", label: "All products" }]}
+          order={[...TAB_ORDER]}
+          initial={TAB_ORDER.find((k) => tabTodo[k]) ?? "listing"}
           tabs={[
-            { key: "listing", todo: tabTodo.listing, label: "Listing", badge: listingKeys.length ? `${approvedCount}/${listingKeys.length}` : undefined, content: (
+            { key: "listing", todo: tabTodo.listing, label: TAB_LABEL.listing, badge: listingKeys.length ? `${approvedCount}/${listingKeys.length}` : undefined, content: (
               <>
       {isParent && (
         <ol className="steps">
@@ -501,7 +504,7 @@ export default async function ProductPage({
           {variants.length > 0 && (
             <form action={saveVariantsAction} className="stack">
               <input type="hidden" name="id" value={p.id} />
-              <p className="hint" style={{ margin: 0 }}>SKU, EAN, photo, quantity and price are set in <a href="#skus">SKUs, stock and prices</a> on the Listing tab.</p>
+              <p className="hint" style={{ margin: 0 }}>SKU, EAN, photo, quantity and price are set in <a href="#skus">SKUs, stock and prices</a> on the Listing &amp; publish tab.</p>
               <table>
                 <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Cost (£)</th><th>Row</th><th></th></tr></thead>
                 <tbody>
