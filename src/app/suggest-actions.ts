@@ -12,6 +12,7 @@ import { suggestProduct, type Suggestion } from "@/lib/suggest";
 import { ebayMarketPrices, type MarketPrices } from "@/lib/connectors/ebay";
 import { researchPrices, type ChannelPrice } from "@/lib/priceResearch";
 import { marketplaceLabel } from "@/lib/channels";
+import { activeAccounts, feesFor } from "@/lib/profit";
 
 export type SuggestResult =
   | { ok: true; s: Suggestion; market: MarketPrices | null; marketNote: string }
@@ -95,8 +96,11 @@ export async function priceResearchAction(f: FormData): Promise<PriceResult> {
     target ||= r.s.target;
   }
   const cost = Number(f.get("cost"));
-  const accounts = db().prepare(`SELECT DISTINCT channel FROM accounts WHERE active = 1`).all() as { channel: string }[];
-  const channels = accounts.map((a) => ({ key: a.channel, label: marketplaceLabel(a.channel) }));
+  // One suggestion per account: two stores on the same marketplace each get their own price.
+  const channels = activeAccounts().filter((a) => a.active).map((a) => {
+    const fees = feesFor(a);
+    return { key: `a${a.id}`, label: `${marketplaceLabel(a.channel)}: ${a.name}`, marketplace: marketplaceLabel(a.channel), feePct: Math.round(((Number(fees.fee_pct) || 0) + (Number(fees.payment_pct) || 0) + (Number(fees.ads_pct) || 0)) * 10) / 10 };
+  });
   if (!channels.length) return { ok: false, error: "Connect a selling account first." };
   let ebay: MarketPrices | null = null;
   const ebayAcc = db().prepare(`SELECT id FROM accounts WHERE channel = 'ebay' AND active = 1 ORDER BY id LIMIT 1`).get() as { id: number } | undefined;
