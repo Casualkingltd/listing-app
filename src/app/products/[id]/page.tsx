@@ -11,7 +11,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ListingEditor } from "./ListingEditor";
 import { PHOTO_CHANNELS } from "@/lib/imagePresets";
 import { listingChannels, pickerProps, requiredFor, type PromptChoice } from "@/lib/prompts";
-import { listVariants, variantLabel } from "@/lib/variants";
+import { listVariants } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
 import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
 import { categoryPickerProps } from "@/lib/categories";
@@ -20,7 +20,7 @@ import { chartsForPicker, parseChart } from "@/lib/sizeCharts";
 import { roomForPicker } from "@/lib/photoRoom";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { productProfit } from "@/lib/profit";
-import { createVariantsAction, deleteVariantAction, dropDraftAction, keepDraftAction, saveVariantsAction } from "@/app/product-actions";
+import { createVariantsAction, dropDraftAction, keepDraftAction } from "@/app/product-actions";
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
 import { AutoRefresh } from "@/components/AutoRefresh";
@@ -240,7 +240,7 @@ export default async function ProductPage({
         <div className="card stack" id="skus">
           <h2 style={{ marginTop: 0 }}>SKUs, stock and prices</h2>
           {skumsg && bad && <p className="warn">{skumsg}</p>}
-          {skumsg && !bad && skuOk && <p className="ok">{skumsg}</p>}
+          {skumsg && !bad && <p className="ok">{skumsg}</p>}
           <p className="hint" style={{ margin: 0 }}>
             {code ? <>SKUs start with <strong>{code}-</strong>, the shop code of {supplierName ?? "this supplier"}. </> : <>No supplier picked, so there is no shop code. </>}
             
@@ -252,11 +252,12 @@ export default async function ProductPage({
             approved
             hasVariants={variants.length > 0}
             main={{ id: p.id, sku: p.sku, ean: p.ean ?? "" }}
-            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(v.stock_qty), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options, weight: v.weight_g != null ? String(v.weight_g) : "" }))}
+            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(v.stock_qty), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options, weight: v.weight_g != null ? String(v.weight_g) : "", supplier_sku: v.supplier_sku ?? "", cost: v.cost_price != null ? String(v.cost_price) : "", row: v.stock_location ?? "" }))}
             optionNames={[...new Set(variants.flatMap((v) => Object.keys(v.options)))]}
             images={p.images}
             aiSku={aiSku}
             eanDefault={settings.ean_default || "Does not apply"}
+            mainCost={p.cost_price != null ? String(p.cost_price) : ""}
           />
           <form action={saveStockRowAction} className="row stock-control-row">
             <input type="hidden" name="id" value={p.id} />
@@ -276,6 +277,20 @@ export default async function ProductPage({
               Supplier out of stock: channels show your number, nothing is ordered. <Link href={`/stock?q=${encodeURIComponent(p.sku)}`}>Each SKU on the Stock page</Link>
             </span>
           </form>
+          <details id="variations">
+            <summary className="hint" style={{ cursor: "pointer" }}>{variants.length ? "Add more sizes, colours or other options" : "Sold in sizes, colours or other options? Add them"}</summary>
+            <form action={createVariantsAction} className="stack" style={{ marginTop: 8 }}>
+              <input type="hidden" name="id" value={p.id} />
+              <p className="hint" style={{ margin: 0 }}>{variants.length ? "Existing variations are kept; one is made for each new combination." : "One variation is made for each combination."}</p>
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="grid2">
+                  <label>Option {i}<input name={`opt_name_${i}`} placeholder={i === 1 ? "e.g. Size" : i === 2 ? "e.g. Colour" : "optional"} /></label>
+                  <label>Values<input name={`opt_values_${i}`} placeholder={i === 1 ? "e.g. S, M, L, XL" : i === 2 ? "e.g. Black, Grey" : ""} /></label>
+                </div>
+              ))}
+              <div><SubmitButton className="secondary" pending="Adding...">Add variations</SubmitButton></div>
+            </form>
+          </details>
         </div>
       )}
 
@@ -298,7 +313,7 @@ export default async function ProductPage({
       {isParent && (
         <div className="card stack" id="preview">
           <h2 style={{ marginTop: 0 }}>Check every channel</h2>
-          {skumsg && !bad && <p className="ok">{skumsg}</p>}
+          {skumsg && !bad && /approved/.test(skumsg) && <p className="ok">{skumsg}</p>}
           <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit one. Approve and publish below approves them all at once.</p>
           <ListingPreview channels={channelsList} listings={listings} images={previewImages} price={p.sell_price} sku={p.sku} accountsFor={accountsFor} />
         </div>
@@ -423,7 +438,7 @@ export default async function ProductPage({
       )}
 
       <details className="card stack more-details" id="more">
-        <summary><strong>More</strong> <span className="hint">Product details, variations, rewrite with AI, delete</span></summary>
+        <summary><strong>More</strong> <span className="hint">Product details, rewrite with AI, delete</span></summary>
       <form action={updateProduct} className="card stack" id="details">
         <h2 style={{ marginTop: 0 }}>Product details</h2>
         {basics && (
@@ -491,46 +506,6 @@ export default async function ProductPage({
               {m.suggested_price_gbp != null && <p className="muted">AI price idea: £{m.suggested_price_gbp.toFixed(2)}</p>}
             </div>
           </div>
-        </div>
-      )}
-
-      {!p.parent_id && (
-        <div className="card stack" id="variations">
-          <h2 style={{ marginTop: 0 }}>Variations {variants.length > 0 && <span className="muted">({variants.length})</span>}</h2>
-          {msg && !bad && <p className="ok">{msg}</p>}
-          {variants.length > 0 && (
-            <form action={saveVariantsAction} className="stack">
-              <input type="hidden" name="id" value={p.id} />
-              <p className="hint" style={{ margin: 0 }}>SKU, EAN, photo, quantity and price are set in <a href="#skus">SKUs, stock and prices</a> above.</p>
-              <table>
-                <thead><tr><th>Variation</th><th>SKU</th><th>Supplier code</th><th>Cost (£)</th><th>Row</th><th></th></tr></thead>
-                <tbody>
-                  {variants.map((v) => (
-                    <tr key={v.id}>
-                      <td><strong>{variantLabel(v.options)}</strong></td>
-                      <td className="muted">{v.sku}</td>
-                      <td><input name={`supplier_sku_${v.id}`} defaultValue={v.supplier_sku ?? ""} /></td>
-                      <td><input name={`cost_${v.id}`} defaultValue={v.cost_price ?? ""} style={{ width: 80 }} /></td>
-                      <td><input name={`row_${v.id}`} defaultValue={v.stock_location ?? ""} style={{ width: 90 }} /></td>
-                      <td><button formAction={deleteVariantAction} name="variant_id" value={v.id} className="danger-outline" title="Delete this variation">×</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div><SubmitButton className="secondary" pending="Saving...">Save supplier codes and costs</SubmitButton></div>
-            </form>
-          )}
-          <form action={createVariantsAction} className="stack">
-            <input type="hidden" name="id" value={p.id} />
-            <p className="hint">{variants.length ? "Add more options or values. Existing variations are kept." : "Sold in sizes, colours or other options? Add them here and the app makes one variation for each combination."}</p>
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="grid2">
-                <label>Option {i}<input name={`opt_name_${i}`} placeholder={i === 1 ? "e.g. Size" : i === 2 ? "e.g. Colour" : "optional"} /></label>
-                <label>Values<input name={`opt_values_${i}`} placeholder={i === 1 ? "e.g. S, M, L, XL" : i === 2 ? "e.g. Black, Grey" : ""} /></label>
-              </div>
-            ))}
-            <div><SubmitButton className="secondary" pending="Adding...">Add variations</SubmitButton></div>
-          </form>
         </div>
       )}
 

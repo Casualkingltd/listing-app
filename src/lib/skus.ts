@@ -96,7 +96,7 @@ export function approveSkus(productId: number, main: string, variants: Record<nu
 
 // ---------- SKU, EAN, photo, stock and price table ----------
 
-export type SkuRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; /** Variations only: shipping weight in grams. */ weight?: string };
+export type SkuRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; /** Variations only: shipping weight in grams. */ weight?: string; /** Variations only: the supplier's code, cost price and stockroom row. */ supplier_sku?: string; cost?: string; row?: string };
 
 /** True when an EAN is a real barcode rather than "Does not apply" or empty. */
 export const realEan = (e: string | null | undefined) => !!e && /^\d{8,14}$/.test(e.replace(/\s/g, ""));
@@ -131,6 +131,7 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
     if (r.price.trim() && !Number.isFinite(Number(r.price.replace(/[£,]/g, "")))) throw new Error(`Price "${r.price}" for ${sku} is not a number.`);
     if (r.qty.trim() && !/^-?\d+$/.test(r.qty.trim())) throw new Error(`Quantity "${r.qty}" for ${sku} is not a whole number.`);
     if (r.weight?.trim() && !(Number(r.weight.trim()) > 0)) throw new Error(`Weight "${r.weight}" for ${sku} is not a number of grams.`);
+    if (r.cost?.trim() && !Number.isFinite(Number(r.cost.replace(/[£,]/g, "")))) throw new Error(`Cost "${r.cost}" for ${sku} is not a number.`);
   }
   d.transaction(() => {
     for (const id of dels) d.prepare(`DELETE FROM products WHERE id = ? AND parent_id = ?`).run(id, productId);
@@ -146,6 +147,14 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
         r.id,
       );
       if (r.weight?.trim() && r.id !== productId) d.prepare(`UPDATE products SET weight_g = ? WHERE id = ?`).run(Math.round(Number(r.weight.trim())), r.id);
+      // Supplier code, cost and row: empty means the main product's (for code and cost) or none.
+      if (r.id !== productId && r.supplier_sku !== undefined)
+        d.prepare(`UPDATE products SET supplier_sku = ?, cost_price = ?, stock_location = ? WHERE id = ?`).run(
+          r.supplier_sku.trim() || null,
+          r.cost?.trim() ? Math.round(Number(r.cost.replace(/[£,]/g, "")) * 100) / 100 : null,
+          r.row?.trim() || null,
+          r.id,
+        );
       if (r.qty.trim() && Number(r.qty) !== cur.stock_qty) moveStock(r.id, Number(r.qty) - cur.stock_qty, "stock count", null, userId);
     }
     if (approve) d.prepare(`UPDATE products SET sku_ok = 1 WHERE id = ?`).run(productId);
