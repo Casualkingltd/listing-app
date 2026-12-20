@@ -2,7 +2,8 @@ import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishI
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
-import { toAccepted } from "../valueMatch";
+import { matchByRules, toAccepted } from "../valueMatch";
+import { allowedFor } from "./amazonRules";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
 // Amazon Selling Partner API, UK marketplace, as a private (own-use) app.
@@ -237,7 +238,7 @@ async function putItem(accountId: number, sku: string, mk: Market, productType: 
 
 // ---------- Amazon's required details for the product type ----------
 
-type TypeSchema = { themes: string[]; required: string[]; props: Record<string, unknown> };
+type TypeSchema = { themes: string[]; required: string[]; props: Record<string, unknown>; /** The whole schema, with its allOf rules. */ root?: unknown };
 const schemaCache = new Map<string, { at: number; s: TypeSchema }>();
 
 /** The product type's listing schema from Amazon: which details are required, their shape, and the variation themes. Cached for a day. */
@@ -254,7 +255,7 @@ async function typeSchema(accountId: number, mk: Market, productType: string): P
     const link = d.schema?.link?.resource;
     if (link) {
       const schema = await api<{ required?: string[]; properties?: Record<string, { items?: { properties?: { name?: { enum?: string[] } } } }> }>(link);
-      s = { themes: schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [], required: schema.required ?? [], props: schema.properties ?? {} };
+      s = { themes: schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [], required: schema.required ?? [], props: schema.properties ?? {}, root: schema };
     }
   } catch {
     // No schema (or no access to it): Amazon's own replies still name anything missing, and that is filled then.
@@ -515,40 +516,95 @@ export function pickTheme(dims: string[], allowed: string[]): string | null {
 
 type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumNames?: string[] }> } };
 
-/** Sets the size inside every size detail with a list of sizes (apparel_size, footwear_size...) from each variation's Size. */
-async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]) {
+/**
+ * Sets the size inside every size detail with a list of sizes (apparel_size, footwear_size...) from each variation's Size.
+ * Amazon allows only some sizes for each size system, size class, age range and gender (its rules in the schema),
+ * so the size is matched against the list that applies to that child; where the Size is not on it, another
+ * size system or class whose list has it is used. Returns, by SKU, the children whose Size Amazon has no value for.
+ */
+async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]): Promise<Record<string, string>> {
   const { ts, mk, productType } = ctx;
+  const problems: Record<string, string> = {};
   const sizeName = Object.keys(variants[0]?.options ?? {}).find((n) => dimOf(n) === "SIZE");
-  if (!sizeName) return;
+  if (!sizeName) return problems;
   const keys = Object.entries(ts.props)
-    .filter(([k, v]) => k !== "size" && (v as SizeProp).items?.properties?.size?.enum?.length)
+    .filter(([k, v]) => k !== "size" && (v as SizeProp).items?.properties?.size)
     .map(([k]) => k)
     .filter((k) => ts.required.includes(k) || children.some((c) => k in c.attrs));
   for (const key of keys) {
     const props = (ts.props[key] as SizeProp).items!.properties!;
-    const codes = props.size!.enum!;
+    const codes = props.size!.enum ?? [];
     const names = props.size!.enumNames?.length === codes.length ? props.size!.enumNames! : codes;
+    const nameOf = (c: string, extra: Record<string, string>) => extra[c] ?? names[codes.indexOf(c)] ?? c;
     const values = [...new Set(variants.map((v) => v.options[sizeName]).filter(Boolean))];
     // Match against the names Amazon shows ("XX-Large", "5-6 Years") and the codes ("xx_l", "5_6_years").
-    const byName = await toAccepted("amazon", productType, `${key}.size`, values, [...names, ...codes]);
+    const byName = codes.length ? await toAccepted("amazon", productType, `${key}.size`, values, [...names, ...codes]) : {};
     const classes = props.size_class?.enum ?? [];
-    variants.forEach((v, i) => {
+    const systems = props.size_system?.enum ?? [];
+    for (const [i, v] of variants.entries()) {
       const raw = v.options[sizeName];
+      if (!raw) continue;
       const hit = byName[raw];
       const idx = names.indexOf(hit) >= 0 ? names.indexOf(hit) : codes.indexOf(hit);
-      if (idx < 0) return;
       const old = ((children[i].attrs[key] as Record<string, unknown>[] | undefined)?.[0] ?? {}) as Record<string, unknown>;
-      const cls = /year|month|age/i.test(names[idx] + codes[idx]) ? "age" : /^\d+(\.\d+)?$/.test(String(raw).trim()) ? "numeric" : "alpha";
-      const next: Record<string, unknown> = { ...old, size: codes[idx], marketplace_id: mk.id };
+      const label = idx >= 0 ? names[idx] + codes[idx] : raw;
+      const cls = /year|month|age/i.test(label) ? "age" : /^\d+(\.\d+)?$/.test(String(raw).trim()) ? "numeric" : "alpha";
+      const next: Record<string, unknown> = { ...old, marketplace_id: mk.id };
+      delete next.size;
+      delete next.size_to;
       if (classes.includes(cls)) next.size_class = cls;
-      else if (classes.length && !classes.includes(String(old.size_class))) next.size_class = classes[0];
-      if (props.size_system?.enum?.length && !props.size_system.enum.includes(String(old.size_system))) next.size_system = props.size_system.enum.find((x) => /uk|as4/i.test(x)) ?? props.size_system.enum[0];
+      else if (classes.length && !classes.includes(String(next.size_class))) next.size_class = classes[0];
+      if (systems.length && !systems.includes(String(next.size_system))) next.size_system = systems.find((x) => /uk|as4/i.test(x)) ?? systems[0];
       if (props.body_type?.enum?.length && !props.body_type.enum.includes(String(old.body_type))) next.body_type = props.body_type.enum.includes("regular") ? "regular" : props.body_type.enum[0];
       if (props.height_type?.enum?.length && !props.height_type.enum.includes(String(old.height_type))) next.height_type = props.height_type.enum.includes("regular") ? "regular" : props.height_type.enum[0];
-      delete next.size_to;
-      children[i].attrs[key] = [next];
-    });
+
+      // The size system and class as set first, then the others (UK ones first), until one's list has this Size.
+      const sysTry = [...new Set([next.size_system, ...systems.filter((x) => /uk|as4/i.test(x)), ...systems].filter(Boolean))] as (string | undefined)[];
+      const clsTry = [...new Set([next.size_class, cls, ...classes].filter((x) => !classes.length || classes.includes(String(x))))] as (string | undefined)[];
+      if (!sysTry.length) sysTry.push(undefined);
+      if (!clsTry.length) clsTry.push(undefined);
+      const listFor = (sys?: string, c?: string) => {
+        const tryItem = { ...next, ...(sys ? { size_system: sys } : {}), ...(c ? { size_class: c } : {}) };
+        const rule = ts.root ? allowedFor(ts.root, { ...children[i].attrs, [key]: [tryItem] }, key, "size") : null;
+        return { tryItem, allowed: rule?.codes ?? codes, extra: rule?.names ?? {} };
+      };
+      let chosen: Record<string, unknown> | null = null;
+      let first: ReturnType<typeof listFor> | null = null;
+      for (const sys of sysTry) {
+        for (const c of clsTry) {
+          const { tryItem, allowed, extra } = listFor(sys, c);
+          first ??= { tryItem, allowed, extra };
+          if (!allowed.length) continue;
+          let code = idx >= 0 && allowed.includes(codes[idx]) ? codes[idx] : null;
+          if (!code) {
+            const labels = allowed.map((x) => nameOf(x, extra));
+            const m = matchByRules(raw, [...labels, ...allowed], false);
+            if (m) code = allowed.includes(m) ? m : allowed[labels.indexOf(m)];
+          }
+          if (code) {
+            chosen = { ...tryItem, size: code };
+            break;
+          }
+        }
+        if (chosen) break;
+      }
+      // Nothing by rules: the AI picks from the list for the size system and class set first.
+      if (!chosen && first?.allowed.length) {
+        const { tryItem, allowed, extra } = first;
+        const labels = allowed.map((x) => nameOf(x, extra));
+        const got = (await toAccepted("amazon", productType, `${key}.size ${tryItem.size_system ?? ""} ${tryItem.size_class ?? ""}`.trim(), [raw], [...labels, ...allowed]))[raw];
+        const code = allowed.includes(got) ? got : labels.includes(got) ? allowed[labels.indexOf(got)] : null;
+        if (code) chosen = { ...tryItem, size: code };
+      }
+      if (chosen) {
+        children[i].attrs[key] = [chosen];
+      } else if (first?.allowed.length) {
+        const shown = first.allowed.slice(0, 30).map((x) => nameOf(x, first!.extra));
+        problems[v.sku] = `Amazon has no size "${raw}" for this item. Change the Size to one Amazon takes, e.g. ${shown.join(", ")}${first.allowed.length > 30 ? "..." : ""}.`;
+      }
+    }
   }
+  return problems;
 }
 
 async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
@@ -610,7 +666,7 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   await completeItems(ctx, [parent, ...children]);
   // Each child's size details (apparel_size and the like) come from its own Size, never from a guess:
   // two children with the same size and colour are shown by Amazon as one, hiding the others.
-  await setSizeDetails(ctx, variants, children);
+  const sizeProblems = await setSizeDetails(ctx, variants, children);
 
   let parentId = "";
   try {
@@ -620,6 +676,10 @@ async function amazonPublishFamily(p: PublishInput): Promise<PublishResult> {
   }
   const problems: string[] = [];
   for (const c of children) {
+    if (sizeProblems[c.sku]) {
+      problems.push(`${c.sku} (${c.key}): ${sizeProblems[c.sku]}`);
+      continue;
+    }
     try {
       await sendItem(ctx, c);
     } catch (e) {

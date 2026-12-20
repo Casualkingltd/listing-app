@@ -189,10 +189,15 @@ export function parseUkLocation(text: string): { postcode: string; city: string 
   return { postcode, city: parts.pop() || "" };
 }
 
-async function locationKey(accountId: number, extra: Record<string, string | number>): Promise<string> {
-  const r = await call<{ locations?: { merchantLocationKey: string }[] }>(accountId, `/sell/inventory/v1/location?limit=20`);
-  if (r.locations?.length) return r.locations[0].merchantLocationKey;
-  // The account's Item location, else the trading address (Settings → Company details).
+type EbayLocation = {
+  merchantLocationKey: string;
+  merchantLocationStatus?: string;
+  location?: { address?: { postalCode?: string; city?: string; stateOrProvince?: string; country?: string } };
+};
+const flatPostcode = (x?: string) => String(x ?? "").replace(/\s+/g, "").toUpperCase();
+
+/** Where this account's items are sent from: its Item location, else the trading or returns address. */
+function shipFrom(extra: Record<string, string | number>) {
   const s = getSettings();
   const found = [String(extra["Item location"] || ""), s.business_address || "", s.return_address || ""].map(parseUkLocation).find(Boolean);
   if (!found) {
@@ -200,16 +205,61 @@ async function locationKey(accountId: number, extra: Record<string, string | num
       "eBay needs the address your items are sent from. Open Settings → Channels and integration → this eBay account → Default settings → Item location and type the town and postcode (e.g. Birmingham, B10 0AA), or fill in your trading address in Settings → Company address. Then press Publish again.",
     );
   }
-  await call(accountId, `/sell/inventory/v1/location/main`, {
-    method: "POST",
-    json: {
-      location: { address: { postalCode: found.postcode, country: "GB", ...(found.city ? { city: found.city } : {}) } },
-      locationTypes: ["WAREHOUSE"],
-      merchantLocationStatus: "ENABLED",
-      name: "Main",
-    },
-  });
+  return found;
+}
+
+/** ListFlow's own stock location ("main") on this account, made or brought up to date from the ship-from address, and switched on. */
+async function ownLocation(accountId: number, extra: Record<string, string | number>, known?: EbayLocation[]): Promise<string> {
+  const found = shipFrom(extra);
+  const address = { postalCode: found.postcode, country: "GB", ...(found.city ? { city: found.city } : {}) };
+  const list = known ?? (await call<{ locations?: EbayLocation[] }>(accountId, `/sell/inventory/v1/location?limit=100`)).locations ?? [];
+  const main = list.find((l) => l.merchantLocationKey === "main");
+  if (!main) {
+    await call(accountId, `/sell/inventory/v1/location/main`, {
+      method: "POST",
+      json: { location: { address }, locationTypes: ["WAREHOUSE"], merchantLocationStatus: "ENABLED", name: "Main" },
+    });
+    return "main";
+  }
+  const a = main.location?.address ?? {};
+  if (flatPostcode(a.postalCode) !== flatPostcode(address.postalCode) || a.country !== "GB") {
+    await call(accountId, `/sell/inventory/v1/location/main/update_location_details`, { method: "POST", json: { location: { address }, name: "Main" } });
+  }
+  if (main.merchantLocationStatus === "DISABLED") await call(accountId, `/sell/inventory/v1/location/main/enable`, { method: "POST", json: {} });
   return "main";
+}
+
+/**
+ * The stock location for this account's offers. Only a location eBay can use is picked: switched on, with a
+ * country and a postcode (or town and county); the one with the Item location's postcode first. With none,
+ * ListFlow's own location is made from the ship-from address.
+ */
+async function locationKey(accountId: number, extra: Record<string, string | number>): Promise<string> {
+  const r = await call<{ locations?: EbayLocation[] }>(accountId, `/sell/inventory/v1/location?limit=100`);
+  const all = r.locations ?? [];
+  const usable = all.filter((l) => {
+    const a = l.location?.address;
+    return l.merchantLocationStatus !== "DISABLED" && a?.country && (a.postalCode || (a.city && a.stateOrProvince));
+  });
+  const want = parseUkLocation(String(extra["Item location"] || ""));
+  const same = want && usable.find((l) => flatPostcode(l.location?.address?.postalCode) === flatPostcode(want.postcode));
+  if (same) return same.merchantLocationKey;
+  if (usable.length && !want) return usable[0].merchantLocationKey;
+  return ownLocation(accountId, extra, all);
+}
+
+/** eBay's "Location information not found": the offer names a stock location eBay cannot use. */
+const isLocationError = (e: unknown) => e instanceof Error && /location information not found|merchantlocationkey/i.test(e.message);
+
+/** Saves the offer; when eBay cannot use its stock location, ListFlow's own location is set up and the offer saved again with it. */
+async function saveOfferWithLocation(accountId: number, sku: string, offer: Record<string, unknown>, extra: Record<string, string | number>, knownId?: string | null) {
+  try {
+    return { offerId: await saveOffer(accountId, sku, offer, knownId), location: String(offer.merchantLocationKey) };
+  } catch (e) {
+    if (!isLocationError(e)) throw e;
+    const location = await ownLocation(accountId, extra);
+    return { offerId: await saveOffer(accountId, sku, { ...offer, merchantLocationKey: location }, knownId), location };
+  }
 }
 
 export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
@@ -275,7 +325,7 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
     ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
   };
 
-  const offerId = await saveOffer(p.accountId, p.sku, offer, p.offerId);
+  const { offerId } = await saveOfferWithLocation(p.accountId, p.sku, offer, p.extra, p.offerId);
 
   const pub = await call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/${offerId}/publish`, { method: "POST" });
   return { externalId: pub.listingId, offerId, url: `https://www.ebay.co.uk/itm/${pub.listingId}` };
@@ -406,7 +456,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   }));
 
   const pol = await policies(p.accountId);
-  const location = await locationKey(p.accountId, p.extra);
+  let location = await locationKey(p.accountId, p.extra);
   for (const v of variants) {
     const offer = {
       sku: v.sku,
@@ -426,7 +476,9 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
       merchantLocationKey: location,
       ...(p.extra["VAT %"] ? { tax: { vatPercentage: Number(p.extra["VAT %"]), applyTax: true } } : {}),
     };
-    await step(`the offer for ${v.sku}`, () => saveOffer(p.accountId, v.sku, offer));
+    await step(`the offer for ${v.sku}`, async () => {
+      location = (await saveOfferWithLocation(p.accountId, v.sku, offer, p.extra)).location;
+    });
   }
   const pub = await step("publishing", () => call<{ listingId: string }>(p.accountId, `/sell/inventory/v1/offer/publish_by_inventory_item_group`, {
     method: "POST",
