@@ -9,8 +9,10 @@ type Tab = { key: string; label: string; badge?: string | number; content: React
  * The product page's tabs. Every panel stays on the page (only hidden), so links such as
  * #skus, #variations or #where, and the messages after saving, open the right tab by themselves.
  */
-export function ProductTabs({ tabs, storageKey, links = [] }: { tabs: Tab[]; storageKey: string; links?: { href: string; label: string }[] }) {
-  const [active, setActive] = useState(tabs[0].key);
+export function ProductTabs({ tabs: given, storageKey, links = [], order, initial }: { tabs: Tab[]; storageKey: string; links?: { href: string; label: string }[]; order?: string[]; initial?: string }) {
+  // Tabs are shown in workflow order (the steps from adding a product to publishing it).
+  const tabs = order ? [...given].sort((a, b) => rank(order, a.key) - rank(order, b.key)) : given;
+  const [active, setActive] = useState(initial && tabs.some((t) => t.key === initial) ? initial : tabs[0].key);
   const dirty = useDirtyPanels();
   const keys = tabs.map((t) => t.key).join(",");
 
@@ -50,7 +52,7 @@ export function ProductTabs({ tabs, storageKey, links = [] }: { tabs: Tab[]; sto
   return (
     <>
       <div className="ptabs" role="tablist">
-        {tabs.map((t) => (
+        {tabs.map((t, i) => (
           <button
             key={t.key}
             type="button"
@@ -60,6 +62,7 @@ export function ProductTabs({ tabs, storageKey, links = [] }: { tabs: Tab[]; sto
             title={dirty.has(t.key) ? "Changes not saved yet" : t.todo || "Complete"}
             onClick={() => pick(t.key)}
           >
+            <span className="ptab-step">{i + 1}</span>
             {t.label}
             {dirty.has(t.key) ? <span className="ptab-flag">not saved</span> : t.todo ? <span className="ptab-dot" aria-label={t.todo} /> : null}
             {t.badge != null && t.badge !== "" && <span className="ptab-badge">{t.badge}</span>}
@@ -100,3 +103,5 @@ function useDirtyPanels() {
   }, []);
   return dirty;
 }
+
+const rank = (order: string[], k: string) => (order.indexOf(k) < 0 ? order.length : order.indexOf(k));
