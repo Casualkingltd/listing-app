@@ -253,7 +253,10 @@ export function categoryForPublish(id: number | null | undefined, accountId: num
   if (!id) return undefined;
   const line = categoryLine(id);
   if (!line.length) return undefined;
-  const out: { marketplace?: string; storePath?: string[]; shopSectionId?: string } = {};
+  const out: { marketplace?: string; storePath?: string[]; shopSectionId?: string; categoryId?: number; path?: string } = {
+    categoryId: line[line.length - 1].id,
+    path: line.map((c) => c.name).join(" > "),
+  };
   for (const p of [...line].reverse()) {
     const m = getChannelMap(p.id)[channel];
     if (m?.value) {

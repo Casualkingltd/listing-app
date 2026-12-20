@@ -1,4 +1,4 @@
-import { api, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
+import { api, ApiError, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -126,9 +126,95 @@ type Issue = { code: string; message: string; severity: "ERROR" | "WARNING" | "I
 
 type Market = (typeof AMAZON_MARKETS)[number];
 
-/** Amazon's product type for this product (from its ListFlow category, else the AI's suggestion). */
-const productTypeOf = (p: PublishInput) =>
-  String(p.category?.marketplace || p.listing.product_type_suggestion || p.extra.Category || "PRODUCT").toUpperCase().replace(/\s+/g, "_");
+const typeName = (v: unknown) => String(v ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+
+/** Likely Amazon product types for words in the category or title, most fitting first. Each is checked with Amazon before use. */
+const TYPE_HINTS: [RegExp, string[]][] = [
+  [/hi[\s-]?vis|high[\s-]?vis|safety\s*(vest|waistcoat)|reflective\s*(vest|waistcoat)|work\s*vest/i, ["SAFETY_VEST", "VEST", "COAT"]],
+  [/\b(vest|waistcoat|gilet|tank\s*top)s?\b/i, ["VEST", "SHIRT"]],
+  [/hoodie|sweatshirt|jumper|pullover/i, ["SWEATSHIRT"]],
+  [/t-?shirt|\btees?\b|\btops?\b|\bshirts?\b/i, ["SHIRT"]],
+  [/jacket|coat/i, ["COAT"]],
+  [/jeans|trousers|joggers|pants\b|leggings/i, ["PANTS"]],
+  [/shorts/i, ["SHORTS"]],
+  [/tracksuit/i, ["SWEATSHIRT", "PANTS"]],
+  [/dress(es)?\b/i, ["DRESS"]],
+  [/socks?\b/i, ["SOCKS"]],
+  [/underwear|boxers|briefs/i, ["UNDERPANTS"]],
+  [/shoes|trainers|sneakers|boots/i, ["SHOES", "BOOT"]],
+];
+
+/** Amazon's own product types for a title (its recommendations) or for some words. Cached for a day; none when Amazon can't be asked. */
+const typeSearchCache = new Map<string, { at: number; names: string[] }>();
+async function amazonTypeSearch(accountId: number, mk: Market, by: { itemName?: string; keywords?: string }): Promise<string[]> {
+  const q = by.itemName ? `itemName=${encodeURIComponent(by.itemName.slice(0, 200))}` : `keywords=${encodeURIComponent((by.keywords ?? "").split(/[^A-Za-z0-9]+/).filter(Boolean).join(","))}`;
+  if (/=$/.test(q)) return [];
+  const key = `${mk.id}:${q}`;
+  const hit = typeSearchCache.get(key);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.names;
+  let names: string[] = [];
+  try {
+    const r = await call<{ productTypes?: { name: string }[] }>(accountId, `/definitions/2020-09-01/productTypes?marketplaceIds=${mk.id}&${q}`);
+    names = (r.productTypes ?? []).map((t) => t.name).slice(0, 5);
+  } catch {}
+  typeSearchCache.set(key, { at: Date.now(), names });
+  return names;
+}
+
+/**
+ * Amazon's product type for this product, checked with Amazon before anything is sent, so a type Amazon
+ * does not have (the AI's guess "VEST", or a category with no Amazon type set) is never used.
+ * Tried in order: the type set on the product's ListFlow category, the AI's suggestion, Amazon's own
+ * recommendation for the title, likely types for the category's and title's words, then Amazon's search by the
+ * category name. For variations, the first that allows the variation names (Size, Colour) wins.
+ * A type found this way is saved on the category (Categories page) when it had none, so the next product uses it straight away.
+ */
+async function resolveProductType(p: PublishInput, mk: Market, dims?: string[]): Promise<{ productType: string; ts: TypeSchema }> {
+  const title = String(p.listing.title ?? "");
+  const path = p.category?.path ?? "";
+  const words = `${path} ${title}`;
+  const tried = new Map<string, TypeSchema>();
+  let firstValid: { productType: string; ts: TypeSchema } | null = null;
+  const fits = (ts: TypeSchema) => ts.ok && (!dims?.length || (ts.themes.length > 0 && !!pickTheme(dims, ts.themes)));
+  const tryAll = async (names: unknown[]) => {
+    for (const n of names.map(typeName)) {
+      if (!n || n === "PRODUCT" || tried.has(n)) continue;
+      const ts = await typeSchema(p.accountId, mk, n);
+      tried.set(n, ts);
+      if (ts.ok && !firstValid) firstValid = { productType: n, ts };
+      if (fits(ts)) return { productType: n, ts };
+    }
+    return null;
+  };
+  const sources: (() => Promise<unknown[]> | unknown[])[] = [
+    () => [p.category?.marketplace],
+    () => [p.listing.product_type_suggestion, p.extra.Category],
+    () => amazonTypeSearch(p.accountId, mk, { itemName: title }),
+    () => TYPE_HINTS.filter(([re]) => re.test(words)).flatMap(([, t]) => t),
+    () => amazonTypeSearch(p.accountId, mk, { keywords: path.split(">").pop() ?? "" }),
+  ];
+  let found: { productType: string; ts: TypeSchema } | null = null;
+  for (const s of sources) if ((found = await tryAll(await s()))) break;
+  if (found) {
+    // Remember it on the product's category when that category (and the one above it) has no Amazon type yet.
+    if (!p.category?.marketplace && p.category?.categoryId) {
+      try {
+        const { saveChannelMap } = await import("../categories");
+        saveChannelMap(p.category.categoryId, { amazon: { value: found.productType, label: "Found by ListFlow" } });
+      } catch {}
+    }
+    return found;
+  }
+  // A real type that does not allow these variations: used, and the variation check says what to change.
+  if (firstValid) return firstValid;
+  // Amazon did not answer about a type (no access to its definitions): send it, and Amazon's reply says what is wrong.
+  const unknown = [...tried.entries()].find(([, ts]) => !ts.invalid);
+  if (unknown) return { productType: unknown[0], ts: unknown[1] };
+  throw new Error(
+    `ListFlow could not find an Amazon product type for this product${path ? ` (category ${path})` : ""}. Tried: ${[...tried.keys()].join(", ") || "none"}. ` +
+      `Set the Amazon product type for this category on the Categories page (search for it there), then publish again.`,
+  );
+}
 
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -238,7 +324,17 @@ async function putItem(accountId: number, sku: string, mk: Market, productType: 
 
 // ---------- Amazon's required details for the product type ----------
 
-type TypeSchema = { themes: string[]; required: string[]; props: Record<string, unknown>; /** The whole schema, with its allOf rules. */ root?: unknown };
+type TypeSchema = {
+  themes: string[];
+  required: string[];
+  props: Record<string, unknown>;
+  /** The whole schema, with its allOf rules. */
+  root?: unknown;
+  /** Amazon sent the schema: the product type exists on this marketplace. */
+  ok?: boolean;
+  /** Amazon said the product type does not exist (rather than not answering). */
+  invalid?: boolean;
+};
 const schemaCache = new Map<string, { at: number; s: TypeSchema }>();
 
 /** The product type's listing schema from Amazon: which details are required, their shape, and the variation themes. Cached for a day. */
@@ -255,12 +351,15 @@ async function typeSchema(accountId: number, mk: Market, productType: string): P
     const link = d.schema?.link?.resource;
     if (link) {
       const schema = await api<{ required?: string[]; properties?: Record<string, { items?: { properties?: { name?: { enum?: string[] } } } }> }>(link);
-      s = { themes: schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [], required: schema.required ?? [], props: schema.properties ?? {}, root: schema };
+      s = { themes: schema.properties?.variation_theme?.items?.properties?.name?.enum ?? [], required: schema.required ?? [], props: schema.properties ?? {}, root: schema, ok: true };
     }
-  } catch {
+  } catch (e) {
     // No schema (or no access to it): Amazon's own replies still name anything missing, and that is filled then.
+    // A 400 or 404 means Amazon has no such product type on this marketplace.
+    if (e instanceof ApiError && (e.status === 400 || e.status === 404)) s.invalid = true;
   }
-  schemaCache.set(key, { at: Date.now(), s });
+  // A failed ask is tried again after 10 minutes; a schema or a "no such type" is kept for a day.
+  schemaCache.set(key, { at: s.ok || s.invalid ? Date.now() : Date.now() - 86_400_000 + 600_000, s });
   return s;
 }
 
@@ -492,9 +591,9 @@ async function sendItem(ctx: Ctx, it: Item) {
 export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   if (p.variants?.length) return amazonPublishFamily(p);
   const mk = market(p.accountId);
-  const productType = productTypeOf(p);
   if (p.price == null) throw new Error("Set a selling price first.");
-  const ctx: Ctx = { p, mk, productType, ts: await typeSchema(p.accountId, mk, productType), refilled: new Set() };
+  const { productType, ts } = await resolveProductType(p, mk);
+  const ctx: Ctx = { p, mk, productType, ts, refilled: new Set() };
   const item: Item = {
     key: "item",
     sku: p.sku,
@@ -654,10 +753,9 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
 async function buildFamily(p: PublishInput) {
   const mk = market(p.accountId);
   const mp = mk.id;
-  const productType = productTypeOf(p);
   const variants = p.variants!;
   const names = [...new Set(variants.flatMap((x) => Object.keys(x.options)))];
-  const ts = await typeSchema(p.accountId, mk, productType);
+  const { productType, ts } = await resolveProductType(p, mk, names.map(dimOf));
   const theme = pickTheme(names.map(dimOf), ts.themes);
   if (!theme) {
     throw new Error(

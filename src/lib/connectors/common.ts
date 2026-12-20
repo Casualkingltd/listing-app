@@ -119,7 +119,7 @@ export type PublishInput = {
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
   /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */
-  category?: { marketplace?: string; storePath?: string[]; shopSectionId?: string };
+  category?: { marketplace?: string; storePath?: string[]; shopSectionId?: string; /** The product's own (deepest) ListFlow category. */ categoryId?: number; /** "Men > Vests". */ path?: string };
 };
 
 /** eBay's package weight and size for one inventory item: shipping compliance only, never shown in the listing text. */
