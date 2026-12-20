@@ -782,3 +782,8 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .ap-todo { outline: 3px solid #f0c36b; outline-offset: -1px; }
 .ap-bad { outline: 3px solid #e5574b; outline-offset: -1px; }
 .ap-todo-note { background: #fff8e6; border: 1px solid #f0c36b; border-radius: 8px; padding: 8px 12px; }
+.ptabs a { display: inline-flex; align-items: center; gap: 6px; }
+.ptab-dot { width: 8px; height: 8px; border-radius: 50%; background: #e59a12; display: inline-block; }
+.ptabs .todo { color: #9a5b00; }
+.ptabs .unsaved { color: #b42318; }
+.ptab-flag { background: #fde8e6; color: #b42318; border-radius: 999px; font-size: 11px; padding: 0 7px; line-height: 18px; font-weight: 700; }
