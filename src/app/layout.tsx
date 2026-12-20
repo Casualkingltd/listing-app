@@ -30,7 +30,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         )}
         <StaleAppWatcher />
         {user && <ImageZoom />}
-        <main>{user && <BackBar />}{children}</main>
+        <main>{user && <Suspense><BackBar /></Suspense>}{children}</main>
       </body>
     </html>
   );
