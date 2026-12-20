@@ -36,7 +36,7 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
           postage: postageCosts(),
           accounts: activeAccounts().filter((a) => a.active).map((a) => {
             const s = getAccountSettings(a.id);
-            return { id: a.id, label: `${marketplaceLabel(a.channel)}: ${a.name}`, fees: feesFor(a), markup: { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 } };
+            return { id: a.id, channel: a.channel, label: `${marketplaceLabel(a.channel)}: ${a.name}`, fees: feesFor(a), markup: { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 } };
           }),
         }} />
     </>
