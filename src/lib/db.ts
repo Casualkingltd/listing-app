@@ -617,6 +617,8 @@ const MIGRATIONS: string[] = [
      SELECT 'Tracksuits', t.id FROM product_categories t
      WHERE t.parent_id IS NULL AND lower(trim(t.name)) IN ('men', 'women', 'kids')
        AND NOT EXISTS (SELECT 1 FROM product_categories c WHERE c.parent_id = t.id AND c.name = 'Tracksuits' COLLATE NOCASE);`,
+  // The photo order chosen on each channel (Photos for each channel, dragged into place): {"amazon": ["a.jpg", "b.jpg"]}.
+  `ALTER TABLE products ADD COLUMN channel_order TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -689,6 +691,7 @@ export type ProductRow = {
   created_by: number | null;
   channel_main: string | null;
   channel_only: string | null;
+  channel_order?: string | null;
   colour_photos?: string | null;
   amazon_attrs?: string | null;
   channel_fields?: string | null;
