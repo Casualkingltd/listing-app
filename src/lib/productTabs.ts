@@ -11,6 +11,8 @@ export function aplusNextStep(r: AplusRow | undefined, ticked: boolean): NextSte
   if (r.busy) return { level: "wait", short: "working", text: "Working on it now" };
   const left = unfinished(r.doc).length;
   if (left) return { level: "todo", short: "not finished", text: `Finish ${left} thing${left > 1 ? "s" : ""}, then Save all changes` };
+  const rt = r.amazon.retry ?? r.brand_amazon.retry;
+  if (rt) return { level: "wait", short: "waiting for Amazon's catalog", text: `Waiting for Amazon's catalog to know the new ASINs: ListFlow sends it again by itself every hour` };
   if (r.error) return { level: "todo", short: "last step failed", text: "The last step failed: open it to see why" };
   if (!r.amazon.key || (r.doc.brand.on && !r.brand_amazon.key)) return { level: "todo", short: "not sent to Amazon", text: "Saved: send it to Amazon for approval" };
   // Pictures redrawn since the last send are not on Amazon yet.

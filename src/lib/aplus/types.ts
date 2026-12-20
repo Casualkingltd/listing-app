@@ -96,6 +96,8 @@ export type AmazonSide = {
   submitted_at: string | null;
   /** Picture file name → upload id, so unchanged pictures are not sent twice. */
   uploads: Record<string, string>;
+  /** Amazon's catalog did not have some ASINs yet (just published): ListFlow sends again by itself until `until`. */
+  retry?: { asins: string[]; missing: string[]; next: string; until: string; tries: number } | null;
 };
 
 export const emptyAmazon = (): AmazonSide => ({ key: null, status: null, asins: [], messages: [], checked_at: null, submitted_at: null, uploads: {} });

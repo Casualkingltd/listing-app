@@ -234,16 +234,20 @@ async function sendOne(
   asins: string[],
   build: (uploads: Record<string, string>) => ContentDocument,
   pictures: string[],
+  keep: (s: AmazonSide) => void,
 ): Promise<AmazonSide> {
   const uploads = await uploadAll(accountId, pictures, side);
+  // Kept at once, so a later failure does not upload the pictures again or make a second document on Amazon.
+  keep({ ...side, uploads });
   const doc = build(uploads);
   const problems = await validateAplus(accountId, doc, asins);
   if (problems.length) throw new AplusError("Amazon found problems before saving.", problems);
   const saved = await saveAplus(accountId, doc, side.key);
+  keep({ ...side, uploads, key: saved.key, asins });
   const linkWarn = await linkAsins(accountId, saved.key, asins);
   const subWarn = await submitAplus(accountId, saved.key);
   const msgs = [...saved.warnings, ...linkWarn, ...subWarn].map((m: AplusMessage) => m.message);
-  return { ...side, key: saved.key, uploads, asins, status: "SUBMITTED", messages: msgs, submitted_at: new Date().toISOString(), checked_at: new Date().toISOString() };
+  return { ...side, key: saved.key, uploads, asins, status: "SUBMITTED", messages: msgs, submitted_at: new Date().toISOString(), checked_at: new Date().toISOString(), retry: null };
 }
 
 /** Uploads the pictures, saves the A+ document (and the Brand Story if on), links the ASINs and submits both. */
@@ -274,12 +278,13 @@ export async function sendToAmazon(productId: number, accountId: number, asins: 
   if (mods.length > 7) throw new Error("Amazon takes at most 7 banners.");
   const locale = localeOf(accountId);
 
+  const keepA = (s: AmazonSide) => saveAplusRow(productId, accountId, { amazon: s });
   const amazon = await sendOne(accountId, row.amazon, asins, (up) => ({
     name: docName(p, "A+"),
     contentType: "EBC",
     locale,
     contentModuleList: mods.map((m) => bannerModule(m, up[m.image!])),
-  }), mods.map((m) => m.image!));
+  }), mods.map((m) => m.image!), keepA).catch((e) => explain(e, productId, accountId, a.name, asins, "amazon"));
   saveAplusRow(productId, accountId, { amazon });
   log(accountId, "aplus", `${p.sku}: A+ content sent for approval (${asins.join(", ")})`);
 
@@ -319,13 +324,50 @@ export async function sendToAmazon(productId: number, accountId: number, asins: 
           ? [{ contentModuleType: "BRAND_STORY_QUESTIONS", brandStoryQuestions: { questionAnswerPairs: qa.map((x) => ({ questionAnswerPair: { question: txt(x.q.slice(0, 70)), answer: para(x.a.slice(0, 200)) } })) } }]
           : []),
       ],
-    }), pics);
+    }), pics, (s) => saveAplusRow(productId, accountId, { brand_amazon: s })).catch((e) => explain(e, productId, accountId, a.name, asins, "brand_amazon"));
     saveAplusRow(productId, accountId, { brand_amazon });
     log(accountId, "aplus", `${p.sku}: Brand Story sent for approval`);
   }
 }
 
 const HOUR = 60 * 60_000;
+const RETRY_FOR = 48 * HOUR;
+
+/** Turns Amazon's raw problems into plain words with where to fix them. ASINs Amazon's catalog does not have yet
+ *  (a listing published minutes ago) are not the seller's mistake: ListFlow sends again by itself every hour. */
+export function explain(e: unknown, productId: number, accountId: number, account: string, asins: string[], side: "amazon" | "brand_amazon"): never {
+  if (!(e instanceof AplusError)) throw e;
+  const all = e.messages.map((m) => m.message);
+  const tips = all.filter((m) => /^Recommendation/i.test(m)).map((m) => m.replace(/^Recommendation\s*-\s*/i, ""));
+  const rest = all.filter((m) => !/^Recommendation/i.test(m));
+  const notInCatalog = rest.find((m) => /do not exist in the catalog/i.test(m));
+  const tip = tips.length ? ` Amazon's tip (not a problem): ${tips.join(" ")}` : "";
+  if (notInCatalog) {
+    const missing = (notInCatalog.match(/\b[A-Z0-9]{10}\b/g) ?? []).filter((x) => asins.includes(x));
+    const cur = getAplus(productId, accountId)[side];
+    const first = cur.retry?.until ? Date.parse(cur.retry.until) - RETRY_FOR : Date.now();
+    const until = new Date(first + RETRY_FOR).toISOString();
+    const tries = (cur.retry?.tries ?? 0) + 1;
+    const giveUp = Date.now() >= Date.parse(until);
+    saveAplusRow(productId, accountId, { [side]: { ...cur, retry: giveUp ? null : { asins, missing, next: new Date(Date.now() + HOUR).toISOString(), until, tries } } });
+    const other = rest.filter((m) => m !== notInCatalog);
+    const vague = other.filter((m) => /^Invalid Input$/i.test(m.trim())).length;
+    const otherText = other.filter((m) => !/^Invalid Input$/i.test(m.trim()));
+    throw new Error(
+      withFix(
+        "#asins",
+        "See the ASINs",
+        giveUp
+          ? `Amazon's catalog still does not have ${missing.join(", ")} after 2 days of trying. Check in Seller Central that these listings are live on ${account}, or take them out of the ASINs box and press Send.${tip}`
+          : `Not sent yet: Amazon's catalog does not have ${missing.join(", ") || "these ASINs"} yet. That is normal for a listing published on ${account} in the last few hours. ListFlow will send it again by itself every hour (for up to 2 days), so you do not need to do anything. To send now without them, take them out of the ASINs box and press Send.` +
+              (vague ? ` Amazon also said "Invalid Input" ${vague} time${vague > 1 ? "s" : ""} without saying where. It most likely comes from the missing ASINs; if it is still there once Amazon knows them, the details will show here.` : "") +
+              (otherText.length ? ` Other problems: ${otherText.join(" | ")}` : "") +
+              tip,
+      ),
+    );
+  }
+  throw new Error(`${e.message} ${rest.join(" | ") || ""}${tip}`.trim());
+}
 const due = (s: AmazonSide, force: boolean) => !!s.key && (force || !s.checked_at || Date.now() - Date.parse(s.checked_at) >= HOUR);
 
 /** Asks Amazon for the approval status. Amazon allows one check an hour per document. */
@@ -349,6 +391,13 @@ const tickState = globalThis as unknown as { __aplusTick?: number };
 export async function aplusTick() {
   if (tickState.__aplusTick && Date.now() - tickState.__aplusTick < 10 * 60_000) return;
   tickState.__aplusTick = Date.now();
+  // Sends that waited for Amazon's catalog to know new ASINs: try again once due.
+  const waiting = (db().prepare(`SELECT * FROM aplus WHERE amazon LIKE '%"retry":{%' OR brand_amazon LIKE '%"retry":{%'`).all() as Raw[]).map(hydrate);
+  for (const r of waiting) {
+    const rt = r.amazon.retry ?? r.brand_amazon.retry;
+    if (!rt || r.busy || Date.parse(rt.next) > Date.now()) continue;
+    inBackground(r.product_id, r.account_id, () => sendToAmazon(r.product_id, r.account_id, rt.asins));
+  }
   const rows = (db().prepare(`SELECT * FROM aplus WHERE amazon LIKE '%"SUBMITTED"%' OR brand_amazon LIKE '%"SUBMITTED"%'`).all() as Raw[]).map(hydrate);
   for (const r of rows) {
     try {

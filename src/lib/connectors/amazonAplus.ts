@@ -69,7 +69,8 @@ async function sendToDestination(url: string, body: Buffer, headers: Record<stri
 const errorsOf = (e: unknown): AplusMessage[] => {
   if (e instanceof ApiError) {
     const b = e.body as { errors?: AplusMessage[] } | null;
-    if (b?.errors?.length) return b.errors;
+    // Amazon often puts the useful part in "details" ("Invalid Input" alone says nothing).
+    if (b?.errors?.length) return b.errors.map((x) => ({ ...x, message: x.details && x.details !== x.message ? `${x.message}: ${x.details}` : x.message }));
     return [{ message: summarise(e.body) || e.message }];
   }
   return [{ message: e instanceof Error ? e.message : String(e) }];
