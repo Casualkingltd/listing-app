@@ -161,7 +161,8 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
       setAi({ busy: false, res: { ok: false, error: "Could not reach ListFlow. Try again." } });
     }
   };
-  const aiFor = (a: SummaryAccount) => aiPrices[a.channel];
+  // Each account has its own suggestion (two stores on one marketplace are priced apart).
+  const aiFor = (a: SummaryAccount) => aiPrices[`a${a.id}`];
   const useAi = (list: SummaryAccount[]) => {
     const next: Record<number, Target> = { ...targets };
     for (const a of list) {
@@ -184,13 +185,13 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
       </div>
       <div className="row ai-price-bar">
         <button type="button" className="secondary" onClick={findPrices} disabled={ai.busy}>{ai.busy ? "Looking up prices on each marketplace... about a minute" : ai.res?.ok ? "Look up the AI prices again" : "Find AI suggested prices"}</button>
-        {withAi.length > 0 && <button type="button" onClick={() => useAi(withAi)}>Use the AI price on every channel</button>}
+        {withAi.length > 0 && <button type="button" onClick={() => useAi(withAi)}>Use each account&apos;s AI price</button>}
         <span className="hint">
           {ai.res && !ai.res.ok
             ? <span className="error">{ai.res.error}</span>
             : ai.res?.ok
-              ? `What similar new items sell for now on each marketplace, for "${ai.res.product}". Press Use on a channel to take its price; you can still change it.`
-              : "The AI looks up what similar items sell for on each marketplace you sell on, and suggests a price for each. Nothing changes until you press Use."}
+              ? `A price for every account, from what similar new items sell for now on each marketplace, for "${ai.res.product}". Press Use on a row to take that account's price, or Use each account's AI price to take each row's own price.`
+              : "The AI looks up what similar items sell for on each marketplace you sell on, and suggests a price for every account. Nothing changes until you press Use."}
         </span>
       </div>
       <div className="table-scroll">
