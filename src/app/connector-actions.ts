@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { log } from "@/lib/connectors/common";
+import { approveSkus } from "@/lib/skus";
+import { ensureTitleVariants } from "@/lib/titleVariants";
 import { checkAmazonListing, clickDropFetchTracking, startPublish, startPublishAll, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -72,6 +74,26 @@ export async function publishAllAction(f: FormData) {
     ? `Publishing to ${n} account(s), one after another. Products with many variations take a few minutes; this page updates by itself.${wait}`
     : waiting ? `None of the ticked accounts are live yet. It will be listed on all ${waiting} by itself when they go live.` : "None of the ticked accounts are live yet, or they are already publishing.";
   redirect(`/products/${id}?msg=${enc(msg)}${!n && !waiting ? "&bad=1" : ""}#where`);
+}
+
+/**
+ * The one button on the product page: approves the SKUs and every channel listing as they stand now,
+ * then publishes to every ticked, live account (the same as List on the ticked accounts).
+ */
+export async function approveAndPublishAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("product_id"));
+  const p = db().prepare(`SELECT sku, sku_ok FROM products WHERE id = ?`).get(id) as { sku: string; sku_ok: number } | undefined;
+  if (!p) redirect("/products");
+  try {
+    if (p.sku_ok === 0) approveSkus(id, p.sku, {});
+  } catch (e) {
+    redirect(`/products/${id}?skumsg=${enc(e instanceof Error ? e.message : String(e))}&bad=1#skus`);
+  }
+  db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND status != 'approved'`).run(id);
+  // Per-account titles are made here when missing; a failure only means the plain title is used.
+  await ensureTitleVariants(id).catch(() => {});
+  return publishAllAction(f);
 }
 
 export async function publishOneAction(f: FormData) {

@@ -4,10 +4,8 @@ import { getProduct, getTargets } from "@/lib/products";
 import { accountOptions } from "@/lib/pickers";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AplusSaveBar } from "@/components/AplusSaveBar";
-import { ProductNav } from "@/components/ProductNav";
 import { listAplus } from "@/lib/aplus/store";
-import { aplusNextStep, productTabTodo } from "@/lib/productTabs";
-import { TAB_LABEL, TAB_ORDER } from "@/lib/tabOrder";
+import { aplusNextStep } from "@/lib/productTabs";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from "@/lib/aplus/store";
 import { imageAiReady } from "@/lib/aplus/imageAi";
@@ -205,7 +203,6 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
   );
   const b = doc.brand;
   const todo = unfinished(doc);
-  const tabTodo = productTabTodo(p.id);
   const allRows = listAplus(p.id);
   const waitMins = Math.max(minutesUntilCheck(row.amazon), minutesUntilCheck(row.brand_amazon));
 
@@ -214,18 +211,8 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
       {row.busy && <AutoRefresh every={3000} />}
       <div className="spread">
         <h1 style={{ marginBottom: 4 }}>A+ content</h1>
-        <Link href={`/products/${p.id}`}>{p.title || p.sku}</Link>
+        <Link href={`/products/${p.id}`}>← Back to {p.title || p.sku}</Link>
       </div>
-      <ProductNav
-        items={[
-          ...TAB_ORDER.map((k, i) =>
-            k === "aplus"
-              ? { href: `/products/${p.id}/aplus?account=${account.id}`, step: i + 1, label: TAB_LABEL[k], current: true, todo: todo.length ? todo.map((t) => `${t.label}: ${t.why}`).join(" ") : tabTodo.aplus }
-              : { href: `/products/${p.id}#tab-${k}`, step: i + 1, label: TAB_LABEL[k], todo: tabTodo[k] },
-          ),
-          { href: "/products", label: "All products" },
-        ]}
-      />
       <p className="hint">The banners under &quot;Product description&quot; on Amazon and the &quot;From the brand&quot; carousel. The AI writes the words, ListFlow draws the pictures from your photos, and sends them to Amazon for approval. Needs Brand Registry.</p>
       {amazonAccounts.length > 1 && (
         <div className="ap-accounts">
