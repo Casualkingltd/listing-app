@@ -572,6 +572,9 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .ptabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); font-weight: 600; padding: 10px 14px; margin-bottom: -1px; box-shadow: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ptabs button:hover { color: var(--text); background: none; }
 .ptabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+.ptabs a { border-bottom: 2px solid transparent; color: var(--muted); font-weight: 600; padding: 10px 14px; margin-bottom: -1px; white-space: nowrap; text-decoration: none; }
+.ptabs a:hover { color: var(--text); }
+.ptabs a.active { color: var(--accent); border-bottom-color: var(--accent); }
 .ptab-badge { background: var(--line); color: var(--text); border-radius: 999px; font-size: 12px; padding: 0 7px; line-height: 18px; }
 /* eBay keys page */
 .eb-copy { display: grid; grid-template-columns: 300px 1fr; gap: 10px; align-items: center; font-size: 13px; }

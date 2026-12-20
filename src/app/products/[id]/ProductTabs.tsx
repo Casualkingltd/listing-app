@@ -15,6 +15,14 @@ export function ProductTabs({ tabs, storageKey }: { tabs: Tab[]; storageKey: str
   useEffect(() => {
     const fromHash = () => {
       const id = decodeURIComponent(location.hash.slice(1));
+      // "#tab-photos" opens that tab: used by the tab links on the A+ builder.
+      const direct = id.startsWith("tab-") ? id.slice(4) : "";
+      if (direct && tabs.some((t) => t.key === direct)) {
+        setActive(direct);
+        sessionStorage.setItem(storageKey, direct);
+        window.scrollTo({ top: 0 });
+        return true;
+      }
       const el = id ? document.getElementById(id) : null;
       const panel = el?.closest<HTMLElement>("[data-tab]");
       if (panel?.dataset.tab) {
