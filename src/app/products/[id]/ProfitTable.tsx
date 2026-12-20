@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
-import { calcProfit, priceForTarget, type ProfitLine } from "@/lib/profitCalc";
-import { SubmitButton } from "@/components/SubmitButton";
+import { useEffect, useState } from "react";
+import { calcProfit, markupPrice, priceForTarget, type ProfitLine } from "@/lib/profitCalc";
+import { SaveChanges } from "@/components/SaveChanges";
 
 type Mode = "markup" | "price" | "pct" | "gbp";
 type Row = {
@@ -15,6 +15,8 @@ type Row = {
   /** Ticked for this product: only then can it have its own price. */
   ticked: boolean;
   calc: Omit<Parameters<typeof calcProfit>[0], "price">;
+  /** The account's markup rule, so its price follows the selling price as it is typed in the SKU table. */
+  rule: Parameters<typeof markupPrice>[1];
 };
 
 const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
@@ -26,9 +28,9 @@ const MODES: [Mode, string][] = [
 ];
 
 /** The price a row gets from its mode and the number typed. */
-function priceOf(r: Row, mode: Mode, v: string): number | null {
+function priceOf(r: Row, mode: Mode, v: string, base: number | null | undefined): number | null {
   const n = Number(v);
-  if (mode === "markup") return r.markup;
+  if (mode === "markup") return base === undefined ? r.markup : base == null ? null : markupPrice(base, r.rule);
   if (!v.trim() || !Number.isFinite(n)) return null;
   if (mode === "price") return n > 0 ? n : null;
   if (r.calc.cost == null) return null;
@@ -39,6 +41,14 @@ function priceOf(r: Row, mode: Mode, v: string): number | null {
 /** Profit on each account. For each ticked account choose how its price is set: the account markup, a price,
  *  or a target profit in % or £ (like Add product). Profit and margin update as you type; Save prices keeps it. */
 export function ProfitTable({ productId, rows, action }: { productId: number; rows: Row[]; action: (f: FormData) => void | Promise<void> }) {
+  // The selling price as it is being typed in the SKU table (undefined: as saved).
+  const [live, setLive] = useState<{ price: number | null; dirty: boolean } | undefined>(undefined);
+  useEffect(() => {
+    const on = (e: Event) => setLive((e as CustomEvent<{ price: number | null; dirty: boolean }>).detail);
+    window.addEventListener("lf:base-price", on);
+    return () => window.removeEventListener("lf:base-price", on);
+  }, []);
+  const base = live?.dirty ? live.price : undefined;
   const [st, setSt] = useState<Record<number, { mode: Mode; v: string }>>(() =>
     Object.fromEntries(rows.map((r) => [r.id, { mode: r.mode, v: r.mode === "price" ? (r.price?.toFixed(2) ?? "") : r.target }])),
   );
@@ -62,12 +72,13 @@ export function ProfitTable({ productId, rows, action }: { productId: number; ro
         <tbody>
           {rows.map((r) => {
             const s = st[r.id];
-            const price = r.ticked ? priceOf(r, s.mode, s.v) : r.price;
+            const price = r.ticked ? priceOf(r, s.mode, s.v, base) : r.price;
+            const follows = r.ticked && s.mode === "markup" && base !== undefined && price !== r.markup;
             const line: ProfitLine | null = price != null && price > 0 ? calcProfit({ price, ...r.calc }) : null;
             const changed = r.ticked && (s.mode !== r.mode || (s.mode === "price" ? Math.abs(Number(s.v) - (r.price ?? 0)) >= 0.005 : s.mode !== "markup" && s.v !== r.target));
             return (
               <tr key={r.id} className={[r.active ? "" : "muted", changed ? "step-todo" : ""].join(" ")}>
-                <td>{r.label}{!r.active && " (not in use)"}{changed && <span className="ptab-flag" style={{ marginLeft: 6 }}>not saved</span>}</td>
+                <td>{r.label}{!r.active && " (not in use)"}{changed && <span className="ptab-flag" style={{ marginLeft: 6 }}>not saved</span>}{follows && <span className="follows-tag" title="The new price from the SKU table, with this account's markup. Save the SKU table to keep it.">new SKU price</span>}{r.ticked && s.mode === "price" && base !== undefined && <span className="hint" style={{ display: "block" }}>Fixed £ price: it does not follow the SKU price</span>}</td>
                 <td>
                   {r.ticked ? (
                     <div className="profit-price">
@@ -95,7 +106,9 @@ export function ProfitTable({ productId, rows, action }: { productId: number; ro
           })}
         </tbody>
       </table>
-      <div><SubmitButton pending="Saving...">Save prices</SubmitButton></div>
+      <div className="row">
+        <SaveChanges dirty={rows.some((r) => { const x = st[r.id]; return r.ticked && (x.mode !== r.mode || (x.mode === "price" ? Math.abs(Number(x.v) - (r.price ?? 0)) >= 0.005 : x.mode !== "markup" && x.v !== r.target)); })} label="Save prices" />
+      </div>
     </form>
   );
 }

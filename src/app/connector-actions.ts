@@ -96,6 +96,17 @@ export async function approveAndPublishAction(f: FormData) {
   return publishAllAction(f);
 }
 
+/** Sends the current prices (and the rest of the listing) to every account this product is live on. */
+export async function updateLiveListingsAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("product_id"));
+  const live = db()
+    .prepare(`SELECT t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id WHERE t.product_id = ? AND t.status = 'listed' AND a.connected = 1 AND a.active = 1`)
+    .all(id) as { account_id: number }[];
+  const n = live.filter((r) => startPublish(id, r.account_id)).length;
+  redirect(`/products/${id}?msg=${enc(n ? `Updating ${n} live listing(s) with the new prices. This page updates by itself.` : "Those listings are already being updated.")}#where`);
+}
+
 export async function publishOneAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("product_id"));

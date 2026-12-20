@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getListings, getProduct, getTargets, imagesForChannel, listAccounts, listSuppliers } from "@/lib/products";
 import { isConnectable } from "@/lib/connectors";
-import { approveAndPublishAction, checkAmazonAction, publishOneAction } from "@/app/connector-actions";
+import { approveAndPublishAction, checkAmazonAction, publishOneAction, updateLiveListingsAction } from "@/app/connector-actions";
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
@@ -33,6 +33,7 @@ import { saveProductPricesAction } from "@/app/profit-actions";
 import { aplusNextStep } from "@/lib/productTabs";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
+import { getAccountSettings } from "@/lib/accountSettings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
 import { VariationPhotos } from "./VariationPhotos";
@@ -46,15 +47,21 @@ import { productStudioAction, redoStudioAction } from "@/app/studio-actions";
 
 export const dynamic = "force-dynamic";
 
+/** An account's markup as the browser needs it to work out a price as it is typed. */
+function markupRule(accountId: number) {
+  const s = getAccountSettings(accountId);
+  return { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 };
+}
+
 export default async function ProductPage({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string }>;
+  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string; reprice?: string }>;
 }) {
   const { id } = await params;
-  const { error, msg, bad, skumsg } = await searchParams;
+  const { error, msg, bad, skumsg, reprice } = await searchParams;
   const p = getProduct(Number(id));
   if (!p) notFound();
   const suppliers = listSuppliers();
@@ -107,6 +114,16 @@ export default async function ProductPage({
   const aplusRows = listAplus(p.id);
   const studioJob = productJob(p.id);
   const studioKinds = studioSettings().kinds;
+
+  // After a price change: the live listings still show the old price until they are updated.
+  const liveCount = accounts.filter((a) => targets[a.id]?.status === "listed").length;
+  const repriceBanner = reprice && liveCount > 0 ? (
+    <form action={updateLiveListingsAction} className="row reprice">
+      <input type="hidden" name="product_id" value={p.id} />
+      <span><strong>New prices saved.</strong> Your {liveCount} live listing{liveCount > 1 ? "s still show" : " still shows"} the old price.</span>
+      <SubmitButton className="save-dirty" pending="Updating...">Update live listings</SubmitButton>
+    </form>
+  ) : null;
 
   return (
     <>
@@ -241,6 +258,7 @@ export default async function ProductPage({
           <h2 style={{ marginTop: 0 }}>SKUs, stock and prices</h2>
           {skumsg && bad && <p className="warn">{skumsg}</p>}
           {skumsg && !bad && <p className="ok">{skumsg}</p>}
+          {skumsg && !bad && repriceBanner}
           <p className="hint" style={{ margin: 0 }}>
             {code ? <>SKUs start with <strong>{code}-</strong>, the shop code of {supplierName ?? "this supplier"}. </> : <>No supplier picked, so there is no shop code. </>}
             
@@ -300,12 +318,13 @@ export default async function ProductPage({
           <a href="/profit?tab=fees" className="hint">Fees and postage costs</a>
         </div>
         {msg && /^(Prices saved|No price changed)/.test(msg) && <p className="ok" style={{ margin: 0 }}>{msg}</p>}
+        {msg && /^Prices saved/.test(msg) && repriceBanner}
         {p.cost_price == null && <p className="warn" style={{ margin: 0 }}>Add the cost price under More, Product details, to see profit.</p>}
         {p.sell_price == null && <p className="warn" style={{ margin: 0 }}>Add a selling price under More, Product details, to see profit.</p>}
         <ProfitTable
           productId={p.id}
           action={saveProductPricesAction}
-          rows={productProfit(p).map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, mode: r.mode, target: r.target, ticked: !!targets[r.account.id], calc: r.calc }))}
+          rows={productProfit(p).map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, mode: r.mode, target: r.target, ticked: !!targets[r.account.id], calc: r.calc, rule: markupRule(r.account.id) }))}
         />
         <p className="hint" style={{ margin: 0 }}>For each ticked account, set the price by the account markup, a price in £, or a target profit in % or £. Profit and margin update as you type, and Save prices keeps it for this product on that account. Variations with their own cost get their own price from a target profit. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>

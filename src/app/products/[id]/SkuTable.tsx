@@ -1,7 +1,8 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { saveSkuTableAction } from "@/app/product-actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import { SaveChanges } from "@/components/SaveChanges";
 import { SKU_MAX, sizeKey, stepWeights, variantSku } from "@/lib/skuParts";
 import { useRef } from "react";
 
@@ -188,6 +189,15 @@ export function SkuTable({
     return JSON.stringify(out);
   }, [shown, hasVariants, main.id, mainSku, mainEan]);
 
+  // What the table held when the page opened: the Save button lights up once anything differs.
+  const [saved] = useState(payload);
+  const dirty = payload !== saved || deleted.length > 0;
+  // Tell Price and profit on each account the (lowest) price as it is typed, so it follows before saving.
+  useEffect(() => {
+    const prices = shown.map((r) => Number(r.price)).filter((n) => Number.isFinite(n) && n > 0);
+    window.dispatchEvent(new CustomEvent("lf:base-price", { detail: { price: prices.length ? Math.min(...prices) : null, dirty } }));
+  }, [shown, dirty]);
+
   const label = { price: "Enter price", qty: "Enter quantity", sku: "Enter SKU", ean: "Enter EAN", weight: "Enter weight (g)" } as const;
 
   return (
@@ -330,7 +340,8 @@ export function SkuTable({
       </p>
       <div className="row">
         {!approved && <span onClickCapture={() => approveRef.current && (approveRef.current.value = "1")}><SubmitButton pending="Saving...">Save and approve SKUs</SubmitButton></span>}
-        <span onClickCapture={() => approveRef.current && (approveRef.current.value = "")}><SubmitButton className={approved ? "" : "secondary"} pending="Saving...">Save</SubmitButton></span>
+        <SaveChanges dirty={dirty} onClickCapture={() => approveRef.current && (approveRef.current.value = "")} />
+        {dirty && <span className="hint">Changes not saved yet. Prices on each account below follow them once saved.</span>}
       </div>
     </form>
   );
