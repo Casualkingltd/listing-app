@@ -90,10 +90,11 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
   const defW = Number(getSettings().default_weight_g) || 100;
   return accounts.map((a) => {
     const f = feesFor(a);
-    const over = getTargetOverrides(p.id, a.id) as { price?: string };
-    // The price from the account's markup; a price typed for this product on this account wins over it.
+    const over = getTargetOverrides(p.id, a.id) as { price?: string; target_pct?: string; target_gbp?: string };
+    // The price from the account's markup; a price typed for this product on this account wins over it,
+    // and a target profit (% or £) wins over both, as it does when the listing is sent.
     const markup = applyPrice(p.sell_price, getAccountSettings(a.id));
-    const price = over.price ? Number(over.price) : markup;
+    const price = targetPriceFor(p.id, a, p) ?? (over.price ? Number(over.price) : markup);
     // Everything calcProfit needs besides the price, so the browser can work out profit as a price is typed.
     const calc = { postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null, parcel: bandFor(p.weight_g ?? defW, packageCm(p.package), postage).key };
     return {
@@ -102,6 +103,8 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
       price,
       markup,
       typed: !!over.price,
+      mode: (over.target_pct ? "pct" : over.target_gbp ? "gbp" : over.price ? "price" : "markup") as "pct" | "gbp" | "price" | "markup",
+      target: over.target_pct || over.target_gbp || "",
       calc,
       line: price == null ? null : calcProfit({ price, ...calc }),
     };

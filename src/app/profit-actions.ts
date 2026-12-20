@@ -186,8 +186,8 @@ export async function backlogUnskipAction(f: FormData) {
   redirect(`/accounts/${id}?msg=${encodeURIComponent(`${ids.length} product(s) back on this account's waiting list.`)}#backlog`);
 }
 
-/** Prices typed on the product's Profit tab: kept per account as the product's own price there.
- *  A price equal to the account's markup price (or left empty) goes back to following the markup. */
+/** Prices from the product's Profit tab, per ticked account: the account markup, a typed price, or a target profit
+ *  in % or £ (as on Add product). Kept in that account's overrides; other overrides are left alone. */
 export async function saveProductPricesAction(f: FormData) {
   await requireUser();
   const pid = Number(f.get("product_id"));
@@ -195,20 +195,34 @@ export async function saveProductPricesAction(f: FormData) {
   const { productProfit } = await import("@/lib/profit");
   const p = getProduct(pid);
   if (!p) redirect("/products");
+  const n = (k: string) => {
+    const v = Number(String(f.get(k) ?? "").replace(/[^0-9.]/g, ""));
+    return String(f.get(k) ?? "").trim() !== "" && Number.isFinite(v) ? v : null;
+  };
   let changed = 0;
   for (const r of productProfit(p!)) {
-    if (!f.has(`price.${r.account.id}`)) continue;
-    const typed = Number(String(f.get(`price.${r.account.id}`) || "").replace(/[^0-9.]/g, ""));
-    const keep = typed > 0 && !(r.markup != null && Math.abs(typed - r.markup) < 0.005) ? typed.toFixed(2) : "";
-    const row = db().prepare(`SELECT overrides FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(pid, r.account.id) as { overrides: string | null } | undefined;
-    if (!row) continue;
-    const o = (row?.overrides ? JSON.parse(row.overrides) : {}) as Record<string, string>;
-    if ((o.price ?? "") === keep) continue;
-    if (keep) o.price = keep;
-    else delete o.price;
-    changed++;
+    const id = r.account.id;
+    if (!f.has(`mode.${id}`)) continue;
+    const row = db().prepare(`SELECT overrides FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(pid, id) as { overrides: string | null } | undefined;
     // Only accounts the product is ticked for have a row (a new row would tick the account).
-    if (row) db().prepare(`UPDATE listing_targets SET overrides = ? WHERE product_id = ? AND account_id = ?`).run(JSON.stringify(o), pid, r.account.id);
+    if (!row) continue;
+    const o = (row.overrides ? JSON.parse(row.overrides) : {}) as Record<string, string>;
+    const before = JSON.stringify([o.price, o.target_pct, o.target_gbp]);
+    const mode = String(f.get(`mode.${id}`));
+    const val = n(`val.${id}`);
+    const price = n(`price.${id}`);
+    delete o.target_pct;
+    delete o.target_gbp;
+    if (mode === "markup" || val == null || !(val > 0 || mode !== "price")) delete o.price;
+    else if (mode === "price") o.price = val.toFixed(2);
+    else {
+      if (mode === "pct") o.target_pct = String(val);
+      else o.target_gbp = String(val);
+      if (price != null && price > 0) o.price = price.toFixed(2);
+    }
+    if (JSON.stringify([o.price, o.target_pct, o.target_gbp]) === before) continue;
+    changed++;
+    db().prepare(`UPDATE listing_targets SET overrides = ? WHERE product_id = ? AND account_id = ?`).run(JSON.stringify(o), pid, id);
   }
   revalidatePath(`/products/${pid}`);
   redirect(`/products/${pid}?msg=${encodeURIComponent(changed ? `Prices saved (${changed} account${changed > 1 ? "s" : ""}). They are used the next time each listing is published or updated.` : "No price changed.")}#profit`);
