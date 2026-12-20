@@ -162,7 +162,16 @@ function ModuleCard({ m, photos, canMake, n, gemini, todo }: { m: Module; photos
   );
 }
 
+const londonTime = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit" });
+
 function SideStatus({ title, s }: { title: string; s: AmazonSide }) {
+  if (s.retry) {
+    return (
+      <p className="ap-todo-note" style={{ margin: 0 }}>
+        <b>{title}: waiting for Amazon&apos;s catalog.</b> It does not know {s.retry.missing.join(", ") || "the new ASINs"} yet. ListFlow sends it again by itself at about {londonTime(s.retry.next)} (tried {s.retry.tries} time{s.retry.tries > 1 ? "s" : ""}; keeps trying until {londonTime(s.retry.until)}).
+      </p>
+    );
+  }
   if (!s.key) return <p className="muted" style={{ margin: 0 }}>{title}: not sent yet.</p>;
   const st = STATUS[s.status ?? ""] ?? { label: s.status ?? "Unknown", cls: "", note: "" };
   return (
@@ -244,7 +253,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
       )}
       {sp.msg && <p className="ok">{sp.msg}</p>}
       {sp.err && <FixNote msg={sp.err} productId={p.id} />}
-      {row.error && <FixNote msg={row.error} productId={p.id} lead="Last step did not finish:" />}
+      {row.error && <FixNote msg={row.error} productId={p.id} lead={row.amazon.retry || row.brand_amazon.retry ? "Waiting for Amazon:" : "Last step did not finish:"} />}
       {row.busy && <p className="ok">Working on it: {gemini ? `Gemini is designing the banners (${doc.modules.filter((m) => m.on && m.image).length} of ${doc.modules.filter((m) => m.on).length} ready, about a minute each)` : "writing, drawing or sending"}. This page updates by itself.</p>}
 
       <form action={aplusWriteAction} className={`card stack ${todoClass(todo.filter((t) => t.id === "write"))}`} id="write">
