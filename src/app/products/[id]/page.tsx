@@ -341,14 +341,14 @@ export default async function ProductPage({
             {listingKeys.length > 0 && (
               <form action={approveAllListingsAction}>
                 <input type="hidden" name="product_id" value={p.id} />
-                <SubmitButton className={approvedCount === listingKeys.length ? "secondary" : undefined} pending="Approving...">
-                  {approvedCount === listingKeys.length ? "All channels approved" : `Approve all channels (${listingKeys.length - approvedCount} to do)`}
+                <SubmitButton className={skuOk && approvedCount === listingKeys.length ? "secondary" : undefined} pending="Approving...">
+                  {skuOk && approvedCount === listingKeys.length ? "All channels approved" : approvedCount === listingKeys.length ? "Approve all channels (SKUs to do)" : `Approve all channels (${listingKeys.length - approvedCount} to do)`}
                 </SubmitButton>
               </form>
             )}
           </div>
           {skumsg && !bad && /approved/.test(skumsg) && <p className="ok">{skumsg}</p>}
-          <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit one, or Approve all channels to approve every listing as it reads now. Nothing is published until you press Publish below.</p>
+          <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit one, or Approve all channels to approve the SKUs and every listing as they read now. Nothing is published until you press Publish below.</p>
           <ListingPreview channels={channelsList} listings={listings} images={previewImages} price={p.sell_price} sku={p.sku} accountsFor={accountsFor} accountPrices={accountPrices} />
         </div>
       )}
@@ -398,7 +398,7 @@ export default async function ProductPage({
                     <td><span className={`badge ${t.publishing ? "publishing" : t.status}`}>{t.publishing ? "Publishing..." : t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
                     <td className={t.status === "error" && !t.publishing ? "error" : "muted"}>
                       {t.publishing ? "Sending the listing, its photos and every variation. This page updates by itself." : null}
-                      {!t.publishing && t.status === "error" && t.error}
+                      {!t.publishing && t.status === "error" && <>{t.error} <ErrorFixLink error={t.error} channel={a.channel} /></>}
                       {!t.publishing && t.status === "listed" && <>Published {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}{t.error && <span className="error" style={{ display: "block" }}>Last update failed: {t.error}</span>}</>}
                       {!t.publishing && t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
                     </td>
@@ -568,4 +568,12 @@ export default async function ProductPage({
       </details>
     </>
   );
+}
+
+/** A link from a publish problem straight to the part of this page that fixes it. */
+function ErrorFixLink({ error, channel }: { error: string | null; channel: string }) {
+  if (!error) return null;
+  if (/\bSKUs?\b/.test(error)) return <a href="#skus">Fix the SKUs</a>;
+  if (/Approve the listing/.test(error)) return <a href={`#edit-${listingKeyFor(channel)}`}>Open the listing</a>;
+  return null;
 }
