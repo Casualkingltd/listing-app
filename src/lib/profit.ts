@@ -91,12 +91,19 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
   return accounts.map((a) => {
     const f = feesFor(a);
     const over = getTargetOverrides(p.id, a.id) as { price?: string };
-    const price = over.price ? Number(over.price) : applyPrice(p.sell_price, getAccountSettings(a.id));
+    // The price from the account's markup; a price typed for this product on this account wins over it.
+    const markup = applyPrice(p.sell_price, getAccountSettings(a.id));
+    const price = over.price ? Number(over.price) : markup;
+    // Everything calcProfit needs besides the price, so the browser can work out profit as a price is typed.
+    const calc = { postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null, parcel: bandFor(p.weight_g ?? defW, packageCm(p.package), postage).key };
     return {
       account: a,
       label: `${marketplaceLabel(a.channel)}: ${a.name}`,
       price,
-      line: price == null ? null : calcProfit({ price, postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null, parcel: bandFor(p.weight_g ?? defW, packageCm(p.package), postage).key }),
+      markup,
+      typed: !!over.price,
+      calc,
+      line: price == null ? null : calcProfit({ price, ...calc }),
     };
   });
 }
