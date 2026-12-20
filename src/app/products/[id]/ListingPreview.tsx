@@ -1,3 +1,6 @@
+"use client";
+import { useEffect, useState } from "react";
+
 // How each channel's listing will look to a buyer, side by side, before anything is listed.
 type NV = { name: string; value: string };
 const strip = (html: string) => html.replace(/<\/(p|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\n{2,}/g, "\n").trim();
@@ -9,6 +12,7 @@ export function ListingPreview({
   price,
   sku,
   accountsFor,
+  accountPrices = {},
 }: {
   channels: { key: string; label: string }[];
   listings: Record<string, { data: Record<string, unknown>; status: string }>;
@@ -16,7 +20,16 @@ export function ListingPreview({
   price: number | null;
   sku: string;
   accountsFor: Record<string, string[]>;
+  /** For each channel, the ticked accounts and the price each one lists at (from Price and profit on each account). */
+  accountPrices?: Record<string, { id: number; name: string; price: number | null }[]>;
 }) {
+  // Prices as they are being typed in Price and profit on each account (by account id).
+  const [live, setLive] = useState<Record<number, number | null>>({});
+  useEffect(() => {
+    const on = (e: Event) => setLive((e as CustomEvent<Record<number, number | null>>).detail);
+    window.addEventListener("lf:account-prices", on);
+    return () => window.removeEventListener("lf:account-prices", on);
+  }, []);
   const shown = channels.filter((c) => listings[c.key]);
   if (!shown.length) return <p className="muted">No listings yet. They appear here once the AI has written them.</p>;
   return (
@@ -40,7 +53,23 @@ export function ListingPreview({
               {images[c.key] ? <img src={images[c.key]!} alt="" /> : <div className="preview-noimg">No photo</div>}
               <div>
                 <div className="preview-title">{title || <span className="muted">No title</span>}</div>
-                <div className="preview-price">{price != null ? `£${price.toFixed(2)}` : "No price"} <span className="muted">· SKU {sku}</span></div>
+                {accountPrices[c.key]?.length ? (
+                  <div className="preview-price">
+                    {accountPrices[c.key].map((a) => {
+                      const v = a.id in live ? live[a.id] : a.price;
+                      const changed = a.id in live && live[a.id] !== a.price;
+                      return (
+                        <div key={a.id}>
+                          {v != null ? `£${v.toFixed(2)}` : "No price"} <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>on {a.name}</span>
+                          {changed && <span className="follows-tag" title="Typed in Price and profit on each account, not saved yet">not saved</span>}
+                        </div>
+                      );
+                    })}
+                    <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>SKU {sku}</span>
+                  </div>
+                ) : (
+                  <div className="preview-price">{price != null ? `£${price.toFixed(2)}` : "No price"} <span className="muted">· SKU {sku}</span></div>
+                )}
                 {d.condition ? <div className="hint">Condition: {String(d.condition)}</div> : null}
               </div>
             </div>
