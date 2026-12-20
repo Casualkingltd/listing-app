@@ -7,6 +7,7 @@ import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { log } from "@/lib/connectors/common";
 import { approveSkus } from "@/lib/skus";
 import { ensureTitleVariants } from "@/lib/titleVariants";
+import { listingKeyFor } from "@/lib/channels";
 import { checkAmazonListing, clickDropFetchTracking, startPublish, startPublishAll, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -96,13 +97,20 @@ export async function approveAndPublishAction(f: FormData) {
   return publishAllAction(f);
 }
 
-/** Approves every channel's listing for this product as it reads now, without publishing anything. */
+/** Approves the SKUs and every channel's listing for this product as they read now, without publishing anything. */
 export async function approveAllListingsAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("product_id"));
+  const p = db().prepare(`SELECT sku, sku_ok FROM products WHERE id = ?`).get(id) as { sku: string; sku_ok: number } | undefined;
+  if (!p) redirect("/products");
+  try {
+    if (p.sku_ok === 0) approveSkus(id, p.sku, {});
+  } catch (e) {
+    redirect(`/products/${id}?skumsg=${enc(`The SKUs could not be approved: ${msgOf(e)} Fix them here, then press Approve all channels again.`)}&bad=1#skus`);
+  }
   const n = db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND status != 'approved'`).run(id).changes;
   if (n) await ensureTitleVariants(id).catch(() => {});
-  redirect(`/products/${id}?skumsg=${enc(n ? `${n} channel listing(s) approved. Nothing is published until you press Publish below.` : "Every channel is already approved.")}#preview`);
+  redirect(`/products/${id}?skumsg=${enc(n ? `SKUs and ${n} channel listing(s) approved. Nothing is published until you press Publish below.` : "The SKUs and every channel are already approved.")}#preview`);
 }
 
 /** Sends the current prices (and the rest of the listing) to every account this product is live on. */
@@ -120,6 +128,20 @@ export async function publishOneAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("product_id"));
   const aid = Number(f.get("account_id"));
+  // Pressing Publish approves this product's SKUs and this marketplace's listing as they are now.
+  const p = db().prepare(`SELECT sku, sku_ok FROM products WHERE id = ?`).get(id) as { sku: string; sku_ok: number } | undefined;
+  if (!p) redirect("/products");
+  try {
+    if (p.sku_ok === 0) approveSkus(id, p.sku, {});
+  } catch (e) {
+    redirect(`/products/${id}?skumsg=${enc(`The SKUs could not be approved: ${msgOf(e)} Fix them here, then press Publish again.`)}&bad=1#skus`);
+  }
+  const acc = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(aid) as { channel: string } | undefined;
+  if (acc) {
+    const key = listingKeyFor(acc.channel);
+    const r = db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND channel = ? AND status != 'approved'`).run(id, key);
+    if (r.changes) await ensureTitleVariants(id, key).catch(() => {});
+  }
   const started = startPublish(id, aid);
   redirect(`/products/${id}?msg=${enc(started ? "Publishing... products with many variations take a few minutes; this page updates by itself." : "Already publishing to this account.")}#where`);
 }

@@ -70,7 +70,7 @@ async function buildInput(productId: number, accountId: number, check = false) {
   if (!p || !a) throw new Error("Product or account not found");
   if (!isConnectable(a.channel)) throw new Error("This marketplace has no direct connection yet; use Export.");
   if (!a.connected) throw new Error("This account is not connected yet.");
-  if (!check && p.sku_ok === 0) throw new Error("Approve the SKUs first (top of the product page).");
+  if (!check && p.sku_ok === 0) throw new Error("The SKUs are not approved yet. Press Approve all channels, or Fix the SKUs.");
   const l = getListings(p.id)[listingKeyFor(a.channel)];
   if (!l) throw new Error("No listing written for this marketplace yet.");
   if (!check && l.status !== "approved") throw new Error("Approve the listing for this marketplace first.");
