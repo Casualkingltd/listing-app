@@ -5,8 +5,8 @@ import { marketplaceLabel } from "@/lib/channels";
 import { ChannelMark } from "@/components/Brand";
 import { listAccounts } from "@/lib/products";
 import { db } from "@/lib/db";
-import { currentPrice, listWatched, targetFor, waitingSuggestions } from "@/lib/competitors";
-import { quickFloorAction, quickWatchAction, useAccountPriceAction } from "@/app/competitor-actions";
+import { currentPrice, listWatched, repriceSettings, watchEverything, targetFor, waitingSuggestions } from "@/lib/competitors";
+import { quickFloorAction, quickWatchAction, repriceSettingsAction } from "@/app/competitor-actions";
 import { AccountPriceChips } from "@/components/AccountPriceChips";
 import { SubmitButton } from "@/components/SubmitButton";
 
@@ -33,7 +33,14 @@ function Stat({ href, value, label, note, tone }: { href: string; value: string 
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ pw?: string; pc?: string; pcbad?: string }> }) {
   const { pw, pc, pcbad } = await searchParams;
+  const rs = repriceSettings();
+  watchEverything();
   const watched = listWatched();
+  // Products whose price is about to move (or that need a cost price) first, then the rest.
+  const shown = watched
+    .map((w) => ({ w, moving: w.accounts.some((a) => a.enabled && targetFor(w, a).price != null && targetFor(w, a).price !== currentPrice(a)) || (w.cost_price == null && w.floor_price == null) }))
+    .sort((a, b) => Number(b.moving) - Number(a.moving))
+    .slice(0, 25);
   const priceWaiting = waitingSuggestions();
   const skus = db().prepare(`SELECT sku FROM products WHERE status != 'generating' ORDER BY sku LIMIT 3000`).all() as { sku: string }[];
   const user = await currentUser();
@@ -49,7 +56,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     d.po.toSend > 0 && { href: "/purchasing", text: `${plural(d.po.toSend, "purchase order")} ready to send`, tone: "warn" },
     d.po.toPay > 0 && { href: "/purchasing", text: `${plural(d.po.toPay, "website order")} to pay`, tone: "warn" },
     d.stock.lowCount > 0 && { href: "/stock", text: `${plural(d.stock.lowCount, "SKU")} at 2 or fewer`, tone: "warn" },
-    priceWaiting > 0 && { href: "/#price-check", text: `${plural(priceWaiting, "product")} with a new suggested price`, tone: "warn" },
+    priceWaiting > 0 && { href: "/#price-check", text: `${plural(priceWaiting, "product")} the price check could not reprice`, tone: "warn" },
     d.listings.drafts > 0 && { href: "/products", text: `${plural(d.listings.drafts, "product")} waiting for approval`, tone: "warn" },
   ].filter(Boolean) as { href: string; text: string; tone: string }[];
 
@@ -158,63 +165,62 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <section className="card dash-wide" id="price-check">
           <div className="spread" style={{ alignItems: "baseline" }}>
             <div>
-              <h2 style={{ margin: 0 }}>Price check</h2>
-              <span className="muted" style={{ fontSize: 13 }}>Give a SKU your lowest price. The AI keeps checking competitors and moves the price on each account up or down, never below it.</span>
+              <h2 style={{ margin: 0 }}>Price check <span className="badge approved" style={{ verticalAlign: "middle" }}>Always on</span></h2>
+              <span className="muted" style={{ fontSize: 13 }}>Every SKU on a selling account is checked against competitors and repriced on each account by itself: {gbp(rs.beatBy)} under the cheapest, up or down, never below {gbp(rs.minProfit)} profit after cost, fees, VAT, postage and packaging.</span>
             </div>
             <Link href="/price-watch">Price watch</Link>
           </div>
           {pc && <p className={pcbad ? "warn" : "ok"} style={{ margin: "10px 0 0" }}>{pc}</p>}
-          <form action={quickWatchAction} className="row" style={{ marginTop: 12, alignItems: "flex-end" }}>
-            <label style={{ flex: 2, minWidth: 200 }}>
-              SKU
-              <input name="sku" list="pc-skus" placeholder="Type or pick a SKU" required />
-              <datalist id="pc-skus">{skus.map((s) => <option key={s.sku} value={s.sku} />)}</datalist>
-            </label>
-            <label style={{ flex: 1, minWidth: 140 }}>
-              Lowest price (£)
-              <input name="floor" inputMode="decimal" placeholder="e.g. 12.99" required />
-            </label>
-            <SubmitButton pending="Starting...">Start price check</SubmitButton>
-          </form>
-          {watched.length > 0 && (
+          <div className="row" style={{ marginTop: 12, alignItems: "flex-end", gap: 24 }}>
+            <form action={repriceSettingsAction} className="row" style={{ alignItems: "flex-end" }}>
+              <label style={{ width: 150 }}>
+                Minimum profit (£)
+                <input name="min_profit" inputMode="decimal" defaultValue={rs.minProfit.toFixed(2)} />
+              </label>
+              <label style={{ width: 150 }}>
+                Under the cheapest by (£)
+                <input name="beat_by" inputMode="decimal" defaultValue={rs.beatBy.toFixed(2)} />
+              </label>
+              <SubmitButton className="secondary" pending="Saving...">Save</SubmitButton>
+            </form>
+            <form action={quickWatchAction} className="row" style={{ alignItems: "flex-end", flex: 1 }}>
+              <label style={{ flex: 2, minWidth: 180 }}>
+                Own lowest price for one SKU (optional)
+                <input name="sku" list="pc-skus" placeholder="Type or pick a SKU" required />
+                <datalist id="pc-skus">{skus.map((s) => <option key={s.sku} value={s.sku} />)}</datalist>
+              </label>
+              <label style={{ width: 120 }}>
+                Lowest (£)
+                <input name="floor" inputMode="decimal" placeholder="blank: profit" />
+              </label>
+              <SubmitButton pending="Starting...">Check now</SubmitButton>
+            </form>
+          </div>
+          {shown.length > 0 ? (
             <div className="table-scroll">
               <table className="dash-table">
-                <thead><tr><th>SKU</th><th>Lowest</th><th>Each account: price now → suggested</th><th>Mode</th><th></th></tr></thead>
+                <thead><tr><th>SKU</th><th>Lowest</th><th>Each account: price now → next price</th><th>Mode</th></tr></thead>
                 <tbody>
-                  {watched.map((w) => {
-                    const moves = w.accounts.some((a) => {
-                      const t = targetFor(w, a);
-                      return a.enabled && t.price != null && t.price !== currentPrice(a);
-                    });
-                    return (
-                      <tr key={w.product_id}>
-                        <td><Link href={`/price-watch?sku=${w.product_id}#rule`}><strong>{w.sku}</strong></Link><div className="muted" style={{ fontSize: 13 }}>{w.title}</div></td>
-                        <td>
-                          <form action={quickFloorAction} className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
-                            <input type="hidden" name="id" value={w.product_id} />
-                            <input name="floor" inputMode="decimal" defaultValue={w.floor_price ?? ""} placeholder="set" style={{ width: 72 }} aria-label={`Lowest price for ${w.sku}`} />
-                            <button className="secondary" style={{ padding: "4px 8px" }}>Save</button>
-                          </form>
-                        </td>
-                        <td><AccountPriceChips w={w} /><div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{w.last_run ? `Checked ${w.last_run} UTC` : "First check running..."}</div></td>
-                        <td><span className={`badge ${w.mode === "auto" ? "approved" : ""}`} title={w.mode === "auto" ? "Prices change by themselves" : "You press Use to change prices"}>{w.mode === "auto" ? "Auto" : "Suggest"}</span></td>
-                        <td>
-                          {moves && (
-                            <form action={useAccountPriceAction}>
-                              <input type="hidden" name="id" value={w.product_id} />
-                              <input type="hidden" name="account" value="all" />
-                              <input type="hidden" name="back" value="home" />
-                              <SubmitButton pending="Changing...">Use suggested</SubmitButton>
-                            </form>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {shown.map(({ w }) => (
+                    <tr key={w.product_id}>
+                      <td><Link href={`/price-watch?sku=${w.product_id}#rule`}><strong>{w.sku}</strong></Link><div className="muted" style={{ fontSize: 13 }}>{w.title}</div></td>
+                      <td>
+                        <form action={quickFloorAction} className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+                          <input type="hidden" name="id" value={w.product_id} />
+                          <input name="floor" inputMode="decimal" defaultValue={w.floor_price ?? ""} placeholder="auto" style={{ width: 80 }} aria-label={`Lowest price for ${w.sku}`} title="Blank: the price that leaves your minimum profit on each account" />
+                          <button className="secondary" style={{ padding: "4px 8px" }}>Save</button>
+                        </form>
+                        {w.cost_price == null && w.floor_price == null && w.accounts.every((a) => a.profit_floor == null) && <Link href={`/products/${w.product_id}`} className="badge error" style={{ marginTop: 4 }}>Add cost price</Link>}
+                      </td>
+                      <td><AccountPriceChips w={w} /><div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{w.mode === "off" ? "Turned off for this SKU" : w.last_run ? `Checked ${w.last_run} UTC. ${w.last_note ?? ""}` : "First check coming up..."}</div></td>
+                      <td><span className={`badge ${w.mode === "auto" ? "approved" : w.mode === "off" ? "error" : ""}`}>{w.mode === "auto" ? "Auto" : w.mode === "off" ? "Off" : "Suggest"}</span></td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
+              {watched.length > shown.length && <p className="muted" style={{ margin: "8px 0 0" }}>Showing {shown.length} of {watched.length} SKUs, the ones moving first. <Link href="/price-watch">See them all</Link></p>}
             </div>
-          )}
+          ) : <p className="muted">No SKUs on a selling account yet. Each one joins here by itself once it is.</p>}
         </section>
 
         <section className="card dash-wide">
