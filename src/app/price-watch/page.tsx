@@ -1,9 +1,15 @@
 import { PageTabs, WATCH_TABS } from "@/components/PageTabs";
 import { db } from "@/lib/db";
-import { listWatched, priceLog, targetPrice } from "@/lib/competitors";
-import { addCompetitorsAction, checkNowAction, manualPriceAction, removeCompetitorAction, saveRuleAction, unwatchSkuAction, useSuggestedAction, watchSkuAction } from "@/app/competitor-actions";
+import { currentPrice, listWatched, MAX_AUTO_MOVE, priceLog, targetFor } from "@/lib/competitors";
+import { MARKETPLACES, marketplaceLabel } from "@/lib/channels";
+import {
+  addCompetitorsAction, checkNowAction, competitorMarketplaceAction, manualPriceAction, removeCompetitorAction, resetAccountPriceAction,
+  saveAccountRuleAction, saveRuleAction, unwatchSkuAction, useAccountPriceAction, watchSkuAction,
+} from "@/app/competitor-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { ChannelMark } from "@/components/Brand";
+import { AccountPriceChips } from "@/components/AccountPriceChips";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +20,18 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
   const watched = listWatched();
   const current = watched.find((w) => String(w.product_id) === sp.sku) ?? null;
   const skus = db().prepare(`SELECT sku FROM products WHERE status != 'generating' ORDER BY sku LIMIT 3000`).all() as { sku: string }[];
-  const t = current ? targetPrice(current) : null;
   const log = current ? priceLog(current.product_id) : [];
+  const channels = current ? [...new Set(current.accounts.map((a) => a.channel))] : [];
+  const anyMove = current?.accounts.some((a) => {
+    const t = targetFor(current, a);
+    return a.enabled && t.price != null && t.price !== currentPrice(a);
+  });
   return (
     <>
       <PageTabs items={WATCH_TABS} current="/price-watch" />
       <div className="spread">
         <h1>Price Watch</h1>
-        <span className="hint">Watch competitors for each SKU and move your price with them, never below your lowest price.</span>
+        <span className="hint">Each selling account gets its own price from the competitors on that marketplace, never below your lowest price.</span>
       </div>
       {sp.msg && <p className={sp.bad ? "warn" : "ok"}>{sp.msg}</p>}
 
@@ -37,28 +47,21 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
       {watched.length > 0 ? (
         <div className="card" style={{ padding: 0 }}>
           <table className="profit-table">
-            <thead><tr><th>SKU</th><th>Your price</th><th>Cheapest competitor</th><th>Target</th><th>Lowest you go</th><th>Competitors</th><th>Mode</th><th>Last check</th></tr></thead>
+            <thead><tr><th>SKU</th><th>Lowest you go</th><th>Price on each account (now → suggested)</th><th>Mode</th><th>Last check</th></tr></thead>
             <tbody>
-              {watched.map((w) => {
-                const x = targetPrice(w);
-                const below = x.price != null && w.sell_price != null && x.price < w.sell_price;
-                return (
-                  <tr key={w.product_id} className={current?.product_id === w.product_id ? "selected" : ""}>
-                    <td><a href={`/price-watch?sku=${w.product_id}#rule`}><strong>{w.sku}</strong></a><div className="hint">{w.title}</div></td>
-                    <td>{gbp(w.sell_price)}</td>
-                    <td>{x.cheapest ? <>{gbp(x.cheapest.price! + (w.match_postage ? x.cheapest.postage ?? 0 : 0))} <span className="hint">{x.cheapest.label}</span></> : <span className="muted">-</span>}</td>
-                    <td className={below ? "error" : ""}>{gbp(x.price)}</td>
-                    <td>{w.floor_price == null ? <span className="badge error">Not set</span> : gbp(w.floor_price)}</td>
-                    <td>{w.competitors.length}</td>
-                    <td><span className={`badge ${w.mode === "auto" ? "approved" : ""}`}>{w.mode === "auto" ? "Auto" : "Suggest"}</span></td>
-                    <td className="hint">{w.last_run ? `${w.last_run} UTC` : "Not yet"}</td>
-                  </tr>
-                );
-              })}
+              {watched.map((w) => (
+                <tr key={w.product_id} className={current?.product_id === w.product_id ? "selected" : ""}>
+                  <td><a href={`/price-watch?sku=${w.product_id}#rule`}><strong>{w.sku}</strong></a><div className="hint">{w.title}</div></td>
+                  <td>{w.floor_price == null ? <span className="badge error">Not set</span> : gbp(w.floor_price)}</td>
+                  <td><AccountPriceChips w={w} /></td>
+                  <td><span className={`badge ${w.mode === "auto" ? "approved" : ""}`}>{w.mode === "auto" ? "Auto" : "Suggest"}</span></td>
+                  <td className="hint">{w.last_run ? `${w.last_run} UTC` : "Not yet"}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
-      ) : <p className="muted">No SKUs watched yet. Add one above.</p>}
+      ) : <p className="muted">No SKUs watched yet. Add one above, or from Price check on the home page.</p>}
 
       {current && (
         <div className="stack" id="rule">
@@ -66,17 +69,17 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
           <div className="grid2">
             <form action={saveRuleAction} className="card stack">
               <input type="hidden" name="id" value={current.product_id} />
-              <h3 style={{ margin: 0 }}>Price rule</h3>
+              <h3 style={{ margin: 0 }}>Price rule (every account)</h3>
               <div className="grid2">
                 <label className="required">
                   Lowest price you will go to (£)
                   <input name="floor" inputMode="decimal" defaultValue={current.floor_price ?? ""} placeholder={current.cost_price ? `cost is £${current.cost_price.toFixed(2)}` : "e.g. 14.99"} />
-                  <span className="hint">Your price never goes below this.</span>
+                  <span className="hint">No account ever goes below this. An account can have its own below.</span>
                 </label>
                 <label>
                   Highest price (£)
                   <input name="ceiling" inputMode="decimal" defaultValue={current.ceiling_price ?? ""} placeholder="optional" />
-                  <span className="hint">When competitors are dearer, it rises to this at most.</span>
+                  <span className="hint">When competitors are dearer, the price rises to this at most.</span>
                 </label>
                 <label>
                   Beat the cheapest by
@@ -87,25 +90,36 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
                   <span className="hint">0 matches the cheapest price.</span>
                 </label>
                 <label>
-                  Check every
+                  Check competitor links every
                   <select name="every_hours" defaultValue={String(current.every_hours)}>
                     {[1, 2, 3, 6, 12, 24].map((h) => <option key={h} value={h}>{h} hour{h > 1 ? "s" : ""}</option>)}
                   </select>
                 </label>
               </div>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+                <input type="checkbox" name="use_ai" defaultChecked={!!current.use_ai} style={{ width: "auto", flex: "none" }} /> <span>AI market check: the AI searches each marketplace for the same item and counts the cheapest prices it finds as competitors</span>
+              </label>
+              <label>
+                AI market check every
+                <select name="ai_every_hours" defaultValue={String(current.ai_every_hours)}>
+                  {[6, 12, 24, 48, 168].map((h) => <option key={h} value={h}>{h === 168 ? "week" : `${h} hours`}</option>)}
+                </select>
+                <span className="hint">Each AI check uses your AI key (web search), so it runs less often than the link checks.</span>
+              </label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
                 <input type="checkbox" name="match_postage" defaultChecked={!!current.match_postage} style={{ width: "auto" }} /> Compare price + postage (your listings have free postage)
               </label>
               <label>
                 When a competitor changes price
                 <select name="mode" defaultValue={current.mode}>
-                  <option value="suggest">Suggest the new price; I change it</option>
-                  <option value="auto">Change my price automatically</option>
+                  <option value="suggest">Suggest the new price; I press Use</option>
+                  <option value="auto">Change my price on each account automatically</option>
                 </select>
+                <span className="hint">Automatic changes never go below the lowest price, and a jump of more than {Math.round(MAX_AUTO_MOVE * 100)}% in one go waits for you to press Use.</span>
               </label>
               <div className="row">
                 <SubmitButton pending="Saving...">Save rule</SubmitButton>
-                <ConfirmButton className="danger-outline" formAction={unwatchSkuAction} message={`Stop watching ${current.sku}? Its competitor links are removed.`}>Stop watching</ConfirmButton>
+                <ConfirmButton className="danger-outline" formAction={unwatchSkuAction} message={`Stop watching ${current.sku}? Its competitor links are removed and every account goes back to its normal price.`}>Stop watching</ConfirmButton>
               </div>
             </form>
 
@@ -113,33 +127,112 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
               <h3 style={{ margin: 0 }}>Now</h3>
               <table>
                 <tbody>
-                  <tr><th>Your price</th><td><strong>{gbp(current.sell_price)}</strong></td></tr>
-                  <tr><th>Target</th><td><strong className={t?.price != null && current.sell_price != null && t.price < current.sell_price ? "error" : ""}>{gbp(t?.price)}</strong></td></tr>
-                  <tr><th>Why</th><td className="hint">{t?.note}</td></tr>
-                  {current.cost_price != null && t?.price != null && <tr><th>Before fees</th><td>{gbp(t.price - current.cost_price)} over cost</td></tr>}
                   <tr><th>Last check</th><td className="hint">{current.last_run ? `${current.last_run} UTC. ${current.last_note ?? ""}` : "Not yet"}</td></tr>
+                  <tr><th>AI market check</th><td className="hint">{!current.use_ai ? "Off" : current.ai_checked_at ? `${current.ai_checked_at} UTC` : "Not yet"}</td></tr>
+                  {current.cost_price != null && <tr><th>Cost</th><td>{gbp(current.cost_price)}</td></tr>}
                 </tbody>
               </table>
               <div className="row">
-                <form action={checkNowAction}><input type="hidden" name="id" value={current.product_id} /><SubmitButton className="secondary" pending="Checking...">Check now</SubmitButton></form>
-                {t?.price != null && t.price !== current.sell_price && (
-                  <form action={useSuggestedAction}><input type="hidden" name="id" value={current.product_id} /><SubmitButton pending="Changing...">Use {gbp(t.price)} now</SubmitButton></form>
-                )}
+                <form action={checkNowAction}><input type="hidden" name="id" value={current.product_id} /><SubmitButton className="secondary" pending="Checking...">Check links now</SubmitButton></form>
+                {!!current.use_ai && <form action={checkNowAction}><input type="hidden" name="id" value={current.product_id} /><input type="hidden" name="market" value="1" /><SubmitButton className="secondary" pending="The AI is searching (about a minute)...">Check links + AI market now</SubmitButton></form>}
+                {anyMove && <form action={useAccountPriceAction}><input type="hidden" name="id" value={current.product_id} /><input type="hidden" name="account" value="all" /><SubmitButton pending="Changing...">Use every suggested price</SubmitButton></form>}
               </div>
-              <span className="hint">A new price is saved and sent to every account where this SKU is live.</span>
+              <span className="hint">A new price goes to that account only, and is sent straight away where the product is live.</span>
             </div>
           </div>
 
           <div className="card stack">
-            <h3 style={{ margin: 0 }}>Competitors ({current.competitors.length})</h3>
+            <h3 style={{ margin: 0 }}>Each account</h3>
+            {current.accounts.length === 0 ? <p className="muted">This product is not on any selling account yet. Tick accounts on the product page.</p> : (
+              <div className="table-scroll">
+                <table>
+                  <thead><tr><th>Account</th><th>Price now</th><th>Cheapest competitor there</th><th>Suggested</th><th>Own lowest / highest (£)</th><th></th></tr></thead>
+                  <tbody>
+                    {current.accounts.map((a) => {
+                      const t = targetFor(current, a);
+                      const now = currentPrice(a);
+                      const differs = t.price != null && t.price !== now;
+                      return (
+                        <tr key={a.account_id} className={a.enabled ? "" : "muted"}>
+                          <td><span className="row" style={{ gap: 6 }}><ChannelMark channel={a.channel} size={16} /><strong>{a.name}</strong></span><div className="hint">{a.status === "listed" ? (a.connected ? "Live" : "Live (file)") : "Not published yet"}</div></td>
+                          <td><strong>{gbp(now)}</strong><div className="hint">{a.price != null ? `set by price check${a.changed_at ? ` ${a.changed_at} UTC` : ""}` : "normal price"}</div></td>
+                          <td>{t.cheapest ? <>{t.cheapest.url ? <a href={t.cheapest.url} target="_blank" rel="noreferrer">{gbp(t.cheapest.total)}</a> : gbp(t.cheapest.total)} <span className="hint">{t.cheapest.label}</span></> : <span className="muted">none yet</span>}</td>
+                          <td>
+                            <strong style={differs ? { color: t.price! < (now ?? 0) ? "var(--bad)" : "var(--ok)" } : undefined}>{a.enabled ? gbp(t.price) : "left out"}</strong>
+                            {a.enabled && <div className="hint">{a.note ?? t.note}</div>}
+                          </td>
+                          <td>
+                            <form action={saveAccountRuleAction} className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+                              <input type="hidden" name="id" value={current.product_id} />
+                              <input type="hidden" name="account" value={a.account_id} />
+                              <label className="row" style={{ flexDirection: "row", fontWeight: 400, gap: 4 }} title="Include this account in the price check"><input type="checkbox" name="enabled" defaultChecked={!!a.enabled} style={{ width: "auto" }} />on</label>
+                              <input name="floor" inputMode="decimal" defaultValue={a.floor_price ?? ""} placeholder={current.floor_price != null ? current.floor_price.toFixed(2) : "lowest"} style={{ width: 72 }} />
+                              <input name="ceiling" inputMode="decimal" defaultValue={a.ceiling_price ?? ""} placeholder={current.ceiling_price != null ? current.ceiling_price.toFixed(2) : "highest"} style={{ width: 72 }} />
+                              <button className="secondary" style={{ padding: "4px 10px" }}>Save</button>
+                            </form>
+                          </td>
+                          <td>
+                            <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+                              {a.enabled && differs && <form action={useAccountPriceAction}><input type="hidden" name="id" value={current.product_id} /><input type="hidden" name="account" value={a.account_id} /><SubmitButton pending="...">Use {gbp(t.price)}</SubmitButton></form>}
+                              {a.price != null && <form action={resetAccountPriceAction}><input type="hidden" name="id" value={current.product_id} /><input type="hidden" name="account" value={a.account_id} /><button className="secondary" style={{ padding: "4px 10px" }} title={`Back to the normal price ${gbp(a.base_price)}`}>Normal price</button></form>}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {!!current.use_ai && (
+            <div className="card stack">
+              <h3 style={{ margin: 0 }}>AI market check</h3>
+              {channels.length === 0 ? <p className="muted">Runs once the product is on a selling account.</p> : (
+                <table>
+                  <thead><tr><th>Marketplace</th><th>Cheapest normal price</th><th>Middle</th><th>Dearest</th><th>What it found</th></tr></thead>
+                  <tbody>
+                    {channels.map((c) => {
+                      const m = current.marketData[c];
+                      return (
+                        <tr key={c}>
+                          <td><span className="row" style={{ gap: 6 }}><ChannelMark channel={c} size={16} />{marketplaceLabel(c)}</span></td>
+                          <td><strong>{gbp(m?.low)}</strong></td>
+                          <td>{gbp(m?.middle)}</td>
+                          <td>{gbp(m?.high)}</td>
+                          <td className="hint">{m ? <>{m.why} {m.sources.map((s, i) => <a key={s} href={s} target="_blank" rel="noreferrer" style={{ marginRight: 6 }}>[{i + 1}]</a>)} <span>({m.at} UTC)</span></> : "Not checked yet."}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+              <span className="hint">eBay is read from eBay&apos;s own search (your listing left out). Other marketplaces are found by the AI searching the web. Exact competitor links below are more reliable: add them for the sellers you really compete with.</span>
+            </div>
+          )}
+
+          <div className="card stack">
+            <h3 style={{ margin: 0 }}>Competitor links ({current.competitors.length})</h3>
             {current.competitors.length > 0 && (
               <div className="table-scroll">
                 <table>
-                  <thead><tr><th>Competitor</th><th>Price</th><th>Postage</th><th>Checked</th><th>Type a price</th><th></th></tr></thead>
+                  <thead><tr><th>Competitor</th><th>Counts for</th><th>Price</th><th>Postage</th><th>Checked</th><th>Type a price</th><th></th></tr></thead>
                   <tbody>
                     {current.competitors.map((c) => (
                       <tr key={c.id}>
                         <td><a href={c.url} target="_blank" rel="noreferrer">{c.label}</a>{c.error && <div className="error" style={{ fontSize: 12 }}>{c.error}</div>}</td>
+                        <td>
+                          <form action={competitorMarketplaceAction} className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+                            <input type="hidden" name="id" value={current.product_id} />
+                            <input type="hidden" name="cid" value={c.id} />
+                            <select name="marketplace" defaultValue={c.marketplace ?? ""} style={{ width: "auto" }}>
+                              <option value="">Every account</option>
+                              {MARKETPLACES.map((m) => <option key={m.key} value={m.key}>{m.label} accounts</option>)}
+                            </select>
+                            <button className="secondary" style={{ padding: "4px 8px" }}>Save</button>
+                          </form>
+                        </td>
                         <td><strong>{gbp(c.price)}</strong>{c.manual ? <span className="hint"> typed</span> : null}</td>
                         <td>{c.postage == null ? <span className="muted">-</span> : gbp(c.postage)}</td>
                         <td className="hint">{c.checked_at ? `${c.checked_at} UTC` : "Not yet"}</td>
@@ -172,6 +265,14 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
                 <textarea name="urls" rows={3} placeholder={"Paste as many as you like, one per line\nhttps://www.ebay.co.uk/itm/...\nhttps://www.amazon.co.uk/dp/..."} required />
                 <span className="hint">The price is read from each page. Some sites (often Amazon) block automatic checks: type their price in the table instead and it is used until a check reads a new one.</span>
               </label>
+              <label>
+                Counts for
+                <select name="marketplace" defaultValue="auto" style={{ width: "auto" }}>
+                  <option value="auto">Found from the link (eBay link → eBay accounts; other websites → every account)</option>
+                  <option value="">Every account</option>
+                  {MARKETPLACES.map((m) => <option key={m.key} value={m.key}>{m.label} accounts</option>)}
+                </select>
+              </label>
               <div><SubmitButton className="secondary" pending="Adding...">Add links</SubmitButton></div>
             </form>
           </div>
@@ -185,7 +286,7 @@ export default async function PriceWatchPage({ searchParams }: { searchParams: P
                   {log.map((l) => (
                     <tr key={l.id}>
                       <td className="hint">{l.at}</td>
-                      <td>{l.kind === "ours" ? <strong>Your price changed</strong> : `${l.label ?? "Competitor"} price`}</td>
+                      <td>{l.kind === "ours" ? <strong>Your price{l.account_name ? ` on ${l.account_name}` : ""} changed</strong> : `${l.label ?? "Competitor"} price`}</td>
                       <td>{gbp(l.old_price)}</td>
                       <td>{gbp(l.new_price)}</td>
                       <td className="hint">{l.note}</td>

@@ -624,6 +624,34 @@ const MIGRATIONS: string[] = [
      SELECT 'Vests', t.id FROM product_categories t
      WHERE t.parent_id IS NULL AND lower(trim(t.name)) = 'men'
        AND NOT EXISTS (SELECT 1 FROM product_categories c WHERE c.parent_id = t.id AND c.name COLLATE NOCASE IN ('Vests', 'Vest'));`,
+  // Price check per SKU and per selling account. A rule belongs to the product as listed (a variation's
+  // rule moves to its parent, as every variation shares one price on each account). Competitor links
+  // can belong to one marketplace; the AI's own market check is kept per marketplace; each account has
+  // its own price, lowest and highest price.
+  `INSERT OR IGNORE INTO price_rules (product_id, mode, floor_price, ceiling_price, beat_by, beat_unit, match_postage, every_hours)
+     SELECT p.parent_id, r.mode, r.floor_price, r.ceiling_price, r.beat_by, r.beat_unit, r.match_postage, r.every_hours
+     FROM price_rules r JOIN products p ON p.id = r.product_id WHERE p.parent_id IS NOT NULL;
+   UPDATE competitors SET product_id = (SELECT parent_id FROM products WHERE id = competitors.product_id)
+     WHERE product_id IN (SELECT id FROM products WHERE parent_id IS NOT NULL);
+   DELETE FROM price_rules WHERE product_id IN (SELECT id FROM products WHERE parent_id IS NOT NULL);
+   ALTER TABLE price_rules ADD COLUMN use_ai INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE price_rules ADD COLUMN ai_every_hours INTEGER NOT NULL DEFAULT 24;
+   ALTER TABLE price_rules ADD COLUMN ai_checked_at TEXT;
+   ALTER TABLE price_rules ADD COLUMN market TEXT;
+   ALTER TABLE competitors ADD COLUMN marketplace TEXT;
+   ALTER TABLE price_log ADD COLUMN account_id INTEGER;
+   CREATE TABLE price_rule_accounts (
+     product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     floor_price REAL,
+     ceiling_price REAL,
+     price REAL,
+     target REAL,
+     note TEXT,
+     changed_at TEXT,
+     PRIMARY KEY (product_id, account_id)
+   );`,
 ];
 
 function migrate(db: Database.Database) {
