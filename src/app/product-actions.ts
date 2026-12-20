@@ -4,12 +4,12 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
-import { createVariants, listVariants, syncSkuPhotosToColours, variantLabel } from "@/lib/variants";
+import { createVariants, listVariants, skuPhotosToColourMains, syncSkuPhotosToColours, variantLabel } from "@/lib/variants";
 import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { getProduct } from "@/lib/products";
 import { saveImage } from "@/lib/images";
-import { COLOUR_PHOTO_MAX, parseColourPhotos, type ColourPhotos } from "@/lib/colourPhotos";
+import { COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, installStarterPrompts, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
@@ -68,10 +68,9 @@ export async function setColourPhotosAction(id: number, map: ColourPhotos) {
     if (typeof v === "string" && PHOTO_NAME.test(v)) clean[k] = v;
     else if (Array.isArray(v)) clean[k] = [...new Set(v.filter((x) => typeof x === "string" && PHOTO_NAME.test(x)))].slice(0, COLOUR_PHOTO_MAX);
   }
-  const before = parseColourPhotos((db().prepare(`SELECT colour_photos FROM products WHERE id = ?`).get(id) as { colour_photos: string | null } | undefined)?.colour_photos);
   db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(Object.keys(clean).length ? JSON.stringify(clean) : null, id);
   // Each SKU shows its colour's main photo (also on purchase orders and the channels).
-  syncSkuPhotosToColours(id, before);
+  syncSkuPhotosToColours(id);
   revalidatePath(`/products/${id}`);
 }
 
@@ -190,7 +189,11 @@ export async function saveSkuTableAction(f: FormData) {
   try {
     const rows = JSON.parse(String(f.get("rows") || "[]")) as SkuRow[];
     const dels = JSON.parse(String(f.get("delete") || "[]")) as number[];
+    const photosBefore = Object.fromEntries(listVariants(id).map((v) => [v.id, v.image ?? null]));
     const r = saveSkuTable(id, rows, dels, approve, user.id, moveStock);
+    // A photo picked on a colour's SKU row becomes that colour's main photo, and every SKU of the colour gets it.
+    skuPhotosToColourMains(id, photosBefore);
+    syncSkuPhotosToColours(id);
     msg = `${approve ? "SKUs approved. Now check each channel's listing below." : "Saved."}${r.deleted ? ` Deleted ${r.deleted} variation(s).` : ""}`;
     if (r.pricesChanged) reprice = "&reprice=1";
   } catch (e) {

@@ -77,7 +77,7 @@ export default async function ProductPage({
   const hiddenChecks = m ? m.needs_checking.length - checks.length : 0;
   const required = requiredFor(choice).filter((r) => !coveredField(r, cover));
   const channelsList = listingChannels();
-  // SKUs with no photo, or another colour's photo, get their colour's main photo.
+  // Every SKU shows its colour's main photo (Add variation photos).
   if (!p.parent_id) syncSkuPhotosToColours(p.id);
   const variants = listVariants(p.id);
   // Colours of the variations, in the table's order, for the Variation photos section.
