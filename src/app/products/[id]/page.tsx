@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getListings, getProduct, getTargets, imagesForChannel, listAccounts, listSuppliers } from "@/lib/products";
 import { isConnectable } from "@/lib/connectors";
-import { approveAndPublishAction, checkAmazonAction, publishOneAction, updateLiveListingsAction } from "@/app/connector-actions";
+import { approveAllListingsAction, approveAndPublishAction, checkAmazonAction, publishOneAction, updateLiveListingsAction } from "@/app/connector-actions";
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
@@ -336,9 +336,19 @@ export default async function ProductPage({
 
       {isParent && (
         <div className="card stack" id="preview">
-          <h2 style={{ marginTop: 0 }}>Check every channel</h2>
+          <div className="spread">
+            <h2 style={{ margin: 0 }}>Check every channel</h2>
+            {listingKeys.length > 0 && (
+              <form action={approveAllListingsAction}>
+                <input type="hidden" name="product_id" value={p.id} />
+                <SubmitButton className={approvedCount === listingKeys.length ? "secondary" : undefined} pending="Approving...">
+                  {approvedCount === listingKeys.length ? "All channels approved" : `Approve all channels (${listingKeys.length - approvedCount} to do)`}
+                </SubmitButton>
+              </form>
+            )}
+          </div>
           {skumsg && !bad && /approved/.test(skumsg) && <p className="ok">{skumsg}</p>}
-          <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit one. Approve and publish below approves them all at once.</p>
+          <p className="hint" style={{ margin: 0 }}>This is how each listing will read. Press Change to edit one, or Approve all channels to approve every listing as it reads now. Nothing is published until you press Publish below.</p>
           <ListingPreview channels={channelsList} listings={listings} images={previewImages} price={p.sell_price} sku={p.sku} accountsFor={accountsFor} accountPrices={accountPrices} />
         </div>
       )}

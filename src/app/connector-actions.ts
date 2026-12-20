@@ -96,6 +96,15 @@ export async function approveAndPublishAction(f: FormData) {
   return publishAllAction(f);
 }
 
+/** Approves every channel's listing for this product as it reads now, without publishing anything. */
+export async function approveAllListingsAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("product_id"));
+  const n = db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND status != 'approved'`).run(id).changes;
+  if (n) await ensureTitleVariants(id).catch(() => {});
+  redirect(`/products/${id}?skumsg=${enc(n ? `${n} channel listing(s) approved. Nothing is published until you press Publish below.` : "Every channel is already approved.")}#preview`);
+}
+
 /** Sends the current prices (and the rest of the listing) to every account this product is live on. */
 export async function updateLiveListingsAction(f: FormData) {
   await requireUser();
