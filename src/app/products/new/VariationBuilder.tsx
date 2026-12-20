@@ -237,7 +237,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
 
       <div className="var-ai stack">
         <strong>Let the AI read the screenshots</strong>
-        <span className="hint">Upload screenshots of the supplier&apos;s page, label, care label or size chart, or pick them from Photo room. The AI reads them (and the link above) once. Your product photos in step 1 are not read.</span>
+        <span className="hint">Upload screenshots of the supplier&apos;s page, label, care label or size chart, or pick them from Photo room. The AI reads them (and the link above) once. Your product photos in box 1 are not read.</span>
         <div className="row" style={{ gap: 16 }}>
           <label className="check">
             <input type="checkbox" checked={fillForm} onChange={(e) => saveOpts(e.target.checked, readVars)} />
