@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getProduct, getTargets } from "@/lib/products";
 import { accountOptions } from "@/lib/pickers";
+import { parseFix } from "@/lib/aplus/fix";
+import { DirtyNote } from "@/components/DirtyNote";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AplusSaveBar } from "@/components/AplusSaveBar";
 import { listAplus } from "@/lib/aplus/store";
@@ -64,6 +66,16 @@ function Preview({ image, w, h, label }: { image: string | null; w: number; h: n
         <img src={`/files/${image}`} alt="" />
         <figcaption>Phone width</figcaption>
       </figure>
+    </div>
+  );
+}
+
+function FixNote({ msg, productId, lead }: { msg: string; productId: number; lead?: string }) {
+  const f = parseFix(msg, productId);
+  return (
+    <div className="warn fix-note">
+      <span>{lead && <b>{lead} </b>}{f.text}</span>
+      {f.href && <a className="button" href={f.href}>{f.label} →</a>}
     </div>
   );
 }
@@ -231,8 +243,8 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
         </div>
       )}
       {sp.msg && <p className="ok">{sp.msg}</p>}
-      {sp.err && <p className="warn">{sp.err}</p>}
-      {row.error && <p className="warn">Last step did not finish: {row.error}</p>}
+      {sp.err && <FixNote msg={sp.err} productId={p.id} />}
+      {row.error && <FixNote msg={row.error} productId={p.id} lead="Last step did not finish:" />}
       {row.busy && <p className="ok">Working on it: {gemini ? `Gemini is designing the banners (${doc.modules.filter((m) => m.on && m.image).length} of ${doc.modules.filter((m) => m.on).length} ready, about a minute each)` : "writing, drawing or sending"}. This page updates by itself.</p>}
 
       <form action={aplusWriteAction} className={`card stack ${todoClass(todo.filter((t) => t.id === "write"))}`} id="write">
@@ -362,19 +374,20 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
             {b.on && b.images.desktop && <SubmitButton className="secondary" formAction={aplusRedesignAction.bind(null, "brand")} pending="Starting...">{gemini ? "Design the Brand Story again" : "Redraw"}</SubmitButton>}
           </div>
         </div>
-        <AplusSaveBar busy={row.busy} gemini={gemini} error={row.error || sp.err || null} todo={todo} />
+        <AplusSaveBar busy={row.busy} gemini={gemini} error={row.error || sp.err || null} todo={todo} productId={p.id} />
       </form>
 
       <div className="card stack" id="amazon">
         <h2 style={{ margin: 0 }}>3. Send to Amazon ({account.name})</h2>
         <SideStatus title="A+ banners" s={row.amazon} />
         {b.on && <SideStatus title="Brand Story" s={row.brand_amazon} />}
-        <form action={aplusSendAction} className="stack">
+        <form action={aplusSendAction} className="stack" id="send-form">
           {hidden}
-          <label>
+          <label id="asins" className="fix-target">
             ASINs to show it on (the main listing and every variation)
             <textarea name="asins" rows={2} defaultValue={row.amazon.asins.join(", ")} placeholder="B0XXXXXXXX, B0YYYYYYYY" />
           </label>
+          <DirtyNote formId="send-form" text="ASINs changed: press Send to Amazon below to save them and send." />
           <div className="spread" style={{ justifyContent: "flex-start" }}>
             <SubmitButton className="secondary" formAction={aplusFindAsinsAction} pending="Asking Amazon...">Find ASINs from my SKUs</SubmitButton>
             {row.busy ? <button type="button" disabled>Wait: still saving the banners</button> : <SubmitButton pending="Starting...">{row.amazon.key ? "Send changes for approval" : "Send to Amazon for approval"}</SubmitButton>}

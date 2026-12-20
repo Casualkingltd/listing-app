@@ -1,12 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
+import { parseFix } from "@/lib/aplus/fix";
 
 /** The bar that stays at the bottom of the A+ editor: one button saves every banner and the Brand Story,
  *  and the text says plainly whether everything is saved, still being made, or has unsaved edits. */
 type Todo = { id: string; label: string; why: string; bad: boolean };
 
-export function AplusSaveBar({ busy, gemini, error, todo }: { busy: boolean; gemini: boolean; error: string | null; todo: Todo[] }) {
+export function AplusSaveBar({ busy, gemini, error, todo, productId }: { busy: boolean; gemini: boolean; error: string | null; todo: Todo[]; productId: number }) {
+  const fix = error ? parseFix(error, productId) : null;
   const ref = useRef<HTMLDivElement>(null);
   const [dirty, setDirty] = useState(false);
   const [justDone, setJustDone] = useState(false);
@@ -69,7 +71,7 @@ export function AplusSaveBar({ busy, gemini, error, todo }: { busy: boolean; gem
     text = gemini ? "Saved. Gemini is remaking the banners you changed (about a minute each). Wait for the next message before sending." : "Saved. Drawing the pictures...";
   } else if (error || todo.some((t) => t.bad)) {
     state = "error";
-    text = todo.some((t) => t.bad) ? "Saved, but some pictures could not be made:" : `The last step did not finish: ${error}`;
+    text = todo.some((t) => t.bad) ? "Saved, but some pictures could not be made:" : `The last step did not finish: ${fix?.text ?? ""}`;
     list = todo;
   } else if (todo.length) {
     state = "todo";
@@ -95,6 +97,7 @@ export function AplusSaveBar({ busy, gemini, error, todo }: { busy: boolean; gem
       <div className="spread" style={{ justifyContent: "flex-end", gap: 8 }}>
         {state === "done" && <a className="button secondary" href="#amazon">Go to Send</a>}
         {(state === "todo" || state === "error") && list[0] && <a className="button secondary" href={`#${list[0].id}`}>Show me</a>}
+        {state === "error" && !list[0] && fix?.href && <a className="button secondary" href={fix.href}>{fix.label} →</a>}
         <button type="submit" disabled={s.pending}>{s.pending ? "Saving..." : "Save all changes"}</button>
       </div>
     </div>
