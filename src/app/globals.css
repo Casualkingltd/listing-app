@@ -259,6 +259,14 @@ button.linkish:hover { background: #f2f4f7; }
 .sku-photo img, .sku-photo .preview-noimg { width: 56px; height: 56px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 .sku-photo .preview-noimg { font-size: 10px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .sku-photo select { font-size: 11px; padding: 2px 4px; width: 80px; }
+button.sku-photo-btn { background: none; border: 0; padding: 0; box-shadow: none; cursor: pointer; color: inherit; }
+button.sku-photo-btn:hover img { border-color: #2563eb; }
+.sku-photo-change { font-size: 11px; color: #2563eb; text-decoration: underline; }
+.sku-photo-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+button.sku-photo-choice { background: #fff; border: 2px solid var(--line); border-radius: 8px; padding: 2px; cursor: pointer; box-shadow: none; }
+button.sku-photo-choice img { width: 96px; height: 96px; object-fit: contain; display: block; }
+button.sku-photo-choice:hover { border-color: #93c5fd; background: #fff; }
+button.sku-photo-choice.now { border-color: #2563eb; }
 .prompt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .prompt-peek { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fafbfc; }
 .drop-zone { border: 2px dashed #c7d2fe; background: #f8faff; border-radius: 12px; padding: 28px; text-align: center; cursor: pointer; display: flex; flex-direction: column; gap: 4px; align-items: center; }

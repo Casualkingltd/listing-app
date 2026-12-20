@@ -62,6 +62,8 @@ export function SkuTable({
   const [note, setNote] = useState("");
   const [ends99, setEnds99] = useState(false);
   const approveRef = useRef<HTMLInputElement>(null);
+  // Rows whose photo is being picked. The photo picked here is also the one on purchase orders.
+  const [photoFor, setPhotoFor] = useState<number[] | null>(null);
 
   const shown = rows.filter((r) => !deleted.includes(r.id));
   const allSel = shown.length > 0 && shown.every((r) => sel.has(r.id));
@@ -139,6 +141,28 @@ export function SkuTable({
     setValue("");
   }
 
+  const colourKey = (o: Record<string, string>) => Object.entries(o).find(([n]) => /colou?r/i.test(n))?.[1] ?? null;
+  /** Clicking one row's photo: the ticked rows if that row is ticked, else every row of the same colour, else just that row. */
+  function openPhotos(r?: SkuTableRow) {
+    let ids: number[];
+    if (!r || (sel.size && sel.has(r.id))) ids = targets().map((x) => x.id);
+    else {
+      const c = colourKey(r.options);
+      ids = c ? shown.filter((x) => colourKey(x.options) === c).map((x) => x.id) : [r.id];
+    }
+    setDialog(null);
+    setNote("");
+    setPhotoFor(ids);
+  }
+  function pickPhoto(name: string) {
+    if (!photoFor) return;
+    const t = new Set(photoFor);
+    setRows((rs) => rs.map((r) => (t.has(r.id) ? { ...r, image: name } : r)));
+    setPhotoFor(null);
+  }
+  const photoRows = photoFor ? shown.filter((r) => photoFor.includes(r.id)) : [];
+  const photoColours = [...new Set(photoRows.map((r) => colourKey(r.options)).filter(Boolean))];
+
   function useAi() {
     if (!aiSku) return;
     setMainSku(aiSku);
@@ -189,11 +213,12 @@ export function SkuTable({
       )}
 
       <div className="row sku-bulk">
-        <button type="button" className="secondary" onClick={() => { setDialog("price"); setValue(""); setNote(""); }}>Enter price</button>
-        <button type="button" className="secondary" onClick={() => { setDialog("qty"); setValue(""); setNote(""); }}>Enter quantity</button>
-        <button type="button" className="secondary" onClick={() => { setDialog("sku"); setValue(mainSku); setNote(""); }}>Enter SKU</button>
-        <button type="button" className="secondary" onClick={() => { setDialog("ean"); setValue(eanDefault); setNote(""); }}>Enter EAN</button>
-        {hasVariants && <button type="button" className="secondary" onClick={() => { setDialog("weight"); setValue(""); setNote(""); }}>Enter weight</button>}
+        <button type="button" className="secondary" onClick={() => { setPhotoFor(null); setDialog("price"); setValue(""); setNote(""); }}>Enter price</button>
+        <button type="button" className="secondary" onClick={() => { setPhotoFor(null); setDialog("qty"); setValue(""); setNote(""); }}>Enter quantity</button>
+        <button type="button" className="secondary" onClick={() => { setPhotoFor(null); setDialog("sku"); setValue(mainSku); setNote(""); }}>Enter SKU</button>
+        <button type="button" className="secondary" onClick={() => { setPhotoFor(null); setDialog("ean"); setValue(eanDefault); setNote(""); }}>Enter EAN</button>
+        {hasVariants && <button type="button" className="secondary" onClick={() => { setPhotoFor(null); setDialog("weight"); setValue(""); setNote(""); }}>Enter weight</button>}
+        <button type="button" className="secondary" onClick={() => openPhotos()}>Choose photo</button>
         {hasVariants && <button type="button" className="danger-outline" onClick={deleteSelected}>Delete</button>}
         <span className="hint">{sel.size ? `${sel.size} ticked` : "Nothing ticked: buttons change every row"}</span>
       </div>
@@ -217,6 +242,35 @@ export function SkuTable({
           )}
           {dialog === "weight" && <span className="hint">A number sets the weight in grams. +10% keeps the first size&apos;s weight and makes each bigger size 10% heavier than the one before, the same for every colour.</span>}
           {dialog === "sku" && hasVariants && <span className="hint">Each row gets this, then its {optionNames.join(" and ").toLowerCase()}, e.g. {skuFor(value || mainSku, shown[0] ?? initial[0])}.</span>}
+        </div>
+      )}
+      {photoFor && (
+        <div className="sku-dialog">
+          <div>
+            <strong>Choose the photo</strong>{" "}
+            <span className="hint">
+              for {photoRows.length === 1 ? photoRows[0].sku : `${photoRows.length} rows`}
+              {photoColours.length === 1 && photoRows.length > 1 ? ` (every ${photoColours[0]} row)` : ""}. This photo shows here and goes to the supplier on purchase orders. Tick rows first to pick for just those.
+            </span>
+          </div>
+          {images.length ? (
+            <div className="sku-photo-grid">
+              {images.map((name) => {
+                const now = photoRows.length > 0 && photoRows.every((r) => (r.image || images[0]) === name);
+                return (
+                  <button type="button" key={name} className={`sku-photo-choice${now ? " now" : ""}`} onClick={() => pickPhoto(name)} title={now ? "The photo now" : "Use this photo"}>
+                    <img src={`/files/${name}`} alt="" />
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>This product has no photos yet. Add them in the Photos section.</p>
+          )}
+          <div className="row">
+            <button type="button" className="secondary" onClick={() => setPhotoFor(null)}>Cancel</button>
+            <span className="hint">Press Save below to keep it.</span>
+          </div>
         </div>
       )}
       {note && <p className="warn" style={{ margin: 0 }}>{note}</p>}
@@ -243,9 +297,10 @@ export function SkuTable({
                 <td><input type="checkbox" checked={sel.has(r.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })} /></td>
                 {hasVariants && <td><button type="button" className="linklike" onClick={() => { if (shown.length > 1) setDeleted((d) => [...d, r.id]); else setNote("Keep at least one variation."); }}>Delete</button></td>}
                 <td>
-                  <div className="sku-photo">
+                  <button type="button" className="sku-photo sku-photo-btn" onClick={() => openPhotos(r)} title="Click to choose the photo for this SKU (also used on purchase orders)">
                     {(r.image || images[0]) ? <img src={`/files/${r.image || images[0]}`} alt="" /> : <div className="preview-noimg">No photo</div>}
-                  </div>
+                    <span className="sku-photo-change">Change</span>
+                  </button>
                 </td>
                 <td>
                   <input value={r.sku} onChange={(e) => (hasVariants ? set(r.id, "sku", e.target.value) : renameMain(e.target.value))} className={r.sku.length > SKU_MAX ? "bad" : ""} style={{ minWidth: 200 }} />
@@ -262,7 +317,7 @@ export function SkuTable({
         </table>
       </div>
       <p className="hint" style={{ margin: 0 }}>
-        Quantity and price here are used on every channel.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging (type it once for a size and every colour of that size gets it), used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
+        Click a photo to choose the one for that SKU: it is the photo the supplier sees on purchase orders. Quantity and price here are used on every channel.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging (type it once for a size and every colour of that size gets it), used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
       </p>
       <div className="row">
         {!approved && <span onClickCapture={() => approveRef.current && (approveRef.current.value = "1")}><SubmitButton pending="Saving...">Save and approve SKUs</SubmitButton></span>}
