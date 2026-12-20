@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getProduct, getTargets } from "@/lib/products";
 import { accountOptions } from "@/lib/pickers";
 import { SubmitButton } from "@/components/SubmitButton";
+import { AplusSaveBar } from "@/components/AplusSaveBar";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from "@/lib/aplus/store";
 import { imageAiReady } from "@/lib/aplus/imageAi";
@@ -341,6 +342,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
             {b.on && b.images.desktop && <SubmitButton className="secondary" formAction={aplusRedesignAction.bind(null, "brand")} pending="Starting...">{gemini ? "Design the Brand Story again" : "Redraw"}</SubmitButton>}
           </div>
         </div>
+        <AplusSaveBar busy={row.busy} gemini={gemini} error={row.error || sp.err || null} />
       </form>
 
       <div className="card stack" id="amazon">
@@ -355,7 +357,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
           </label>
           <div className="spread" style={{ justifyContent: "flex-start" }}>
             <SubmitButton className="secondary" formAction={aplusFindAsinsAction} pending="Asking Amazon...">Find ASINs from my SKUs</SubmitButton>
-            <SubmitButton pending="Starting...">{row.amazon.key ? "Send changes for approval" : "Send to Amazon for approval"}</SubmitButton>
+            {row.busy ? <button type="button" disabled>Wait: still saving the banners</button> : <SubmitButton pending="Starting...">{row.amazon.key ? "Send changes for approval" : "Send to Amazon for approval"}</SubmitButton>}
           </div>
           <span className="hint">ListFlow uploads the pictures, checks them with Amazon, saves the content, links the ASINs and submits it. Amazon reviews it (usually within 7 working days); the status above updates every hour.</span>
         </form>
