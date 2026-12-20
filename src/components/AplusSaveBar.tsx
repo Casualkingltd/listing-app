@@ -4,7 +4,9 @@ import { useFormStatus } from "react-dom";
 
 /** The bar that stays at the bottom of the A+ editor: one button saves every banner and the Brand Story,
  *  and the text says plainly whether everything is saved, still being made, or has unsaved edits. */
-export function AplusSaveBar({ busy, gemini, error }: { busy: boolean; gemini: boolean; error: string | null }) {
+type Todo = { id: string; label: string; why: string; bad: boolean };
+
+export function AplusSaveBar({ busy, gemini, error, todo }: { busy: boolean; gemini: boolean; error: string | null; todo: Todo[] }) {
   const ref = useRef<HTMLDivElement>(null);
   const [dirty, setDirty] = useState(false);
   const [justDone, setJustDone] = useState(false);
@@ -53,8 +55,9 @@ export function AplusSaveBar({ busy, gemini, error }: { busy: boolean; gemini: b
     wasBusy.current = busy;
   }, [busy]);
 
-  let state: "saving" | "dirty" | "error" | "done";
+  let state: "saving" | "dirty" | "error" | "todo" | "done";
   let text: string;
+  let list: Todo[] = [];
   if (s.pending) {
     state = "saving";
     text = "Saving...";
@@ -64,9 +67,14 @@ export function AplusSaveBar({ busy, gemini, error }: { busy: boolean; gemini: b
   } else if (busy) {
     state = "saving";
     text = gemini ? "Saved. Gemini is remaking the banners you changed (about a minute each). Wait for the next message before sending." : "Saved. Drawing the pictures...";
-  } else if (error) {
+  } else if (error || todo.some((t) => t.bad)) {
     state = "error";
-    text = "The last step did not finish (see the message at the top of the page).";
+    text = todo.some((t) => t.bad) ? "Saved, but some pictures could not be made:" : `The last step did not finish: ${error}`;
+    list = todo;
+  } else if (todo.length) {
+    state = "todo";
+    text = "Saved. Still to do before sending:";
+    list = todo;
   } else {
     state = "done";
     text = justDone ? "Done: everything is saved and the banners are ready. You can send to Amazon now." : "Everything is saved. You can send to Amazon.";
@@ -74,9 +82,19 @@ export function AplusSaveBar({ busy, gemini, error }: { busy: boolean; gemini: b
 
   return (
     <div ref={ref} className={`ap-savebar ap-savebar-${state}`} role="status" aria-live="polite">
-      <span>{text}</span>
+      <div className="ap-savebar-text">
+        <span>{text}</span>
+        {list.length > 0 && (
+          <ul>
+            {list.map((t, i) => (
+              <li key={i}><a href={`#${t.id}`}>{t.label}</a>: {t.why}</li>
+            ))}
+          </ul>
+        )}
+      </div>
       <div className="spread" style={{ justifyContent: "flex-end", gap: 8 }}>
         {state === "done" && <a className="button secondary" href="#amazon">Go to Send</a>}
+        {(state === "todo" || state === "error") && list[0] && <a className="button secondary" href={`#${list[0].id}`}>Show me</a>}
         <button type="submit" disabled={s.pending}>{s.pending ? "Saving..." : "Save all changes"}</button>
       </div>
     </div>

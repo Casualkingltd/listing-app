@@ -9,7 +9,7 @@ import {
   checkStatus, findAsins, getAplus, inBackground, productPhotos, redraw, saveAplusRow, saveDefaultInstructions, sendToAmazon, writeAndDraw,
 } from "@/lib/aplus/store";
 import { makeScene } from "@/lib/aplus/imageAi";
-import { engineOf } from "@/lib/aplus/design";
+import { engineOf, PicturesError } from "@/lib/aplus/design";
 import { ICONS, LIMITS, MODULE_KEYS, type AplusDoc, type Icon, type ModuleKey } from "@/lib/aplus/types";
 
 const str = (f: FormData, k: string) => {
@@ -105,7 +105,8 @@ export async function aplusSaveAction(f: FormData) {
   try {
     await redraw(productId, accountId, doc);
   } catch (e) {
-    saveAplusRow(productId, accountId, { doc });
+    // redraw keeps every picture that did work and marks the ones that failed on their cards.
+    if (!(e instanceof PicturesError)) saveAplusRow(productId, accountId, { doc });
     redirect(page(productId, accountId, { err: `Saved, but the pictures could not be drawn: ${e instanceof Error ? e.message : String(e)}` }));
   }
   revalidatePath(`/products/${productId}/aplus`);

@@ -10,7 +10,7 @@ import {
   type AplusMessage, type ContentDocument,
 } from "../connectors/amazonAplus";
 import { applyCopy, writeAplusCopy } from "./ai";
-import { makePictures } from "./design";
+import { makePictures, PicturesError } from "./design";
 import { blankDoc, emptyAmazon, MODULE_KEYS, type AmazonSide, type AplusDoc, type Module } from "./types";
 
 export type AplusRow = {
@@ -161,8 +161,13 @@ export async function redraw(productId: number, accountId: number, doc: AplusDoc
   const p = getProduct(productId);
   if (!p) throw new Error("Product not found.");
   saveAplusRow(productId, accountId, { doc });
-  const done = await makePictures(doc, productPhotos(p, doc), brandFor(p, accountId), force, (d) => saveAplusRow(productId, accountId, { doc: d }));
-  saveAplusRow(productId, accountId, { doc: done });
+  try {
+    const done = await makePictures(doc, productPhotos(p, doc), brandFor(p, accountId), force, (d) => saveAplusRow(productId, accountId, { doc: d }));
+    saveAplusRow(productId, accountId, { doc: done });
+  } catch (e) {
+    if (e instanceof PicturesError) saveAplusRow(productId, accountId, { doc: e.doc });
+    throw e;
+  }
 }
 
 /** New products: A+ is written and made on each ticked Amazon account, when the seller has switched it on. */

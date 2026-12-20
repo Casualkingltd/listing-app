@@ -3,7 +3,7 @@ import { brandLogo, drawBrand, drawModule } from "./render";
 import { geminiImage, geminiReady } from "./gemini";
 import { FAITHFUL_RULES } from "../imageCheck";
 import { houseStyle } from "../studio";
-import type { AplusDoc, BrandStory, Engine, Module, Theme } from "./types";
+import { MODULE_INFO, type AplusDoc, type BrandStory, type Engine, type Module, type Theme } from "./types";
 
 // Makes the A+ pictures with the chosen maker: Gemini designs each whole banner (layout,
 // lettering, scene) from the product photos and the approved words; the templates draw them
@@ -105,22 +105,70 @@ export async function makePictures(doc: AplusDoc, photos: string[], brand: strin
   const engine = engineOf(doc);
   const t: Theme = { primary: hex(doc.theme.primary, "#5b2bbf"), secondary: hex(doc.theme.secondary, "#1f4fb4"), accent: hex(doc.theme.accent, "#f5b800") };
   let cur: AplusDoc = { ...doc, theme: t };
+  const failed: string[] = [];
   for (const m of doc.modules) {
     if (!m.on) continue;
-    const sig = sigOf(engine, { ...m, image: null, sig: null }, t, doc.style);
+    const sig = sigOf(engine, { ...m, image: null, sig: null, problem: undefined }, t, doc.style);
     if (engine === "gemini" && m.image && m.sig === sig && !force.has(m.key)) continue;
-    const image = engine === "gemini" ? await geminiModule(m, t, photos, doc.style, brand) : await drawModule(m, t, photos);
-    cur = { ...cur, modules: cur.modules.map((x) => (x.key === m.key ? { ...x, image, sig } : x)) };
+    // One banner failing does not stop the others: its problem is kept on it and shown on its card.
+    try {
+      const image = engine === "gemini" ? await geminiModule(m, t, photos, doc.style, brand) : await drawModule(m, t, photos);
+      cur = { ...cur, modules: cur.modules.map((x) => (x.key === m.key ? { ...x, image, sig, problem: null } : x)) };
+    } catch (e) {
+      const problem = e instanceof Error ? e.message : String(e);
+      cur = { ...cur, modules: cur.modules.map((x) => (x.key === m.key ? { ...x, problem } : x)) };
+      failed.push(`${MODULE_INFO[m.key].label}: ${problem}`);
+    }
     onStep?.(cur);
   }
   const b = doc.brand;
   if (b.on) {
-    const sig = sigOf(engine, { ...b, images: null, sig: null }, t, doc.style);
+    const sig = sigOf(engine, { ...b, images: null, sig: null, problem: undefined }, t, doc.style);
     if (engine !== "gemini" || !b.images.desktop || b.sig !== sig || force.has("brand")) {
-      const images = engine === "gemini" ? await geminiBrand(b, t, photos, doc.style, brand) : await drawBrand(b, t, photos);
-      cur = { ...cur, brand: { ...cur.brand, images, sig } };
+      try {
+        const images = engine === "gemini" ? await geminiBrand(b, t, photos, doc.style, brand) : await drawBrand(b, t, photos);
+        cur = { ...cur, brand: { ...cur.brand, images, sig, problem: null } };
+      } catch (e) {
+        const problem = e instanceof Error ? e.message : String(e);
+        cur = { ...cur, brand: { ...cur.brand, problem } };
+        failed.push(`Brand Story: ${problem}`);
+      }
       onStep?.(cur);
     }
   }
+  if (failed.length) throw new PicturesError(cur, failed);
   return cur;
+}
+
+/** Some pictures could not be made: carries the document with the ones that did work. */
+export class PicturesError extends Error {
+  constructor(public doc: AplusDoc, public failed: string[]) {
+    super(`${failed.length === 1 ? "This picture was" : "These pictures were"} not made: ${failed.join(" | ")}`);
+  }
+}
+
+export type Unfinished = { id: string; label: string; why: string; bad: boolean };
+
+/** What is not finished yet on the saved A+ document, in page order, for the page to highlight. */
+export function unfinished(doc: AplusDoc): Unfinished[] {
+  const engine = engineOf(doc);
+  const t: Theme = { primary: hex(doc.theme.primary, "#5b2bbf"), secondary: hex(doc.theme.secondary, "#1f4fb4"), accent: hex(doc.theme.accent, "#f5b800") };
+  const out: Unfinished[] = [];
+  if (!doc.modules.some((m) => m.headline)) out.push({ id: "write", label: "1. Write it with AI", why: "Not written yet.", bad: false });
+  for (const m of doc.modules) {
+    if (!m.on) continue;
+    const label = MODULE_INFO[m.key].label;
+    const id = `m-${m.key}`;
+    if (m.problem) out.push({ id, label, why: `The picture could not be made: ${m.problem}`, bad: true });
+    else if (!m.image) out.push({ id, label, why: "No picture yet.", bad: false });
+    else if (m.sig && m.sig !== sigOf(engine, { ...m, image: null, sig: null, problem: undefined }, t, doc.style)) out.push({ id, label, why: "Changed since the picture was made: press Save all changes.", bad: false });
+  }
+  const b = doc.brand;
+  if (b.on) {
+    if (!b.logo) out.push({ id: "brand", label: "Brand Story", why: "Upload your brand logo (Amazon needs it).", bad: false });
+    if (b.problem) out.push({ id: "brand", label: "Brand Story", why: `The pictures could not be made: ${b.problem}`, bad: true });
+    else if (!b.images.desktop) out.push({ id: "brand", label: "Brand Story", why: "No pictures yet.", bad: false });
+    else if (b.sig && b.sig !== sigOf(engine, { ...b, images: null, sig: null, problem: undefined }, t, doc.style)) out.push({ id: "brand", label: "Brand Story", why: "Changed since the pictures were made: press Save all changes.", bad: false });
+  }
+  return out;
 }

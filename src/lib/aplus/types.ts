@@ -46,6 +46,8 @@ export type Module = {
   image: string | null;
   /** What the picture was made from, so Gemini only remakes a banner that changed. */
   sig?: string;
+  /** Why the picture could not be made last time; cleared once it is made. */
+  problem?: string | null;
 };
 
 export type BrandStory = {
@@ -64,6 +66,8 @@ export type BrandStory = {
   /** Drawn pictures: background (desktop 1464 x 625, mobile 463 x 625), logo card 315 x 145, facts card 362 x 453. */
   images: { desktop: string | null; mobile: string | null; logo: string | null; better: string | null };
   sig?: string;
+  /** Why the picture could not be made last time; cleared once it is made. */
+  problem?: string | null;
 };
 
 /** Who makes the pictures: Gemini designs each whole banner; the templates are drawn by ListFlow itself. */
