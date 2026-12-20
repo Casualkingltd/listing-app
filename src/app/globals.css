@@ -776,3 +776,9 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .ap-savebar-saving { background: #eef4ff; border-color: #9db8f2; }
 .ap-savebar-done { background: #ecfbf1; border-color: #8fd6a8; }
 .ap-savebar-error { background: #fff1f0; border-color: #f2a59d; }
+.ap-savebar-todo { background: #fff8e6; border-color: #f0c36b; }
+.ap-savebar-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.ap-savebar-text ul { margin: 0; padding-left: 18px; font-weight: 500; font-size: 14px; max-height: 120px; overflow-y: auto; }
+.ap-todo { outline: 3px solid #f0c36b; outline-offset: -1px; }
+.ap-bad { outline: 3px solid #e5574b; outline-offset: -1px; }
+.ap-todo-note { background: #fff8e6; border: 1px solid #f0c36b; border-radius: 8px; padding: 8px 12px; }

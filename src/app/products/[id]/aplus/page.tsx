@@ -9,7 +9,7 @@ import { defaultInstructions, getAplus, minutesUntilCheck, productPhotos } from 
 import { imageAiReady } from "@/lib/aplus/imageAi";
 import { ICONS, LIMITS, MODULE_INFO, type AmazonSide, type Module } from "@/lib/aplus/types";
 import { aplusCheckAction, aplusFindAsinsAction, aplusRedesignAction, aplusSaveAction, aplusSceneAction, aplusSendAction, aplusWriteAction } from "@/app/aplus-actions";
-import { engineOf } from "@/lib/aplus/design";
+import { engineOf, unfinished, type Unfinished } from "@/lib/aplus/design";
 import { geminiReady } from "@/lib/aplus/gemini";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +49,7 @@ function Field({ label, name, value, max, area }: { label: string; name: string;
 }
 
 function Preview({ image, w, h, label }: { image: string | null; w: number; h: number; label: string }) {
-  if (!image) return <div className="ap-empty">No picture yet: write with AI or press Save and redraw.</div>;
+  if (!image) return <div className="ap-empty">No picture yet: write with AI, then press Save all changes at the bottom.</div>;
   return (
     <div className="ap-preview">
       <figure>
@@ -66,18 +66,26 @@ function Preview({ image, w, h, label }: { image: string | null; w: number; h: n
   );
 }
 
-function ModuleCard({ m, photos, canMake, n, gemini }: { m: Module; photos: string[]; canMake: boolean; n: number; gemini: boolean }) {
+const todoClass = (t: Unfinished[]) => (t.some((x) => x.bad) ? "ap-bad" : t.length ? "ap-todo" : "");
+
+function TodoNote({ items }: { items: Unfinished[] }) {
+  if (!items.length) return null;
+  return <p className={items.some((t) => t.bad) ? "warn" : "ap-todo-note"} style={{ margin: 0 }}><b>Not finished:</b> {items.map((t) => t.why).join(" ")}</p>;
+}
+
+function ModuleCard({ m, photos, canMake, n, gemini, todo }: { m: Module; photos: string[]; canMake: boolean; n: number; gemini: boolean; todo: Unfinished[] }) {
   const info = MODULE_INFO[m.key];
   const k = `m.${m.key}`;
   const hasScript = m.key !== "closeups";
   const hasTagline = m.key !== "closeups";
   const hasPhoto = m.key !== "features";
   return (
-    <div className="card stack" id={`m-${m.key}`}>
+    <div className={`card stack ${todoClass(todo)}`} id={`m-${m.key}`}>
       <div className="spread">
         <h2 style={{ margin: 0 }}>{n}. {info.label}</h2>
         <label className="inline"><input type="checkbox" name={`${k}.on`} value="1" defaultChecked={m.on} /> Use this banner</label>
       </div>
+      <TodoNote items={todo} />
       <p className="hint" style={{ margin: 0 }}>{info.what}</p>
       <Preview image={m.on ? m.image : null} w={970} h={600} label={m.alt || info.label} />
       <div className="grid2">
@@ -134,7 +142,6 @@ function ModuleCard({ m, photos, canMake, n, gemini }: { m: Module; photos: stri
         </div>
       )}
       <div className="spread" style={{ justifyContent: "flex-start" }}>
-        <SubmitButton name="back_to" value={`m-${m.key}`} pending="Saving...">{gemini ? "Save (Gemini remakes it if changed)" : "Save and redraw"}</SubmitButton>
         {m.on && m.image && <SubmitButton className="secondary" formAction={aplusRedesignAction.bind(null, m.key)} pending="Starting...">{gemini ? "Design this banner again" : "Redraw this banner"}</SubmitButton>}
       </div>
     </div>
@@ -193,6 +200,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
     </>
   );
   const b = doc.brand;
+  const todo = unfinished(doc);
   const waitMins = Math.max(minutesUntilCheck(row.amazon), minutesUntilCheck(row.brand_amazon));
 
   return (
@@ -223,7 +231,7 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
       {row.error && <p className="warn">Last step did not finish: {row.error}</p>}
       {row.busy && <p className="ok">Working on it: {gemini ? `Gemini is designing the banners (${doc.modules.filter((m) => m.on && m.image).length} of ${doc.modules.filter((m) => m.on).length} ready, about a minute each)` : "writing, drawing or sending"}. This page updates by itself.</p>}
 
-      <form action={aplusWriteAction} className="card stack">
+      <form action={aplusWriteAction} className={`card stack ${todoClass(todo.filter((t) => t.id === "write"))}`} id="write">
         {hidden}
         <h2 style={{ margin: 0 }}>{written ? "Write it again with AI" : "1. Write it with AI"}</h2>
         <label>
@@ -273,13 +281,14 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
           </span>
         </div>
 
-        {doc.modules.map((m, i) => <ModuleCard key={m.key} m={m} photos={photos} canMake={canMake} n={i + 1} gemini={gemini} />)}
+        {doc.modules.map((m, i) => <ModuleCard key={m.key} m={m} photos={photos} canMake={canMake} n={i + 1} gemini={gemini} todo={todo.filter((t) => t.id === `m-${m.key}`)} />)}
 
-        <div className="card stack" id="brand">
+        <div className={`card stack ${todoClass(todo.filter((t) => t.id === "brand"))}`} id="brand">
           <div className="spread">
             <h2 style={{ margin: 0 }}>Brand Story (&quot;From the brand&quot;)</h2>
             <label className="inline"><input type="checkbox" name="brand.on" value="1" defaultChecked={b.on} /> Send a Brand Story too</label>
           </div>
+          <TodoNote items={todo.filter((t) => t.id === "brand")} />
           <p className="hint" style={{ margin: 0 }}>A swipe carousel above the banners: a background with your logo, an About card, a &quot;What makes us better&quot; card and three questions. Amazon puts your title and text over the left of the background.</p>
           {b.on && b.images.desktop && (
             <>
@@ -346,11 +355,10 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
             {canMake && <SubmitButton className="secondary" formAction={aplusSceneAction.bind(null, "brand")} pending="Starting...">Make the background with AI</SubmitButton>}
           </label>
           <div className="spread" style={{ justifyContent: "flex-start" }}>
-            <SubmitButton name="back_to" value="brand" pending="Saving...">{gemini ? "Save (Gemini remakes it if changed)" : "Save and redraw"}</SubmitButton>
             {b.on && b.images.desktop && <SubmitButton className="secondary" formAction={aplusRedesignAction.bind(null, "brand")} pending="Starting...">{gemini ? "Design the Brand Story again" : "Redraw"}</SubmitButton>}
           </div>
         </div>
-        <AplusSaveBar busy={row.busy} gemini={gemini} error={row.error || sp.err || null} />
+        <AplusSaveBar busy={row.busy} gemini={gemini} error={row.error || sp.err || null} todo={todo} />
       </form>
 
       <div className="card stack" id="amazon">
