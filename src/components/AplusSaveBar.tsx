@@ -30,8 +30,21 @@ export function AplusSaveBar({ busy, gemini, error }: { busy: boolean; gemini: b
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    // Links inside ListFlow change the page without a reload, so ask on those too.
+    const onLink = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement | null)?.closest("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.getAttribute("href")?.startsWith("#")) return;
+      if (!window.confirm("You have A+ changes that are not saved. Leave without saving?")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    document.addEventListener("click", onLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", onLink, true);
+    };
   }, [dirty]);
 
   useEffect(() => {

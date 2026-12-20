@@ -202,6 +202,14 @@ export default async function AplusPage({ params, searchParams }: { params: Prom
         <h1 style={{ marginBottom: 4 }}>A+ content</h1>
         <Link href={`/products/${p.id}`}>{p.title || p.sku}</Link>
       </div>
+      <nav className="ptabs" aria-label="Product pages">
+        {[["listing", "Listing"], ["details", "Details & stock"], ["photos", "Photos"], ["variations", "Variations"]].map(([k, label]) => (
+          <Link key={k} href={`/products/${p.id}#tab-${k}`}>{label}</Link>
+        ))}
+        <Link href={`/products/${p.id}/aplus?account=${account.id}`} className="active" aria-current="page">A+ content</Link>
+        <Link href={`/products/${p.id}#tab-profit`}>Profit</Link>
+        <Link href="/products">All products</Link>
+      </nav>
       <p className="hint">The banners under &quot;Product description&quot; on Amazon and the &quot;From the brand&quot; carousel. The AI writes the words, ListFlow draws the pictures from your photos, and sends them to Amazon for approval. Needs Brand Registry.</p>
       {amazonAccounts.length > 1 && (
         <div className="ap-accounts">
