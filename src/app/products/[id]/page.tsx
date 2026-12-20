@@ -11,7 +11,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ListingEditor } from "./ListingEditor";
 import { PHOTO_CHANNELS } from "@/lib/imagePresets";
 import { listingChannels, pickerProps, requiredFor, type PromptChoice } from "@/lib/prompts";
-import { listVariants } from "@/lib/variants";
+import { listVariants, syncSkuPhotosToColours } from "@/lib/variants";
 import { PromptPicker } from "@/components/PromptPicker";
 import { ProductCategoryPicker } from "@/components/ProductCategoryPicker";
 import { categoryPickerProps } from "@/lib/categories";
@@ -77,6 +77,8 @@ export default async function ProductPage({
   const hiddenChecks = m ? m.needs_checking.length - checks.length : 0;
   const required = requiredFor(choice).filter((r) => !coveredField(r, cover));
   const channelsList = listingChannels();
+  // SKUs with no photo, or another colour's photo, get their colour's main photo.
+  if (!p.parent_id) syncSkuPhotosToColours(p.id);
   const variants = listVariants(p.id);
   // Colours of the variations, in the table's order, for the Variation photos section.
   const colours = [...new Set(variants.map((v) => Object.entries(v.options).find(([n]) => /colou?r/i.test(n))?.[1]).filter((c): c is string => !!c))];
@@ -270,7 +272,7 @@ export default async function ProductPage({
             {p.supplier_id ? <a href={`/suppliers/${p.supplier_id}`}>Change the shop code</a> : null}
           </p>
           <SkuTable
-            key={`${p.updated_at}-${variants.length}`}
+            key={`${p.updated_at}-${variants.length}-${variants.map((v) => v.image ?? "").join(",")}`}
             productId={p.id}
             approved
             hasVariants={variants.length > 0}

@@ -4,12 +4,12 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
-import { createVariants, listVariants, variantLabel } from "@/lib/variants";
+import { createVariants, listVariants, syncSkuPhotosToColours, variantLabel } from "@/lib/variants";
 import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { getProduct } from "@/lib/products";
 import { saveImage } from "@/lib/images";
-import { COLOUR_PHOTO_MAX, type ColourPhotos } from "@/lib/colourPhotos";
+import { COLOUR_PHOTO_MAX, parseColourPhotos, type ColourPhotos } from "@/lib/colourPhotos";
 import { approveSkus, renameSku, saveSkuTable, shopCode, uniqueSku, withCode, type SkuRow } from "@/lib/skus";
 import { moveStock } from "@/lib/orders";
 import { addCustomChannel, deleteCustomChannel, deletePrompt, ensureGeneral, installStarterPrompts, listingChannels, PROMPT_DEFAULTS, saveCategoryTexts, savePrompt, type PromptDefaults } from "@/lib/prompts";
@@ -68,7 +68,10 @@ export async function setColourPhotosAction(id: number, map: ColourPhotos) {
     if (typeof v === "string" && PHOTO_NAME.test(v)) clean[k] = v;
     else if (Array.isArray(v)) clean[k] = [...new Set(v.filter((x) => typeof x === "string" && PHOTO_NAME.test(x)))].slice(0, COLOUR_PHOTO_MAX);
   }
+  const before = parseColourPhotos((db().prepare(`SELECT colour_photos FROM products WHERE id = ?`).get(id) as { colour_photos: string | null } | undefined)?.colour_photos);
   db().prepare(`UPDATE products SET colour_photos = ? WHERE id = ?`).run(Object.keys(clean).length ? JSON.stringify(clean) : null, id);
+  // Each SKU shows its colour's main photo (also on purchase orders and the channels).
+  syncSkuPhotosToColours(id, before);
   revalidatePath(`/products/${id}`);
 }
 
