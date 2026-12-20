@@ -8,7 +8,6 @@ import { passwordExpired, secUser } from "@/lib/security";
 import { logout } from "./actions";
 import { currentUser } from "@/lib/users";
 import { Sidebar } from "@/components/Sidebar";
-import { BackBar } from "@/components/BackBar";
 import { orderGroups } from "@/lib/orderGroups";
 
 export const metadata = { title: "ListFlow" };
@@ -30,7 +29,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         )}
         <StaleAppWatcher />
         {user && <ImageZoom />}
-        <main>{user && <Suspense><BackBar /></Suspense>}{children}</main>
+        <main>{children}</main>
       </body>
     </html>
   );

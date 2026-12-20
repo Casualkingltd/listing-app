@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { decrypt, encrypt } from "./secrets";
 
-// The Anthropic (Claude) API key: Railway's ANTHROPIC_API_KEY, or one typed on Settings → AI key (stored encrypted).
+// The Anthropic (Claude) API key: Railway's ANTHROPIC_API_KEY, or one typed on Settings → AI keys (stored encrypted).
 const KEY = "ai_key";
 
 function stored(): string {
@@ -23,7 +23,7 @@ export function aiKeyInfo(): { key: string; from: "app" | "railway" | null } {
 
 export function aiKey(): string {
   const k = aiKeyInfo().key;
-  if (!k) throw new Error("The AI key is missing. Add it on Settings → AI key (or as ANTHROPIC_API_KEY in Railway, then redeploy).");
+  if (!k) throw new Error("The AI key is missing. Add it on Settings → AI keys (or as ANTHROPIC_API_KEY in Railway, then redeploy).");
   return k;
 }
 

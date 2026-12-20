@@ -5,7 +5,7 @@ import { imagePath, saveImage } from "../images";
 
 // Optional lifestyle pictures for A+ (a family on the bed, the product in a styled room) made by
 // an image AI from the product's own photo, so the product itself stays the same.
-// Uses OpenAI's image edit API: OPENAI_API_KEY in Railway, or the key typed on Settings → AI key.
+// Uses OpenAI's image edit API: OPENAI_API_KEY in Railway, or the key typed on Settings → AI keys.
 
 const KEY = "image_ai_key";
 const MODEL = () => process.env.OPENAI_IMAGE_MODEL || "gpt-image-2";
@@ -44,7 +44,7 @@ const RULES =
 /** Makes one lifestyle picture from the product photo. wide = 3:2 landscape, else portrait 2:3. Returns the saved file name. */
 export async function makeScene(productPhoto: string, scene: string, shape: "wide" | "tall" | "square" = "wide"): Promise<string> {
   const key = imageAiInfo().key;
-  if (!key) throw new Error("Add an image AI key on Settings → AI key first.");
+  if (!key) throw new Error("Add an image AI key on Settings → AI keys first.");
   const src = await sharp(imagePath(productPhoto)).rotate().resize(1536, 1536, { fit: "inside", withoutEnlargement: true }).png().toBuffer();
   const form = new FormData();
   form.append("model", MODEL());
@@ -63,7 +63,7 @@ export async function makeScene(productPhoto: string, scene: string, shape: "wid
   const body = (await res.json().catch(() => null)) as { data?: { b64_json?: string }[]; error?: { message?: string } } | null;
   if (!res.ok) {
     const m = body?.error?.message || res.statusText;
-    if (res.status === 401) throw new Error("The image AI key was not accepted. Check it on Settings → AI key.");
+    if (res.status === 401) throw new Error("The image AI key was not accepted. Check it on Settings → AI keys.");
     if (/billing|quota|credit/i.test(m)) throw new Error("The image AI account has no credit left.");
     throw new Error(`Image AI error (${res.status}): ${m}`.slice(0, 300));
   }

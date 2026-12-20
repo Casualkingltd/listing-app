@@ -113,7 +113,7 @@ export function StudioPanel({ ready, kinds: initial, items, onAdd }: { ready: bo
   };
 
   if (!ready) {
-    return <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI key</Link> to make the main image, infographics, lifestyle and more right here.</p>;
+    return <p className="hint" style={{ margin: 0 }}>Add a Gemini key on <Link href="/settings/ai#gemini">Settings → AI keys</Link> to make the main image, infographics, lifestyle and more right here.</p>;
   }
   const running = run?.status === "running";
   const ready_ = (run?.results ?? []).filter((r) => r.file);

@@ -5,7 +5,7 @@ import { imagePath, saveImage } from "../images";
 
 // Google Gemini image models ("Nano Banana") design whole A+ banners: the layout, the
 // lettering and the scene, from the product's own photos and the words the seller approved.
-// Key: GEMINI_API_KEY in Railway, or typed on Settings → AI key (stored encrypted).
+// Key: GEMINI_API_KEY in Railway, or typed on Settings → AI keys (stored encrypted).
 
 const KEY = "gemini_key";
 const API = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
@@ -86,7 +86,7 @@ async function call(model: string, key: string, parts: unknown[], ratio: Ratio, 
  */
 export async function geminiRaw(prompt: string, refs: string[], ratio: Ratio): Promise<Buffer> {
   const key = geminiInfo().key;
-  if (!key) throw new Error("Add a Gemini key on Settings → AI key first.");
+  if (!key) throw new Error("Add a Gemini key on Settings → AI keys first.");
   const parts: unknown[] = [];
   for (const r of refs.slice(0, 6)) {
     try {
@@ -108,7 +108,7 @@ export async function geminiRaw(prompt: string, refs: string[], ratio: Ratio): P
       last = r.json?.error?.message ?? `model ${model} not available`;
       continue;
     }
-    if (r.status === 401 || r.status === 403) throw new Error("Google did not accept the Gemini key. Check it on Settings → AI key.");
+    if (r.status === 401 || r.status === 403) throw new Error("Google did not accept the Gemini key. Check it on Settings → AI keys.");
     if (r.status === 429) throw new Error("Gemini is busy or the key's limit is reached. Wait a minute and try again (check billing in Google AI Studio).");
     if (r.status >= 400) throw new Error(`Gemini error (${r.status}): ${r.json?.error?.message ?? "no details"}`.slice(0, 300));
     if (r.json?.promptFeedback?.blockReason) throw new Error(`Gemini refused this picture (${r.json.promptFeedback.blockReason}). Change the words or the scene and try again.`);

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/lib/db";
 import { listingKeyFor, marketplaceLabel } from "@/lib/channels";
 import { listingChannels } from "@/lib/prompts";
@@ -12,7 +13,7 @@ export default function ExportPage() {
   const count = (ch: string, st?: string) => counts.filter((c) => c.channel === ch && (!st || c.status === st)).reduce((a, c) => a + c.n, 0);
   return (
     <>
-      <h1>Export listings</h1>
+      <h1><Link href="/settings">Settings</Link> <span className="muted">/</span> Export listings</h1>
       <p className="muted">Download a spreadsheet (CSV) for any channel, to upload through that channel's bulk upload tool. Connected eBay, Etsy and Amazon accounts can also publish directly from the product page.</p>
       <table>
         <thead><tr><th>Channel</th><th>Approved</th><th>All</th><th></th></tr></thead>

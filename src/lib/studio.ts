@@ -297,7 +297,7 @@ async function run(id: number, only?: StudioKind[]) {
 }
 
 export function startJob(o: { productId?: number | null; name?: string | null; refs: string[]; details?: string | null; extra?: string | null; kinds: StudioKind[]; keep?: boolean; thenAplus?: boolean; userId?: number | null }): number {
-  if (!geminiReady()) throw new Error("Add a Gemini key on Settings → AI key first.");
+  if (!geminiReady()) throw new Error("Add a Gemini key on Settings → AI keys first.");
   if (!o.kinds.length) throw new Error("Tick at least one kind of picture.");
   const id = Number(
     db()

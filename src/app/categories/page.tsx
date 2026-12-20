@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getChannelMap, listProductCategories, MAPPABLE, SHOP_KINDS, shopAccounts, shopJob, shopLinks } from "@/lib/categories";
 import { addStarterCategoriesAction, createOnShopsAction, deleteProductCategoryAction, saveProductCategoryAction } from "@/app/product-actions";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -28,7 +29,7 @@ export default async function CategoriesPage({ searchParams }: { searchParams: P
   return (
     <>
       {anyRunning && <meta httpEquiv="refresh" content="4" />}
-      <h1>Categories</h1>
+      <h1><Link href="/settings">Settings</Link> <span className="muted">/</span> Categories</h1>
       {sp.error && <p className="warn">{sp.error}</p>}
       {sp.saved && <p className="ok">Saved.</p>}
       {sp.msg && <p className="ok">{sp.msg}</p>}
