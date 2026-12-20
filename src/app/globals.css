@@ -750,17 +750,10 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .print-photo img { display: block; width: 84px; height: 84px; object-fit: contain; margin: auto; background: #fff; }
 @media print { .print-photo img { width: 0.9in; height: 0.9in; } tr { break-inside: avoid; } }
 
-/* Add product steps: Back and Next */
-.step-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 0; }
-.step-bar ol { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
-.step-bar ol button { display: inline-flex; align-items: center; gap: 6px; background: var(--card) !important; color: var(--muted) !important; border: 1px solid var(--line-strong) !important; border-radius: 999px; padding: 5px 12px 5px 5px; font-weight: 600; font-size: 13px; }
-.step-bar ol button .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line); color: var(--text); font-size: 12px; }
-.step-bar ol button.done { color: var(--text) !important; }
-.step-bar ol button.done .n { background: #d1fadf; color: var(--ok); }
-.step-bar ol button.on { color: var(--accent) !important; border-color: var(--accent) !important; background: var(--accent-soft) !important; }
-.step-bar ol button.on .n { background: var(--accent); color: #fff; }
-.step-bar .step-all { font-size: 13px; color: var(--muted); }
-.step-nav { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+/* Add product: the optional details, folded */
+.more-details > summary { cursor: pointer; list-style: revert; }
+.more-details > summary .hint { margin-left: 6px; font-weight: 400; }
+.more-details[open] > summary { margin-bottom: 6px; }
 
 /* Photos for each channel: drag a photo left or right to change the order */
 .photo-thumb { display: inline-block; border-radius: 8px; transition: opacity 0.1s; }

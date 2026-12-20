@@ -133,7 +133,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   return (
     <div className="stack">
       <input type="hidden" name="target_prices" value={JSON.stringify(saved)} />
-      {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price, or a target margin: the price fills in by itself. Weight and size below set the postage band.</p>}
+      {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price, or a target margin: the price fills in by itself. Weight and size set the postage band.</p>}
       <div className="hint">
         Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
       </div>

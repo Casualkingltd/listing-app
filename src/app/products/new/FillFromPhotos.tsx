@@ -98,7 +98,7 @@ export function KeepOriginal({ on, onChange }: { on: boolean; onChange: (on: boo
       <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
       <span>
         <strong>Keep my original photos as they are</strong>
-        <span className="hint">For pictures you made yourself, e.g. in the Gemini app: no sharpening, resizing, white background, colour grid or banner, and no Gemini key used. They go to every channel exactly as uploaded. The photos here are never read by the AI: the form and the variations are filled from the screenshots in step 2.</span>
+        <span className="hint">For pictures you made yourself, e.g. in the Gemini app: no sharpening, resizing, white background, colour grid or banner, and no Gemini key used. They go to every channel exactly as uploaded. The photos here are never read by the AI: the form and the variations are filled from the screenshots in box 2.</span>
       </span>
     </label>
   );
