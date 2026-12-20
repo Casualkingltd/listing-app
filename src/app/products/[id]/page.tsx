@@ -28,6 +28,7 @@ import { AmazonDetails } from "./AmazonDetails";
 import { ChannelFields } from "@/components/ChannelFields";
 import { saveChannelFieldsAction } from "@/app/channel-fields-actions";
 import { ProductTabs } from "./ProductTabs";
+import { productTabTodo } from "@/lib/productTabs";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
 import { ListingPreview } from "./ListingPreview";
@@ -104,6 +105,7 @@ export default async function ProductPage({
   const aplusRows = listAplus(p.id);
   const studioJob = productJob(p.id);
   const studioKinds = studioSettings().kinds;
+  const tabTodo = productTabTodo(p.id);
   const step = !skuOk ? 1 : approvedCount < listingKeys.length || !listingKeys.length ? 2 : 3;
 
   return (
@@ -118,8 +120,9 @@ export default async function ProductPage({
       {isParent && (
         <ProductTabs
           storageKey={`lf.product.${p.id}.tab`}
+          links={[{ href: "/products", label: "All products" }]}
           tabs={[
-            { key: "listing", label: "Listing", badge: listingKeys.length ? `${approvedCount}/${listingKeys.length}` : undefined, content: (
+            { key: "listing", todo: tabTodo.listing, label: "Listing", badge: listingKeys.length ? `${approvedCount}/${listingKeys.length}` : undefined, content: (
               <>
       {isParent && (
         <ol className="steps">
@@ -290,7 +293,7 @@ export default async function ProductPage({
 
               </>
             ) },
-            { key: "details", label: "Details & stock", content: (
+            { key: "details", todo: tabTodo.details, label: "Details & stock", content: (
               <>
       <form action={updateProduct} className="card stack" id="details">
         <h2 style={{ marginTop: 0 }}>Product details</h2>
@@ -368,7 +371,7 @@ export default async function ProductPage({
       </form>
               </>
             ) },
-            { key: "photos", label: "Photos", badge: p.images.length || undefined, content: (
+            { key: "photos", todo: tabTodo.photos, label: "Photos", badge: p.images.length || undefined, content: (
               <>
       <div className="card" id="photos">
         <h2 style={{ marginTop: 0 }}>Photos</h2>
@@ -489,7 +492,7 @@ export default async function ProductPage({
 
               </>
             ) },
-            { key: "variations", label: "Variations", badge: variants.length || undefined, content: (
+            { key: "variations", todo: tabTodo.variations, label: "Variations", badge: variants.length || undefined, content: (
               <>
       {!p.parent_id && (
         <div className="card stack" id="variations">
@@ -533,7 +536,7 @@ export default async function ProductPage({
 
               </>
             ) },
-            ...(amazonAccounts.length ? [{ key: "aplus", label: "A+ content", badge: aplusRows.some((r) => r.amazon.status === "APPROVED") ? "live" : undefined, content: (
+            ...(amazonAccounts.length ? [{ key: "aplus", todo: tabTodo.aplus, label: "A+ content", badge: aplusRows.some((r) => r.amazon.status === "APPROVED") ? "live" : undefined, content: (
       <div className="card stack" id="aplus">
         <div className="spread">
           <h2 style={{ margin: 0 }}>Amazon A+ content</h2>
@@ -559,7 +562,7 @@ export default async function ProductPage({
         </table>
       </div>
             ) }] : []),
-            { key: "profit", label: "Profit", content: (
+            { key: "profit", todo: tabTodo.profit, label: "Profit", content: (
               <>
       <div className="card stack" id="profit">
         <div className="spread">
