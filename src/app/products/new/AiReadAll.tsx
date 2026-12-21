@@ -36,8 +36,11 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
   const thumbs = useMemo(() => shots.map((x) => URL.createObjectURL(x)), [shots]);
   useEffect(() => () => thumbs.forEach((u) => URL.revokeObjectURL(u)), [thumbs]);
   const addPictures = (files: File[]) => {
-    const imgs = files.filter((x) => x.type.startsWith("image/"));
-    if (!imgs.length) return false;
+    // The same picture twice (pasted again, or uploaded as well) is kept once.
+    const key = (x: File) => `${x.size}:${x.type}`;
+    const have = new Set(shots.map(key));
+    const imgs = files.filter((x) => x.type.startsWith("image/") && !have.has(key(x)) && (have.add(key(x)), true));
+    if (!imgs.length) { if (files.some((x) => x.type.startsWith("image/"))) setPasteNote("That picture is already added."); return files.some((x) => x.type.startsWith("image/")); }
     const n = shots.length;
     // Pasted pictures have no real name ("image.png"), so they are numbered.
     setShots([...shots, ...imgs.map((x, i) => (x.name && x.name !== "image.png" ? x : new File([x], `Pasted picture ${n + i + 1}.${x.type.split("/")[1] || "png"}`, { type: x.type })))]);
@@ -106,6 +109,8 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
       {/* What the AI says the product is, for the AI suggested prices in Price and profit. */}
       <input type="hidden" name="ai_product" value={s?.product_name ?? ""} />
       <input type="hidden" name="ai_search_words" value={s?.search_words ?? ""} />
+      {/* No SKU shown in the pictures: the server makes the SKU in short form from these words. */}
+      <input type="hidden" name="ai_sku" value={res?.ok && !res.form.supplier_sku ? res.variations.read.product_words : ""} />
       {/* Sent with the product: the listing AI reads them for the title, bullet points and details. Never listed as photos. */}
       <input ref={refInput} type="file" name="ref_shots" multiple hidden tabIndex={-1} aria-hidden />
       {roomPicks.map((n) => <input key={n} type="hidden" name="ref_room" value={n} />)}

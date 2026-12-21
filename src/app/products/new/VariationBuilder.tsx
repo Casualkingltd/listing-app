@@ -1,10 +1,11 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
 import { boxMainSku, boxVariantSkus, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { wasFormSent } from "@/components/FormMemory";
 import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
+import { freeSkusAction } from "@/app/sku-check-actions";
 
 type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
 const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
@@ -29,7 +30,10 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
   };
   const [base, setBase] = useState("");
   // The five SKU boxes in step 1, once applied: each row's SKU is made from them.
-  const [boxes, setBoxes] = useState<string[] | null>(null);
+  const [boxes, setBoxesState] = useState<string[] | null>(null);
+  // The newest boxes, also between renders: the AI read sets the Parent SKU and the table in the same moment.
+  const boxesRef = useRef<string[] | null>(null);
+  const setBoxes = (b: string[] | null) => { boxesRef.current = b; setBoxesState(b); };
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
@@ -81,7 +85,7 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
   // The supplier's SKU stays in its own column; it is not added to your SKU, so words are not repeated.
   // Rows whose SKU was changed by hand are kept as typed.
   // With the five SKU boxes applied, each row is boxes 1-2, its own colour and size, then box 5 (the design).
-  const withSkus = <T extends { options: Record<string, string>; sku: string; touched: boolean }>(rs: T[], ns: string[], m: string, bx: string[] | null = boxes): T[] => {
+  const withSkus = <T extends { options: Record<string, string>; sku: string; touched: boolean }>(rs: T[], ns: string[], m: string, bx: string[] | null = boxesRef.current): T[] => {
     if (!m && !bx) return rs.map((r) => (r.touched ? r : { ...r, sku: "" }));
     const free = rs.filter((r) => !r.touched);
     const taken = rs.filter((r) => r.touched).map((r) => r.sku);
@@ -122,25 +126,33 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
   }
 
   // Step 1's Parent SKU boxes: Apply makes every row's SKU from them (null: back to the AI's main SKU).
+  // The listeners are added once and call the newest handlers (kept in refs during render), so an event that
+  // arrives in the same moment as other changes (the AI read fills the Parent SKU and the table together)
+  // never works from an older table or older option names.
+  const onApplySku = (bx: string[] | null) => {
+    setBoxes(bx);
+    setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : baseMain, bx));
+  };
+  const handlers = useRef({ onApplySku, applyRead: (r: VariationsRead) => applyRead(r) });
+  handlers.current = { onApplySku, applyRead: (r: VariationsRead) => applyRead(r) };
   useEffect(() => {
-    const h = (e: Event) => {
-      const bx = (e as CustomEvent<{ boxes: string[] | null }>).detail.boxes;
-      setBoxes(bx);
-      setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : baseMain, bx));
+    const a = (e: Event) => handlers.current.onApplySku((e as CustomEvent<{ boxes: string[] | null }>).detail.boxes);
+    // Box 2's "Read everything with AI" sends the variations it read here.
+    const b = (e: Event) => handlers.current.applyRead((e as CustomEvent<VariationsRead>).detail);
+    window.addEventListener("lf:apply-sku", a);
+    window.addEventListener(VARIATIONS_READ, b);
+    return () => {
+      window.removeEventListener("lf:apply-sku", a);
+      window.removeEventListener(VARIATIONS_READ, b);
     };
-    window.addEventListener("lf:apply-sku", h);
-    return () => window.removeEventListener("lf:apply-sku", h);
-  });
-
-  // Box 2's "Read everything with AI" sends the variations it read here.
-  useEffect(() => {
-    const h = (e: Event) => applyRead((e as CustomEvent<VariationsRead>).detail);
-    window.addEventListener(VARIATIONS_READ, h);
-    return () => window.removeEventListener(VARIATIONS_READ, h);
-  });
+  }, []);
 
   function applyRead(r: VariationsRead) {
-    if (!r.read.options.length && !r.read.variants.length) return setMsg({ ok: true, text: "The AI found no colours or sizes. If it comes in options, type them below." });
+    // No options on this product: a table left from an earlier product is cleared.
+    if (!r.read.options.length && !r.read.variants.length) {
+      setRows([]); setNames([]); setType(""); setVals({}); setColourImgs({}); setBase("");
+      return setMsg({ ok: true, text: "The AI found no colours or sizes. If it comes in options, type them below." });
+    }
     const ns = r.read.options.map((o) => o.name);
     const words = clean(r.read.product_words);
     // Suggested main SKU in short form: AY + Fleece-Cuffed-Joggers → AY-FLC-CUF-JOG.
@@ -148,7 +160,8 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     const b = r.code && m.toUpperCase().startsWith(r.code.toUpperCase() + "-") ? m.slice(r.code.length + 1) : m;
     setBase(b);
     setNames(ns);
-    const mm = boxes ? boxMainSku(boxes, ns) : m;
+    const bx = boxesRef.current;
+    const mm = bx ? boxMainSku(bx, ns) : m;
     const lower = ns.map((n) => n.toLowerCase());
     const t = lower.some((n) => /colou?r/.test(n)) ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "";
     setType(t);
@@ -165,6 +178,29 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     const pics = Object.keys(r.colourImages ?? {}).length;
     setMsg({ ok: true, text: `${pics ? `${pics} colour picture(s) found. ` : ""}Read by the AI in box 2: ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}Check them below.` });
   }
+
+  // Every SKU must differ from every SKU made in ListFlow before: a used one gets -2, -3... at once, so the table shows what is saved.
+  const [skuNote, setSkuNote] = useState("");
+  const skuList = rows.map((r) => r.sku).join("|") + "|" + main;
+  useEffect(() => {
+    if (!loaded) return;
+    const list = [...rows.map((r) => r.sku), main].filter(Boolean);
+    if (!list.length) return setSkuNote("");
+    const t = setTimeout(async () => {
+      try {
+        const map = await freeSkusAction(list);
+        const fixed = rows.filter((r) => map[r.sku]).length;
+        if (fixed) setRows((rs) => rs.map((r) => (map[r.sku] ? { ...r, sku: map[r.sku], touched: true } : r)));
+        const parts = [fixed ? `${fixed} SKU${fixed > 1 ? "s were" : " was"} already used in ListFlow, so ${fixed > 1 ? "they now end" : "it now ends"} in -2, -3...` : "", main && map[main] ? `The main SKU ${main} is already used: it will be saved as ${map[main]}.` : ""].filter(Boolean);
+        // Kept after the fix (the next check finds nothing taken), so the seller sees why a SKU ends in -2.
+        if (parts.length) setSkuNote(parts.join(" "));
+      } catch {
+        /* checked again when saved */
+      }
+    }, 500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skuList, loaded]);
 
   // A weight typed on one row goes to every colour of the same size.
   const setWeight = (key: string, v: string) =>
@@ -276,6 +312,7 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
             </table>
           </div>
           {dupes.size > 0 && <p className="warn" style={{ margin: 0 }}>Some SKUs are the same. Every SKU must be different.</p>}
+          {skuNote && <p className="hint" style={{ margin: 0 }}>{skuNote}</p>}
           <span className="hint">Weight (g) is each variation&apos;s shipping weight with packaging: it starts as the product&apos;s weight. Type it once for a size and every colour of that size gets the same weight. It is used for postage labels and the channels&apos; shipping fields only, never written into the listing. You can still change all of this on the next page before anything is listed.</span>
         </>
       )}

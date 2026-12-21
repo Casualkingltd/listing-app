@@ -89,6 +89,33 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       setSavedMsg("Could not save. Try again.");
     }
   };
+  // A product that was started but never written is brought back when the page opens. Say so, so its key
+  // features, SKUs and variations are not taken into a different product by mistake.
+  const [leftover, setLeftover] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const f = JSON.parse(localStorage.getItem("form:addproduct") || "{}") as Record<string, string>;
+      const v = JSON.parse(localStorage.getItem("form:addproduct:variations") || "null") as { rows?: unknown[] } | null;
+      const has = (k: string) => typeof f[k] === "string" && f[k].trim() !== "";
+      setLeftover([
+        has("supplier_sku") && `supplier SKU ${f.supplier_sku.trim()}`,
+        has("source_url") && "the link",
+        has("b_features") && "key features",
+        has("b_cost") && "cost",
+        has("b_price") && "price",
+        has("notes") && "notes for the AI",
+        v?.rows?.length ? `${v.rows.length} variation${v.rows.length > 1 ? "s" : ""}` : "",
+      ].filter((x): x is string => !!x));
+    } catch {
+      /* storage off */
+    }
+  }, []);
+  const startFresh = () => {
+    clearFormMemory("addproduct");
+    clearFormMemory("addproduct:variations");
+    clearFormMemory("addproduct:sku");
+    window.location.reload();
+  };
   // Sending failed (the page stayed): keep what was typed for next time.
   useEffect(() => {
     if (state?.error) formNotSent("addproduct");
@@ -112,6 +139,15 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       markFormSent("addproduct");
     }}>
       {state?.error && <p className="warn">{state.error}</p>}
+      {leftover.length > 0 && !state?.error && (
+        <div className="warn row" style={{ justifyContent: "space-between" }}>
+          <span>This form still has a product you started but did not write: {leftover.join(", ")}. Starting a different product? Start fresh so nothing from it goes into the new listing.</span>
+          <span className="row">
+            <button type="button" onClick={startFresh}>Start fresh</button>
+            <button type="button" className="secondary" onClick={() => setLeftover([])}>Keep it, same product</button>
+          </span>
+        </div>
+      )}
       {tooBig && <p className="warn">{tooBig}</p>}
 
       <div className="card stack">
@@ -286,7 +322,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <RequiredFields form="form.add-product" accounts={reqAccounts} />
       <div className="row">
         <SubmitButton pending="Writing listings... this takes about a minute">Write listings with AI</SubmitButton>
-        <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); clearFormMemory("addproduct:sku"); window.location.reload(); }}>Clear the form</button>
+        <button type="button" className="secondary" onClick={startFresh}>Clear the form</button>
         <span className="hint">Next: check each channel&apos;s listing, then publish.</span>
       </div>
       <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text", "ref_text"]} />

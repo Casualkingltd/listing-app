@@ -2,6 +2,7 @@
 
 import sharp from "sharp";
 import fs from "node:fs/promises";
+import crypto from "node:crypto";
 import { imagePath } from "@/lib/images";
 import { requireUser } from "@/lib/users";
 import { fetchPage, parseHtml } from "@/lib/source";
@@ -32,14 +33,21 @@ export type ReadAllResult =
 
 const resize = async (buf: Buffer, px: number) => sharp(buf).rotate().resize(px, px, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
 
-/** Loads pictures (uploaded files, or file names already saved in ListFlow), skipping anything that is not one. */
-async function load(items: (File | string)[], max: number, px: number) {
+/**
+ * Loads pictures (uploaded files, or file names already saved in ListFlow), skipping anything that is not one.
+ * The same picture twice (pasted and uploaded, or also a product photo) is read once: `seen` holds what was loaded.
+ */
+async function load(items: (File | string)[], max: number, px: number, seen: Set<string>) {
   const out: Buffer[] = [];
   for (const v of items) {
     if (out.length >= max) break;
     if (typeof v !== "string" && !v.size) continue;
     try {
-      out.push(await resize(typeof v === "string" ? await fs.readFile(imagePath(v)) : Buffer.from(await v.arrayBuffer()), px));
+      const raw = typeof v === "string" ? await fs.readFile(imagePath(v)) : Buffer.from(await v.arrayBuffer());
+      const h = crypto.createHash("sha1").update(raw).digest("hex");
+      if (seen.has(h)) continue;
+      seen.add(h);
+      out.push(await resize(raw, px));
     } catch {
       /* not an image */
     }
@@ -59,9 +67,10 @@ export async function readAllAction(f: FormData): Promise<ReadAllResult> {
   const roomFiles = roomIds.length
     ? (db().prepare(`SELECT file FROM room_photos WHERE id IN (${roomIds.map(() => "?").join(",")})`).all(...roomIds) as { file: string }[]).map((r) => r.file)
     : [];
-  const photos = await load([...f.getAll("img").filter((x): x is File => typeof x !== "string"), ...roomFiles], 4, 1200);
+  const seen = new Set<string>();
+  const photos = await load([...f.getAll("img").filter((x): x is File => typeof x !== "string"), ...roomFiles], 4, 1200, seen);
   // Screenshots: uploaded here, or picked from Photo room (file names).
-  const shots = await load([...f.getAll("shot").filter((x): x is File => typeof x !== "string"), ...f.getAll("shot_room").map(String)], 8, 1568);
+  const shots = await load([...f.getAll("shot").filter((x): x is File => typeof x !== "string"), ...f.getAll("shot_room").map(String)], 8, 1568, seen);
 
   const url = String(f.get("url") ?? "").trim();
   let pageText: string | null = null;

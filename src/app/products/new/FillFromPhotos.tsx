@@ -43,18 +43,22 @@ export function applyFormRead(form: HTMLFormElement, d: FormRead, supplierId: nu
   if (d.weight?.value) { put("b_weight_unit", d.weight.unit); put("b_weight", d.weight.value); }
   put("b_target", d.target);
   put("b_origin", d.origin);
+  // The AI's list already merges what was typed (and drops lines from another product), each fact once: it replaces the box.
   if (d.features.length) {
-    const box = form.querySelector<HTMLTextAreaElement>('textarea[name="b_features"]');
-    const have = (box?.value ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
-    const add = d.features.filter((x) => !have.some((h) => h.toLowerCase() === x.toLowerCase()));
-    if (add.length) put("b_features", [...have, ...add].join("\n"));
+    const seen = new Set<string>();
+    const list = d.features.filter((x) => { const k = x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+    put("b_features", list.join("\n"));
   }
   put("b_care", d.care);
   if (supplierId) put("supplier_id", String(supplierId));
   if (!url) put("source_url", d.source_url);
-  // Parent SKU: the supplier's SKU, if the box is still empty.
-  const sup = form.querySelector('input[name="supplier_sku"]') as HTMLInputElement | null;
-  if (d.supplier_sku && sup && !sup.value.trim()) put("supplier_sku", d.supplier_sku);
+  // Parent SKU: the supplier's SKU for this product replaces whatever was there (it may be from the last product).
+  // None shown: the box is emptied so an old SKU is never used; the SKU is then made in short form from the product's words.
+  if (d.supplier_sku) put("supplier_sku", d.supplier_sku);
+  else {
+    const box = form.querySelector<HTMLInputElement>('input[name="supplier_sku"]');
+    if (box?.value.trim()) { setField(form, "supplier_sku", ""); box.classList.remove("ai-filled"); }
+  }
   // What has no box of its own goes into the notes, so the listing AI uses it (reference-only screenshots are not listing photos).
   const extra = [
     d.product_name && `Product: ${d.product_name}`,
