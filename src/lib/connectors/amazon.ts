@@ -2,7 +2,7 @@ import { api, ApiError, carrierFor, readCreds, saveCreds, type ChannelField, typ
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
-import { matchByRules, toAccepted } from "../valueMatch";
+import { matchByRules, remember, sameSize, toAccepted } from "../valueMatch";
 import { allowedFor, notAllowedParts, refusedParts } from "./amazonRules";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
@@ -373,7 +373,16 @@ const MANAGED = new Set([
 const OFFER_ONLY = new Set(["purchasable_offer", "fulfillment_availability", "externally_assigned_product_identifier", "supplier_declared_has_product_identifier_exemption", "merchant_suggested_asin", "list_price", "skip_offer", "max_order_quantity", "merchant_shipping_group", "product_tax_code", "gift_options", "merchant_release_date"]);
 
 type Item = { key: string; sku: string; attrs: Record<string, unknown>; parent?: boolean };
-type Ctx = { p: PublishInput; mk: Market; productType: string; ts: TypeSchema; /** Details Amazon asked for again during this publish, already filled. */ refilled: Set<string> };
+type Ctx = {
+  p: PublishInput;
+  mk: Market;
+  productType: string;
+  ts: TypeSchema;
+  /** Details Amazon asked for again during this publish, already filled. */
+  refilled: Set<string>;
+  /** By child SKU: its size detail and every way of writing its Size Amazon may take, the one sent first at the front. */
+  sizeAlts?: Map<string, { key: string; raw: string; alts: Record<string, unknown>[] }>;
+};
 
 const optionsKey = (o: Record<string, string>) => Object.values(o).filter(Boolean).join(" / ") || "item";
 
@@ -572,8 +581,32 @@ async function sendItem(ctx: Ctx, it: Item) {
   let r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
   // "The field 'Bottoms Body Type' for the attribute 'Bottoms Size' is not allowed": leave that part out and send again.
   if (r.errors.length && dropRefusedParts(ctx, it, r.errors)) r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
+  // Amazon refused the size (e.g. "the '4XL' on the field 'size' ... is not a valid value"): send the same Size
+  // written the other ways Amazon has it, never a size the AI writes. The one Amazon takes is kept for next time.
+  const size = ctx.sizeAlts?.get(it.sku);
+  if (size) {
+    const title = String((ctx.ts.props[size.key] as { title?: string } | undefined)?.title ?? size.key).toLowerCase();
+    const aboutSize = (e: Issue) => (e.attributeNames ?? []).includes(size.key) || e.message.toLowerCase().includes(title) || e.message.includes(size.key);
+    const prune = (x: Record<string, unknown>) => {
+      const el = { ...x };
+      if (ctx.ts.root) for (const part of notAllowedParts(ctx.ts.root, { ...it.attrs, [size.key]: [el] }, size.key)) delete el[part];
+      return el;
+    };
+    let tried = 1;
+    while (r.errors.some(aboutSize) && tried < size.alts.length) {
+      it.attrs[size.key] = [prune(size.alts[tried++])];
+      r = await putItem(p.accountId, it.sku, mk, productType, it.attrs);
+    }
+    if (r.errors.some(aboutSize)) {
+      const shown = [...new Set(size.alts.map((a) => String(a.size)))].join(", ");
+      throw new Error(`Amazon did not take the size "${size.raw}" written any of the ways it lists (${shown}). Amazon said: ${r.errors.filter(aboutSize).map((e) => e.message).join("; ")}`);
+    }
+    if (tried > 1) remember("amazon", productType, `${size.key}.size`, size.raw, String((it.attrs[size.key] as Record<string, unknown>[])[0].size));
+  }
   for (let round = 0; round < 2 && r.errors.length; round++) {
     const fix = refusedFields(ctx, it, r.errors);
+    // The size detail is set from the variation's own Size above, never rewritten by the AI.
+    if (size) delete fix[size.key];
     if (!Object.keys(fix).length) break;
     // Missing here but already filled for the family (a value for every variation, or one for all): use it.
     // Anything else, or anything Amazon refused, is asked again for this item.
@@ -730,6 +763,24 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
       }
       const field = String((ts.props[key] as { title?: string }).title || key);
       const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
+      // Every other size code that is the same Size (4XL: 4x_l, 4x...), with each size system and class, in case
+      // Amazon refuses the first: its rules can depend on details only it knows, so the next one is tried then.
+      if (chosen) {
+        const alts = [chosen];
+        const seen = new Set([JSON.stringify(chosen)]);
+        const add = (x: Record<string, unknown>) => {
+          const k = JSON.stringify(x);
+          if (!seen.has(k)) (seen.add(k), alts.push(x));
+        };
+        for (const sys of sysTry) {
+          for (const c of clsTry) {
+            const { tryItem, allowed, extra } = listFor(sys, c);
+            for (const code of allowed) if (sameSize(raw, code) || sameSize(raw, nameOf(code, extra))) add({ ...tryItem, size: code });
+          }
+        }
+        for (const code of codes) if (sameSize(raw, code) || sameSize(raw, nameOf(code, {}))) add({ ...(chosen as Record<string, unknown>), size: code });
+        (ctx.sizeAlts ??= new Map()).set(v.sku, { key, raw, alts: alts.slice(0, 8) });
+      }
       if (chosen) {
         children[i].attrs[key] = [chosen];
         // Parts this size class does not take (e.g. Body Type for a waist size) are left out, or Amazon refuses the child.
