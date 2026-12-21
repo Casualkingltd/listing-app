@@ -10,25 +10,31 @@ import { extractJson } from "./ai";
 
 const norm = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
 
-/** XXL → 2XL, XXXL → 3XL, Extra Large → XL..., and back. */
-function sizeForms(v: string): string[] {
-  const n = norm(v).replace(/\s+/g, "");
-  const out = new Set<string>([n]);
-  const xs = n.match(/^(x+)(s|l)$/);
-  if (xs) out.add(`${xs[1].length}x${xs[2]}`);
-  const num = n.match(/^(\d)x(s|l)$/);
-  if (num) out.add(`${"x".repeat(Number(num[1]))}${num[2]}`);
-  const words: Record<string, string> = {
-    extrasmall: "xs", small: "s", medium: "m", large: "l", extralarge: "xl", extraextralarge: "xxl", xxlarge: "xxl", xxxlarge: "xxxl",
-    sml: "s", med: "m", lrg: "l", onesize: "onesize", freesize: "onesize", os: "onesize", universal: "onesize",
-  };
-  if (words[n]) out.add(words[n]);
-  for (const [w, s] of Object.entries(words)) if (s === n) out.add(w);
-  for (const f of [...out]) {
-    const m = f.match(/^(x+)(s|l)$/);
-    if (m) out.add(`${m[1].length}x${m[2]}`);
-  }
-  return [...out];
+/**
+ * One key for every way of writing a letter size: XXL, 2XL, 2X-Large, XX-Large, Extra Extra Large and xx_l
+ * are all "l2"; 4XL, XXXXL, 4X-Large and 4x_l are "l4"; L is "l0", XS is "s1". Null for other values.
+ */
+export function sizeKey(v: string): string | null {
+  let n = norm(v).replace(/\s+/g, "");
+  if (/^(onesize|freesize|os|universal)$/.test(n)) return "onesize";
+  n = n.replace(/^(sml)$/, "s").replace(/^med$/, "m").replace(/^lrg$/, "l");
+  n = n.replace(/extra/g, "x").replace(/large$/, "l").replace(/small$/, "s").replace(/^medium$/, "m");
+  if (n === "m") return "m";
+  const num = n.match(/^(\d{1,2})x(l|s)$/);
+  if (num) return `${num[2]}${Number(num[1])}`;
+  const xs = n.match(/^(x*)(l|s)$/);
+  if (xs) return `${xs[2]}${xs[1].length}`;
+  return null;
+}
+/** Plus sizes written without the L (4X, 5X): the same as 4XL, 5XL, but only when nothing else matches. */
+function plusKey(v: string): string | null {
+  const m = norm(v).replace(/\s+/g, "").match(/^(\d{1,2})x$/);
+  return m && Number(m[1]) > 0 ? `l${Number(m[1])}` : null;
+}
+/** Whether two values are the same letter size written another way (4XL and 4x_l, or 4XL and 4X). */
+export function sameSize(a: string, b: string): boolean {
+  const ka = sizeKey(a) ?? plusKey(a);
+  return !!ka && ka === (sizeKey(b) ?? plusKey(b));
 }
 
 /** "Age 5-6", "5-6Y", "5 - 6 yrs", "5/6 years" → "5-6years"; "12 months" → "12months". */
@@ -61,9 +67,11 @@ export function matchByRules(value: string, allowed: string[], loose = true): st
   const exact = allowed.find((a) => a === value) ?? allowed.find((a) => norm(a) === norm(value));
   if (exact) return exact;
   const flat = (a: string) => norm(a).replace(/\s+/g, "");
-  const forms = new Set(sizeForms(value));
-  const bySize = allowed.find((a) => sizeForms(a).some((f) => forms.has(f)));
-  if (bySize) return bySize;
+  const key = sizeKey(value) ?? plusKey(value);
+  if (key) {
+    const bySize = allowed.find((a) => sizeKey(a) === key) ?? allowed.find((a) => plusKey(a) === key);
+    if (bySize) return bySize;
+  }
   const age = ageForm(value);
   if (age) {
     const hit = allowed.find((a) => ageForm(a) === age || flat(a) === age);
