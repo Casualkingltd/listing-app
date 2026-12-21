@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { ChannelPrice } from "@/lib/priceResearch";
 import { priceResearchAction, type PriceResult } from "@/app/suggest-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
+import { wasFormSent } from "@/components/FormMemory";
 import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
 
 export type SummaryAccount = { id: number; channel: string; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
@@ -42,11 +43,21 @@ function baseFor(want: number, m: SummaryAccount["markup"]) {
 
 /** Live profit for every account while the form is filled in: price, cost, weight and size decide it.
  *  Each account also takes a target margin (% or £) and shows the price that reaches it. */
-export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[]; postage: PostageTable }) {
+export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
+  accounts: SummaryAccount[];
+  postage: PostageTable;
+  /** Cost price and the seller's own selling price, shown beside the AI price buttons. */
+  inputs?: React.ReactNode;
+  /** The selling price in use for the variation table: the highest price picked on an account (as a base), or null for the seller's own price. */
+  onPriceInUse?: (base: number | null) => void;
+}) {
   const [targets, setTargets] = useState<Record<number, Target>>({});
   useEffect(() => {
     try {
-      setTargets(tidy(JSON.parse(localStorage.getItem(TKEY) || "{}")));
+      const saved = tidy(JSON.parse(localStorage.getItem(TKEY) || "{}"));
+      // A price picked for the last product is not carried into a new one (target margins are kept).
+      if (wasFormSent("addproduct")) for (const k of Object.keys(saved)) if (saved[Number(k)].last === "price") delete saved[Number(k)];
+      setTargets(saved);
     } catch {}
   }, []);
   const setT = (id: number, t: Target) => {
@@ -173,19 +184,34 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
       const p = aiFor(a);
       if (p) next[a.id] = { pct: "", gbp: "", price: pick(p, end).toFixed(2), last: "price" };
     }
-    // The selling price (and so the variation table's prices) follows the picked prices, as a target for all channels does.
-    const picked = accounts.map((a) => (next[a.id]?.last === "price" && Number(next[a.id].price) > 0 ? baseFor(Number(next[a.id].price), a.markup) : null)).filter((x): x is number => x != null);
-    if (picked.length) usePrice(Math.max(...picked));
+
     setTargets(next);
     try {
       localStorage.setItem(TKEY, JSON.stringify(next));
     } catch {}
   };
   const withAi = accounts.filter((a) => aiFor(a));
+  // The variation table's prices follow the price in use: a picked price wins; your own selling price stays as you typed it.
+  const pickedKey = accounts.map((a) => (targets[a.id]?.last === "price" ? targets[a.id].price : "")).join("|");
+  useEffect(() => {
+    const picked = accounts.map((a) => (targets[a.id]?.last === "price" && Number(targets[a.id].price) > 0 ? baseFor(Number(targets[a.id].price), a.markup) : null)).filter((x): x is number => x != null);
+    onPriceInUse?.(picked.length ? Math.max(...picked) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedKey]);
+  // "My price": back to your own selling price (plus the account's markup) on these accounts.
+  const useMine = (list: SummaryAccount[]) => {
+    const next: Record<number, Target> = { ...targets };
+    for (const a of list) next[a.id] = { pct: "", gbp: "", price: "", last: "pct" };
+    setTargets(next);
+    try {
+      localStorage.setItem(TKEY, JSON.stringify(next));
+    } catch {}
+  };
 
   return (
     <div className="stack">
       <input type="hidden" name="target_prices" value={JSON.stringify(saved)} />
+      {inputs}
       {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price, or a target margin: the price fills in by itself. Weight and size set the postage band.</p>}
       <div className="hint">
         Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
@@ -194,6 +220,7 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
         <button type="button" className="secondary" onClick={findPrices} disabled={ai.busy}>{ai.busy ? "Looking up prices on each marketplace... about a minute" : ai.res?.ok ? "Look up the AI prices again" : "Find AI suggested prices"}</button>
         {withAi.length > 0 && (
           <>
+            {v.price != null && <button type="button" className="secondary" onClick={() => useMine(accounts)}>Use my price</button>}
             <button type="button" className="secondary" onClick={() => useAi(withAi, "low")}>Use each account&apos;s cheaper end</button>
             <button type="button" onClick={() => useAi(withAi)}>Use each account&apos;s AI price</button>
             <button type="button" className="secondary" onClick={() => useAi(withAi, "high")}>Use each account&apos;s dearer end</button>
@@ -203,13 +230,13 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
           {ai.res && !ai.res.ok
             ? <span className="error">{ai.res.error}</span>
             : ai.res?.ok
-              ? `A price for every account, from what similar new items sell for now on each marketplace, for "${ai.res.product}". Pick the cheaper end, the AI price or the dearer end on a row, or use the buttons above to do it for every account.`
+              ? `A price for every account, from what similar new items sell for now on each marketplace, for "${ai.res.product}". Pick your own price, the cheaper end, the AI price or the dearer end on a row, or use the buttons above to do it for every account.`
               : "The AI looks up what similar items sell for on each marketplace you sell on, and suggests a price for every account. Nothing changes until you press Use."}
         </span>
       </div>
       <div className="table-scroll">
         <table className="profit-table">
-          <thead><tr><th>Account</th><th>Price</th><th>AI suggested price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th></tr></thead>
+          <thead><tr><th>Account</th><th>Price</th><th>My price or AI suggested price</th><th>Fees</th><th>VAT</th><th>Cost</th><th>Postage + pack</th><th>Profit</th><th>Margin</th><th>Target margin (%)</th><th>Target margin (£)</th></tr></thead>
           <tbody>
             <tr className="tgt-all">
               <td colSpan={9}><strong>All channels</strong> <span className="hint">Type a target here to set it and the prices for every channel. You can still change any channel below.</span></td>
@@ -238,7 +265,13 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
                   <td className="ai-price">
                     {(() => {
                       const s = aiFor(a);
-                      if (!s) return <span className="hint">{ai.busy ? "..." : "-"}</span>;
+                      // "My price": your own selling price with this account's markup, in use when nothing else is picked or targeted.
+                      const mine = v.price == null ? null : markupPrice(v.price, a.markup);
+                      const mineInUse = t.last !== "price" && !hasTarget;
+                      const myOpt = mine == null ? null : mineInUse
+                        ? <span key="mine" className="badge approved" title="Your own selling price">My £{mine.toFixed(2)} in use</span>
+                        : <button key="mine" type="button" className="secondary small" title="Use your own selling price" onClick={() => useMine([a])}>My £{mine.toFixed(2)}</button>;
+                      if (!s) return myOpt ? <div className="row ai-ends" style={{ gap: 4, flexWrap: "nowrap" }}>{myOpt}{ai.busy && <span className="hint">...</span>}</div> : <span className="hint">{ai.busy ? "..." : "-"}</span>;
                       const at = calcProfit({ price: s.price, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
                       const inUse = (n: number) => t.last === "price" && Number(t.price) === n;
                       const opt = (end: End, label: string) => {
@@ -251,12 +284,13 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
                       return (
                         <>
                           <div className="row ai-ends" style={{ gap: 4, flexWrap: "nowrap" }}>
+                            {myOpt}
                             {range && s.low !== s.price && opt("low", "cheaper end")}
                             {opt("price", "AI price")}
                             {range && s.high !== s.price && opt("high", "dearer end")}
                           </div>
                           <div className="hint" title={[s.why, ...s.sources].join("\n")}>
-                            {range ? "Cheaper end, AI price, dearer end. " : ""}
+                            {`${mine != null ? "My price, " : ""}${range ? "cheaper end, AI price, dearer end" : "AI price"}. `}
                             {at.profit != null ? <span className={at.profit < 0 ? "error" : ""}>AI price profit £{at.profit.toFixed(2)}{at.margin != null ? ` (${at.margin}%)` : ""}</span> : "Add the cost for profit"}
                           </div>
                           {s.sources[0] && <div className="hint"><a href={s.sources[0]} target="_blank" rel="noreferrer">Where it was found</a></div>}

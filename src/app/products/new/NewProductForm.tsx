@@ -69,6 +69,8 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   const [supplierId, setSupplierId] = useState("");
   const [sellPrice, setSellPrice] = useState("");
   const [costPrice, setCostPrice] = useState("");
+  // The price picked in Price and profit (as a base), if any: the variation table shows it instead of your own price.
+  const [priceInUse, setPriceInUse] = useState<number | null>(null);
   // New products start with the saved Product defaults (Settings → Defaults and cut-offs); a half-typed product restores over them.
   const [size, setSize] = useState<Size>(defaults.size);
   const [wt, setWt] = useState<Wt>(defaults.weight);
@@ -240,20 +242,10 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <legend>Price and profit on each channel</legend>
           <div className="grid2">
             <label>
-              Cost price inc. VAT (£)
-              <input name="b_cost" inputMode="decimal" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="What you pay the supplier per item" />
-            </label>
-            <label data-field="price">
-              Selling price (£)
-              <input name="b_price" inputMode="decimal" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} placeholder="e.g. 19.99" />
-              <span className="hint">Each account&apos;s own markup is added on top.</span>
-            </label>
-            <label>
               Quantity
               <input name="stock_qty" inputMode="numeric" defaultValue={defaults.quantity} />
               <span className="hint">Kept topped up: each sale goes on the supplier&apos;s purchase order.</span>
             </label>
-            <div />
             <label data-field="size">
               Parcel size (L × W × H)
               <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
@@ -271,9 +263,26 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <input type="hidden" name="pkg_unit" value={size.unit} />
           <input type="hidden" name="pkg_weight" value={wt.value} />
           <input type="hidden" name="pkg_weight_unit" value={wt.unit} />
-          <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
+          <ProfitSummary
+            accounts={summary.accounts}
+            postage={summary.postage}
+            onPriceInUse={setPriceInUse}
+            inputs={
+              <div className="grid2 price-inputs">
+                <label>
+                  Cost price inc. VAT (£)
+                  <input name="b_cost" inputMode="decimal" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="What you pay the supplier per item" />
+                </label>
+                <label data-field="price">
+                  My selling price (£)
+                  <input name="b_price" inputMode="decimal" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} placeholder="e.g. 19.99" />
+                  <span className="hint">The price you have in mind. Each account&apos;s own markup is added on top. Below, pick for each account: your price, or the AI&apos;s cheaper end, AI price or dearer end.</span>
+                </label>
+              </div>
+            }
+          />
         </fieldset>
-        <VariationBuilder code={short} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
+        <VariationBuilder code={short} sellPrice={priceInUse != null ? priceInUse.toFixed(2) : sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
       </div>
 
       <div className="card stack">
