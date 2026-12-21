@@ -289,7 +289,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         <button type="button" className="secondary" onClick={() => { clearFormMemory("addproduct"); clearFormMemory("addproduct:variations"); clearFormMemory("addproduct:sku"); window.location.reload(); }}>Clear the form</button>
         <span className="hint">Next: check each channel&apos;s listing, then publish.</span>
       </div>
-      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text"]} />
+      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text", "ref_text"]} />
     </form>
   );
 }

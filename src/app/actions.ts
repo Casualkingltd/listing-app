@@ -67,6 +67,8 @@ async function runAi(productId: number, opts: { aplus?: boolean } = {}) {
       variantText: variantSummary(variants),
       sizeChart: parseChart(p.size_chart),
       defaultsText: defaultsForAi(p.id),
+      refImages: parseJson<string[]>(p.ref_images ?? null) ?? [],
+      refText: p.ref_text ?? null,
     });
     saveGeneration(productId, gen);
     await ensureTitleVariants(productId);
@@ -128,7 +130,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const roomIds = String(f.get("room_photos") ?? "").split(",").map(Number).filter(Boolean);
   // Pictures made by the Image studio on this page (gs_<kind>_....jpg), copied so the studio run keeps its own.
   const madeNames = String(f.get("made_photos") ?? "").split(",").filter((n) => /^gs_[a-z]+_[A-Za-z0-9-]+\.jpg$/.test(n));
-  if (!url && !notes && !photos.length && !roomIds.length && !madeNames.length && !pages.length && !basics.features) {
+  if (!url && !notes && !photos.length && !roomIds.length && !madeNames.length && !pages.length && !basics.features && !files(f, "ref_shots").length && !str(f, "ref_text")) {
     return { error: "Add at least one photo, a link, a saved webpage, key features or some notes." };
   }
   const weightG = (pkg?.weight ? toGrams(pkg.weight, pkg.weight_unit) : null) ?? (basics.item_weight ? toGrams(basics.item_weight.value, basics.item_weight.unit) : null);
@@ -259,6 +261,20 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
     }
   } catch {
     /* no targets */
+  }
+  // Box 2's screenshots and pasted text: kept with the product so every write and rewrite reads them (never listed).
+  {
+    const refs: string[] = [];
+    for (const file of files(f, "ref_shots").slice(0, 12)) {
+      const name = await saveImage(Buffer.from(await file.arrayBuffer()));
+      if (name) refs.push(name);
+    }
+    for (const n of f.getAll("ref_room").map(String).filter(Boolean).slice(0, Math.max(0, 12 - refs.length))) {
+      const c = await copyFile(n);
+      if (c) refs.push(c);
+    }
+    const refText = str(f, "ref_text");
+    if (refs.length || refText) db().prepare(`UPDATE products SET ref_images = ?, ref_text = ? WHERE id = ?`).run(refs.length ? JSON.stringify(refs) : null, refText, id);
   }
   linkUnmatchedItems(id, sku);
   // Gemini pictures (Image studio) are made after the listing, from its facts; A+ then waits for them.
