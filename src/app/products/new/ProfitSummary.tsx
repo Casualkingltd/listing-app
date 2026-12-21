@@ -43,7 +43,9 @@ function baseFor(want: number, m: SummaryAccount["markup"]) {
 
 /** Live profit for every account while the form is filled in: price, cost, weight and size decide it.
  *  Each account also takes a target margin (% or £) and shows the price that reaches it. */
-export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
+export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initialTargets }: {
+  /** Changing a product that exists: its own picked prices and targets, not the ones kept in this browser. */
+  initialTargets?: Record<number, Target>;
   accounts: SummaryAccount[];
   postage: PostageTable;
   /** Cost price and the seller's own selling price, shown beside the AI price buttons. */
@@ -53,6 +55,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
 }) {
   const [targets, setTargets] = useState<Record<number, Target>>({});
   useEffect(() => {
+    if (initialTargets) return setTargets(initialTargets);
     try {
       const saved = tidy(JSON.parse(localStorage.getItem(TKEY) || "{}"));
       // A price picked for the last product is not carried into a new one (target margins are kept).
@@ -64,7 +67,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
     const next = { ...targets, [id]: t };
     setTargets(next);
     try {
-      localStorage.setItem(TKEY, JSON.stringify(next));
+      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
     } catch {}
   };
   const usePrice = (base: number) => {
@@ -127,7 +130,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
     for (const a of accounts) next[a.id] = { ...t };
     setTargets(next);
     try {
-      localStorage.setItem(TKEY, JSON.stringify(next));
+      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
     } catch {}
   };
   const bases = accounts.map((a) => {
@@ -187,7 +190,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
 
     setTargets(next);
     try {
-      localStorage.setItem(TKEY, JSON.stringify(next));
+      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
     } catch {}
   };
   const withAi = accounts.filter((a) => aiFor(a));
@@ -204,7 +207,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse }: {
     for (const a of list) next[a.id] = { pct: "", gbp: "", price: "", last: "pct" };
     setTargets(next);
     try {
-      localStorage.setItem(TKEY, JSON.stringify(next));
+      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
     } catch {}
   };
 

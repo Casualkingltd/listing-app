@@ -62,7 +62,18 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
   );
 }
 
-export function NewProductForm({ suppliers, accounts, prompts, categories, charts, room, preRoom = [], studio, summary, defaults, reqAccounts }: { suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; preRoom?: { id: number; file: string }[]; studio?: StudioProps; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
+/** A product opened again from its page ("← Back to Add product"): its entries, saved back into it. */
+export type Editing = {
+  id: number;
+  sku: string;
+  values: Record<string, string>;
+  accounts: number[];
+  prices: Record<number, { pct: string; gbp: string; price: string; last: "pct" | "gbp" | "price" }>;
+  photos: number;
+  rows: { id: number; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; weight: string; image: string }[];
+};
+
+export function NewProductForm({ editing = null, suppliers, accounts, prompts, categories, charts, room, preRoom = [], studio, summary, defaults, reqAccounts }: { editing?: Editing | null; suppliers: { id: number; name: string; short_code: string | null }[]; accounts: Acc; prompts: React.ComponentProps<typeof PromptPicker>; categories: React.ComponentProps<typeof ProductCategoryPicker>; charts: Record<number, { image: string | null; text: string | null; from: string }>; room: RoomGroup[]; preRoom?: { id: number; file: string }[]; studio?: StudioProps; summary: { accounts: SummaryAccount[]; postage: PostageTable }; defaults: ProductDefaults; reqAccounts: ReqAccount[] }) {
   const [studioOn, setStudioOn] = useState(!!studio?.on);
   // Keep my original photos: no picture edits and no Gemini pictures for this product.
   const [keepOriginal, setKeepOriginal] = useState(defaults.photo_mode === "original");
@@ -96,6 +107,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   // features, SKUs and variations are not taken into a different product by mistake.
   const [leftover, setLeftover] = useState<string[]>([]);
   useEffect(() => {
+    if (editing) return;
     try {
       const f = JSON.parse(localStorage.getItem("form:addproduct") || "{}") as Record<string, string>;
       const v = JSON.parse(localStorage.getItem("form:addproduct:variations") || "null") as { rows?: unknown[] } | null;
@@ -112,6 +124,21 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
     } catch {
       /* storage off */
     }
+  }, []);
+  // Editing: put the product's entries in the boxes (the way typing would, so every box that depends on them follows),
+  // and its variations into the table.
+  useEffect(() => {
+    if (!editing) return;
+    const el = document.querySelector("form.add-product") as HTMLFormElement | null;
+    if (!el) return;
+    const fill = () => {
+      for (const [k, v] of Object.entries(editing.values)) if (v !== "") { setField(el, k, v); el.querySelector(`[name="${k}"]`)?.classList.remove("ai-filled"); }
+    };
+    fill();
+    const t = setTimeout(fill, 300);
+    if (editing.rows.length) window.dispatchEvent(new CustomEvent("lf:load-rows", { detail: { main: editing.sku, rows: editing.rows } }));
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const startFresh = () => {
     clearFormMemory("addproduct");
@@ -138,7 +165,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
     };
     let rows: { options: Record<string, string>; sku: string; price: string; qty: string }[] = [];
     try { rows = JSON.parse(g("var_rows") || "[]"); } catch {}
-    const main = rows.length ? g("var_base") : g("sku");
+    const main = rows.length ? g("var_base") : g("sku") || (editing?.sku ?? "");
     const ai = g("ai_sku");
     const mainNote = main
       ? `${rows.length ? "Each variation's SKU starts with it." : "Used as the SKU."} A SKU already used in ListFlow gets -2, -3...`
@@ -201,11 +228,12 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         return;
       }
       reviewed.current = false;
-      markFormSent("addproduct");
+      if (!editing) markFormSent("addproduct");
     }}>
+      {editing && <input type="hidden" name="edit_id" value={editing.id} />}
       <input type="hidden" name="review_notes" value={reviewNotes} />
       <input type="hidden" name="review_sku" value={reviewSku} />
-      {review && <ReviewBeforeCreate data={review} onBack={() => setReview(null)} onConfirm={confirmReview} />}
+      {review && <ReviewBeforeCreate editing={!!editing} data={review} onBack={() => setReview(null)} onConfirm={confirmReview} />}
       {state?.error && <p className="warn">{state.error}</p>}
       {leftover.length > 0 && !state?.error && (
         <div className="warn row" style={{ justifyContent: "space-between" }}>
@@ -221,6 +249,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and link</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Write listings.</p>}
+        {editing && <p className="hint" style={{ margin: 0 }}>This product has {editing.photos} photo{editing.photos === 1 ? "" : "s"}; they stay as they are. Photos added here are put after them. Arrange or remove photos on the product page.</p>}
         <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} canMarkRef /></div>
         <input type="hidden" name="photo_mode" value={keepOriginal ? "original" : "auto"} />
         <KeepOriginal on={keepOriginal} onChange={(on) => { setKeepOriginal(on); if (on) setStudioOn(false); }} />
@@ -330,6 +359,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <input type="hidden" name="pkg_weight" value={wt.value} />
           <input type="hidden" name="pkg_weight_unit" value={wt.unit} />
           <ProfitSummary
+            initialTargets={editing?.prices}
             accounts={summary.accounts}
             postage={summary.postage}
             onPriceInUse={setPriceInUse}
@@ -348,12 +378,12 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
             }
           />
         </fieldset>
-        <VariationBuilder code={short} sellPrice={priceInUse != null ? priceInUse.toFixed(2) : sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
+        <VariationBuilder memory={!editing} productId={editing?.id} code={short} sellPrice={priceInUse != null ? priceInUse.toFixed(2) : sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
       </div>
 
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>4. Where to list it</h2>
-        <div data-field="accounts"><AccountPicker accounts={accounts} selected={accounts.map((a) => a.id)} /></div>
+        <div data-field="accounts"><AccountPicker accounts={accounts} selected={editing ? editing.accounts : accounts.map((a) => a.id)} /></div>
       </div>
 
       <details className="card stack more-details" id="more-details">
@@ -396,11 +426,21 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
 
       <RequiredFields form="form.add-product" accounts={reqAccounts} />
       <div className="row">
-        <SubmitButton pending="Writing listings... this takes about a minute">Write listings with AI</SubmitButton>
-        <button type="button" className="secondary" onClick={startFresh}>Clear the form</button>
-        <span className="hint">Next: check each channel&apos;s listing, then publish.</span>
+        {editing ? (
+          <>
+            <SubmitButton pending="Saving and writing the listings again... about a minute">Save changes and rewrite listings</SubmitButton>
+            <Link className="button secondary" href={`/products/${editing.id}`}>Back to the product</Link>
+            <span className="hint">The SKUs, prices, variations and accounts are updated, then every listing is written again with your changes.</span>
+          </>
+        ) : (
+          <>
+            <SubmitButton pending="Writing listings... this takes about a minute">Write listings with AI</SubmitButton>
+            <button type="button" className="secondary" onClick={startFresh}>Clear the form</button>
+            <span className="hint">Next: check each channel&apos;s listing, then publish. You can come back here from the product page to change anything.</span>
+          </>
+        )}
       </div>
-      <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text", "ref_text"]} />
+      {!editing && <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text", "ref_text"]} />}
     </form>
   );
 }

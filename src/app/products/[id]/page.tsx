@@ -59,10 +59,10 @@ export default async function ProductPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string; reprice?: string }>;
+  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string; reprice?: string; saved?: string }>;
 }) {
   const { id } = await params;
-  const { error, msg, bad, skumsg, reprice } = await searchParams;
+  const { error, msg, bad, skumsg, reprice, saved } = await searchParams;
   const p = getProduct(Number(id));
   if (!p) notFound();
   const suppliers = listSuppliers();
@@ -139,6 +139,13 @@ export default async function ProductPage({
         <h1>{p.title || p.sku}</h1>
         <span className={`badge ${p.status}`}>{p.status}</span>
       </div>
+      {isParent && (
+        <div className="edit-again">
+          <Link className="button" href={`/products/new?edit=${p.id}`}>← Back to Add product: change anything</Link>
+          <span className="muted">Opens the form you filled in, with this product in it. Change any box and save: SKUs, prices, variations, channels and the listings all follow.</span>
+        </div>
+      )}
+      {saved && <p className="ok">Changes saved. SKUs, prices and variations are updated, and the listings were written again from them.</p>}
       {error && <p className="warn">{error}</p>}
       {p.ai_error && <p className="warn">{p.ai_error}</p>}
       {!isParent && <p className="hint">This is one variation. <Link href={`/products/${p.parent_id}`}>Open the main product</Link></p>}

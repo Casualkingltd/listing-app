@@ -7,10 +7,13 @@ import { fitSku, SKU_MAX } from "@/lib/skuParts";
 /**
  * Add product → the variation table: which of these SKUs ListFlow has already used, each with a free one
  * to use instead (-2, -3...), also different from the others in the list. Only taken SKUs are returned.
+ * `ownProduct`: the product being changed, whose own SKUs are free to keep.
  */
-export async function freeSkusAction(skus: string[]): Promise<Record<string, string>> {
+export async function freeSkusAction(skus: string[], ownProduct?: number): Promise<Record<string, string>> {
   await requireUser();
-  const taken = (s: string) => !!db().prepare(`SELECT 1 FROM products WHERE sku = ? COLLATE NOCASE`).get(s);
+  // Changing a product: its own SKUs (and its variations') are not taken by someone else.
+  const own = ownProduct ?? -1;
+  const taken = (s: string) => !!db().prepare(`SELECT 1 FROM products WHERE sku = ? COLLATE NOCASE AND id != ? AND COALESCE(parent_id, 0) != ?`).get(s, own, own);
   const out: Record<string, string> = {};
   const used = new Set(skus.map((s) => s.toUpperCase()));
   for (const s of skus.slice(0, 200)) {

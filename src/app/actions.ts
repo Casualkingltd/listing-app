@@ -102,6 +102,9 @@ function addLastPhoto(id: number, name: string | null) {
 
 export async function createProduct(_prev: FormState, f: FormData): Promise<FormState> {
   const user = await requireUser();
+  // Changing a product made before (Add product opened from its page): saved into the same product.
+  const editId = num(f, "edit_id");
+  if (editId) return saveIntoProduct(editId, f, user.id);
   // A typed SKU is used as typed (with the shop code in front). Otherwise the AI picks the words
   // after the shop code (SW-Hoodie-BLK) once it has read the product; the seller approves them later.
   // Variations checked on the page (typed, or read by the AI) come with their own main SKU.
@@ -349,6 +352,144 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
   }
   redirect(`/products/${id}`);
+}
+
+/**
+ * Saves the Add product form into a product that exists, then rewrites its listings, so every
+ * change follows on: SKUs, prices, costs, quantities, variations, channels and the listing text.
+ * Variations left out of the table are kept (removing one is done on the product page).
+ */
+async function saveIntoProduct(id: number, f: FormData, userId: number): Promise<FormState> {
+  const d = db();
+  const p = d.prepare(`SELECT id, sku, notes, images, ref_images FROM products WHERE id = ? AND parent_id IS NULL`).get(id) as
+    | { id: number; sku: string; notes: string | null; images: string; ref_images: string | null }
+    | undefined;
+  if (!p) return { error: "That product was not found." };
+  type VarRow = { id?: number; options: Record<string, string>; supplier_sku: string; sku: string; cost?: string; price: string; qty: string; weight?: string; image?: string };
+  let varRows: VarRow[] = [];
+  try {
+    varRows = JSON.parse(str(f, "var_rows") || "[]") as VarRow[];
+  } catch {
+    /* no variations */
+  }
+  const dupe = varRows.map((r) => r.sku.trim()).find((s2, i, a) => s2 && a.indexOf(s2) !== i);
+  if (dupe) return { error: `SKU ${dupe} is used twice in the variations.` };
+  const code = shopCode(num(f, "supplier_id"));
+  const warnings: string[] = [];
+  const basics = readBasics(f);
+  const pkg = readPackage(f);
+  const weightG = (pkg?.weight ? toGrams(pkg.weight, pkg.weight_unit) : null) ?? (basics.item_weight ? toGrams(basics.item_weight.value, basics.item_weight.unit) : null);
+  const reviewNotes = str(f, "review_notes");
+  const notes = [str(f, "notes"), reviewNotes ? `SELLER'S FINAL CHANGES AND SUGGESTIONS (follow these first):\n${reviewNotes}` : null].filter(Boolean).join("\n\n") || null;
+
+  // New photos are added after the ones the product has.
+  const images = JSON.parse(p.images || "[]") as string[];
+  for (const file of files(f, "photos")) {
+    const n = await saveImage(Buffer.from(await file.arrayBuffer()));
+    if (n) images.push(n);
+  }
+  images.push(...(await photosForProduct(String(f.get("room_photos") ?? "").split(",").map(Number).filter(Boolean))));
+  d.prepare(
+    `UPDATE products SET supplier_id = ?, supplier_sku = ?, cost_price = ?, sell_price = ?, source_url = ?, notes = ?, images = ?,
+       basics = ?, package = ?, weight_g = COALESCE(?, weight_g), status = 'generating', updated_at = datetime('now') WHERE id = ?`,
+  ).run(
+    num(f, "supplier_id"), str(f, "supplier_sku"), num(f, "b_cost") ?? num(f, "cost_price"), num(f, "b_price") ?? num(f, "sell_price"),
+    str(f, "source_url"), notes, JSON.stringify(images), Object.keys(basics).length ? JSON.stringify(basics) : null, pkg ? JSON.stringify(pkg) : null, weightG, id,
+  );
+  saveChannelFields(id, f);
+
+  // The main SKU, as changed (the variations' SKUs that follow it change with it).
+  const typed = str(f, "review_sku") || (varRows.length ? str(f, "var_base") : null) || str(f, "sku");
+  if (typed && cleanSku(typed)) {
+    const want = uniqueSku(withCode(code, typed), id);
+    try {
+      renameSku(id, want);
+    } catch (e) {
+      warnings.push(`SKU: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  // Variations: the ones that exist are updated, new rows are added.
+  const kids = new Set(listVariants(id).map((k) => k.id));
+  const money = (v: string | undefined) => {
+    const n = Number(String(v ?? "").replace(/[£,]/g, ""));
+    return String(v ?? "").trim() && Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+  };
+  const updKid = d.prepare(`UPDATE products SET sku = ?, variant = ?, supplier_sku = ?, cost_price = COALESCE(?, cost_price), sell_price = COALESCE(?, sell_price), weight_g = COALESCE(?, weight_g), updated_at = datetime('now') WHERE id = ? AND parent_id = ?`);
+  const fresh: VarRow[] = [];
+  for (const r of varRows) {
+    if (!r.id || !kids.has(r.id)) {
+      fresh.push(r);
+      continue;
+    }
+    const opts = Object.fromEntries(Object.entries(r.options).map(([k, v]) => [k.trim(), String(v).trim()]).filter(([k, v]) => k && v));
+    const cur = (d.prepare(`SELECT sku FROM products WHERE id = ?`).get(r.id) as { sku: string }).sku;
+    const sku = cleanSku(r.sku) ? uniqueSku(cleanSku(r.sku), r.id) : cur;
+    const w = Number(String(r.weight ?? "").replace(/[g,\s]/gi, ""));
+    updKid.run(sku, JSON.stringify(opts), r.supplier_sku.trim() || null, money(r.cost), money(r.price), Number.isFinite(w) && w > 0 ? Math.round(w) : null, r.id, id);
+    if (sku !== cur) linkUnmatchedItems(r.id, sku);
+    const q = Number(r.qty);
+    if (r.qty.trim() && Number.isInteger(q) && q >= 0) setKeepQty(r.id, q, moveStock, userId);
+  }
+  if (fresh.length) {
+    try {
+      createVariantRows(id, fresh, moveStock, userId);
+      for (const k of listVariants(id)) if (!kids.has(k.id)) setKeepQty(k.id, k.stock_qty > 0 ? k.stock_qty : defaultQty(), moveStock, userId);
+    } catch (e) {
+      warnings.push(`Variations: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  if (!varRows.length && !listVariants(id).length) {
+    const q = num(f, "stock_qty");
+    if (q != null && q >= 0) setKeepQty(id, Math.round(q), moveStock, userId);
+  }
+  const choice = readPromptChoice(f);
+  if (choice) d.prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
+  const cat = readProductCategory(f);
+  if (cat !== undefined) d.prepare(`UPDATE products SET category_id = ? WHERE id = ?`).run(cat, id);
+  addLastPhoto(id, await saveSizeChart(id, f));
+
+  // Channels: ticked ones are added; an unticked one is taken off unless it is already listed there.
+  const targets = f.getAll("account_ids").map(Number).filter(Boolean);
+  const ins = d.prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
+  for (const a of targets) ins.run(id, a);
+  const have = d.prepare(`SELECT account_id, status, external_id FROM listing_targets WHERE product_id = ?`).all(id) as { account_id: number; status: string; external_id: string | null }[];
+  for (const t of have) {
+    if (targets.includes(t.account_id)) continue;
+    if (t.external_id || t.status === "published") warnings.push(`Account ${t.account_id} was unticked but is already listed, so it is kept. End it on the product page.`);
+    else d.prepare(`DELETE FROM listing_targets WHERE product_id = ? AND account_id = ?`).run(id, t.account_id);
+  }
+  try {
+    const tp = JSON.parse(String(f.get("target_prices") || "{}")) as Record<string, { price?: number; pct?: string; gbp?: string }>;
+    const cur = d.prepare(`SELECT overrides FROM listing_targets WHERE product_id = ? AND account_id = ?`);
+    const upd = d.prepare(`UPDATE listing_targets SET overrides = ? WHERE product_id = ? AND account_id = ?`);
+    for (const [acc, t] of Object.entries(tp)) {
+      const aid = Number(acc);
+      if (!aid || !targets.includes(aid) || !(t.price && t.price > 0)) continue;
+      const old = (cur.get(id, aid) as { overrides: string | null } | undefined)?.overrides;
+      const o = { ...(old ? JSON.parse(old) : {}), price: t.price.toFixed(2), ...(t.pct ? { target_pct: String(t.pct) } : {}), ...(t.gbp ? { target_gbp: String(t.gbp) } : {}) };
+      upd.run(JSON.stringify(o), id, aid);
+    }
+  } catch {
+    /* no targets */
+  }
+  // New screenshots and the pasted text, added to the ones kept.
+  {
+    const refs = p.ref_images ? (JSON.parse(p.ref_images) as string[]) : [];
+    for (const file of files(f, "ref_shots").slice(0, 12)) {
+      const n = await saveImage(Buffer.from(await file.arrayBuffer()));
+      if (n) refs.push(n);
+    }
+    for (const n of f.getAll("ref_room").map(String).filter(Boolean)) {
+      const c = await copyFile(n);
+      if (c) refs.push(c);
+    }
+    d.prepare(`UPDATE products SET ref_images = ?, ref_text = ? WHERE id = ?`).run(refs.length ? JSON.stringify(refs.slice(-12)) : null, str(f, "ref_text"), id);
+  }
+  // The listings are written again from the changed facts.
+  await runAi(id);
+  if (warnings.length) d.prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
+  revalidatePath(`/products/${id}`);
+  redirect(`/products/${id}?saved=1`);
 }
 
 export async function regenerate(f: FormData) {

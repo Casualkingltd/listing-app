@@ -829,3 +829,12 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .review-dialog { width: 760px; max-width: 100%; }
 .review-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; }
 .review-facts > div { display: flex; flex-direction: column; gap: 2px; }
+/* Back and Next on every page */
+.back-bar { margin: -8px 0 8px; display: flex; gap: 18px; }
+.back-btn:disabled { color: var(--muted) !important; opacity: .55; cursor: default; text-decoration: none !important; }
+.back-btn { background: none !important; border: 0 !important; color: #1d4ed8 !important; padding: 2px 0 !important; font-weight: 600; font-size: 14px; }
+.back-btn:hover { text-decoration: underline; }
+@media print { .back-bar { display: none; } }
+
+.edit-again { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; }
+.edit-again .button { font-weight: 600; }

@@ -18,7 +18,7 @@ export type ReviewResult = { main: string; mainChanged: boolean; rows: (ReviewRo
 
 export const REVIEW_APPLY = "lf:review-apply";
 
-export function ReviewBeforeCreate({ data, onBack, onConfirm }: { data: ReviewData; onBack: () => void; onConfirm: (r: ReviewResult) => void }) {
+export function ReviewBeforeCreate({ data, onBack, onConfirm, editing = false }: { data: ReviewData; onBack: () => void; onConfirm: (r: ReviewResult) => void; /** Changing a product that exists: its SKUs are updated, not created. */ editing?: boolean }) {
   const [main, setMain] = useState(data.main);
   const [rows, setRows] = useState(data.rows);
   const [notes, setNotes] = useState("");
@@ -27,8 +27,8 @@ export function ReviewBeforeCreate({ data, onBack, onConfirm }: { data: ReviewDa
   return (
     <div className="review-backdrop" role="dialog" aria-modal="true" aria-label="Check before creating the SKUs">
       <div className="review-dialog card stack">
-        <h2 style={{ margin: 0 }}>Check before the SKUs are created</h2>
-        <p className="hint" style={{ margin: 0 }}>Change anything here, or go back to the form. Nothing is created until you press Create SKUs and write listings.</p>
+        <h2 style={{ margin: 0 }}>{editing ? "Check before the changes are saved" : "Check before the SKUs are created"}</h2>
+        <p className="hint" style={{ margin: 0 }}>Change anything here, or go back to the form. Nothing {editing ? "is saved until you press Save changes and rewrite listings" : "is created until you press Create SKUs and write listings"}.</p>
 
         <label>
           Main SKU (the listing)
@@ -71,7 +71,7 @@ export function ReviewBeforeCreate({ data, onBack, onConfirm }: { data: ReviewDa
         </label>
 
         <div className="row">
-          <button type="button" disabled={dupes.size > 0} onClick={() => onConfirm({ main: main.trim(), mainChanged: main.trim() !== data.main, rows: rows.map((r, i) => ({ ...r, skuChanged: r.sku !== data.rows[i]?.sku })), notes: notes.trim() })}>Create SKUs and write listings</button>
+          <button type="button" disabled={dupes.size > 0} onClick={() => onConfirm({ main: main.trim(), mainChanged: main.trim() !== data.main, rows: rows.map((r, i) => ({ ...r, skuChanged: r.sku !== data.rows[i]?.sku })), notes: notes.trim() })}>{editing ? "Save changes and rewrite listings" : "Create SKUs and write listings"}</button>
           <button type="button" className="secondary" onClick={onBack}>Go back and edit</button>
         </div>
       </div>

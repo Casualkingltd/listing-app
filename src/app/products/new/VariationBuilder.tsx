@@ -8,7 +8,7 @@ import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
 import { freeSkusAction } from "@/app/sku-check-actions";
 import { REVIEW_APPLY, type ReviewResult } from "./ReviewBeforeCreate";
 
-type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
+type Row = { /** Set for a variation that exists (changing a product): it is updated, not made again. */ id?: number; key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
 const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
 
 const NAMES: Record<string, string[]> = { size: ["Size"], colour: ["Colour"], size_colour: ["Colour", "Size"], pack: ["Pack size"], style: ["Style"], material: ["Material"] };
@@ -16,7 +16,7 @@ const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolea
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 /** Variations are finished here, before anything else: typed in, or read by the AI in box 2 from the link and screenshots. */
-export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty = "10", weight, skuBox }: { /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; sellPrice: string; costPrice?: string; defaultQty?: string; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
+export function VariationBuilder({ memory = true, productId, code, sellPrice, costPrice = "", defaultQty = "10", weight, skuBox }: { /** Keep the table in this browser between visits (off when changing a product that exists). */ memory?: boolean; /** The product being changed: its own SKUs are kept, not given -2. */ productId?: number; /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; sellPrice: string; costPrice?: string; defaultQty?: string; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
   const weightG = weight?.value ? String(toGrams(weight.value, weight.unit) ?? "") : "";
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -44,7 +44,7 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     try {
-      if (!wasFormSent("addproduct")) {
+      if (memory && !wasFormSent("addproduct")) {
         const s = JSON.parse(localStorage.getItem("form:addproduct:variations") || "null");
         if (s) {
           setType(s.type ?? "");
@@ -61,7 +61,7 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     setLoaded(true);
   }, []);
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !memory) return;
     try {
       localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base, colourImgs, boxes }));
     } catch {}
@@ -150,8 +150,23 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     });
     setRows(rs);
   };
-  const handlers = useRef({ onApplySku, onReview, applyRead: (r: VariationsRead) => applyRead(r) });
-  handlers.current = { onApplySku, onReview, applyRead: (r: VariationsRead) => applyRead(r) };
+  // Changing a product that exists: its variations, as they are now, kept exactly (SKUs, prices, costs and weights as saved).
+  const onLoad = (d: { main: string; rows: { id: number; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; weight: string; image: string }[] }) => {
+    const ns = [...new Set(d.rows.flatMap((r) => Object.keys(r.options)))];
+    const lower = ns.map((n) => n.toLowerCase());
+    const t = lower.some((n) => /colou?r/.test(n)) ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "";
+    setType(t);
+    if (t === "other") setOtherName(ns[0]);
+    setNames(ns);
+    setBase(d.main);
+    setBoxes(null);
+    const list: Row[] = d.rows.map((r) => ({ id: r.id, key: `e${r.id}`, options: r.options, supplier_sku: r.supplier_sku, sku: r.sku, cost: r.cost, costSet: true, price: r.price, priceSet: true, qty: r.qty, weight: r.weight, weightSet: !!r.weight, touched: true, image: r.image || undefined }));
+    setRows(list);
+    fillFields(ns, list);
+    setMsg({ ok: true, text: `${list.length} variation(s) of this product, as saved. Change any box; new rows are added as new variations.` });
+  };
+  const handlers = useRef({ onApplySku, onReview, onLoad, applyRead: (r: VariationsRead) => applyRead(r) });
+  handlers.current = { onApplySku, onReview, onLoad, applyRead: (r: VariationsRead) => applyRead(r) };
   useEffect(() => {
     const a = (e: Event) => handlers.current.onApplySku((e as CustomEvent<{ boxes: string[] | null }>).detail.boxes);
     // Box 2's "Read everything with AI" sends the variations it read here.
@@ -160,7 +175,10 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     window.addEventListener("lf:apply-sku", a);
     window.addEventListener(VARIATIONS_READ, b);
     window.addEventListener(REVIEW_APPLY, c);
+    const d = (e: Event) => handlers.current.onLoad((e as CustomEvent<Parameters<typeof onLoad>[0]>).detail);
+    window.addEventListener("lf:load-rows", d);
     return () => {
+      window.removeEventListener("lf:load-rows", d);
       window.removeEventListener("lf:apply-sku", a);
       window.removeEventListener(VARIATIONS_READ, b);
       window.removeEventListener(REVIEW_APPLY, c);
@@ -208,7 +226,7 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     if (!list.length) return setSkuNote("");
     const t = setTimeout(async () => {
       try {
-        const map = await freeSkusAction(list);
+        const map = await freeSkusAction(list, productId);
         const fixed = rows.filter((r) => map[r.sku]).length;
         if (fixed) setRows((rs) => rs.map((r) => (map[r.sku] ? { ...r, sku: map[r.sku], touched: true } : r)));
         const parts = [fixed ? `${fixed} SKU${fixed > 1 ? "s were" : " was"} already used in ListFlow, so ${fixed > 1 ? "they now end" : "it now ends"} in -2, -3...` : "", main && map[main] ? `The main SKU ${main} is already used: it will be saved as ${map[main]}.` : ""].filter(Boolean);
@@ -233,7 +251,7 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
   const set = (key: string, k: keyof Row, v: string) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [k]: v, ...(k === "sku" ? { touched: true } : {}), ...(k === "price" ? { priceSet: true } : {}), ...(k === "cost" ? { costSet: v.trim() !== "" } : {}), ...(k === "weight" ? { weightSet: v.trim() !== "" } : {}) } : r)));
   // A cost left empty is saved as the cost price above, never blank.
   // A weight left empty is saved as the product's weight.
-  const payload = useMemo(() => JSON.stringify(rows.map(({ options, supplier_sku, sku, cost, price, qty, image, weight: w }) => ({ options, supplier_sku, sku, cost: cost.trim() || costPrice, price, qty: qty.trim() || defaultQty, weight: (w ?? "").trim() || weightG, image: image ?? "" }))), [rows, costPrice, defaultQty, weightG]);
+  const payload = useMemo(() => JSON.stringify(rows.map(({ id, options, supplier_sku, sku, cost, price, qty, image, weight: w }) => ({ id, options, supplier_sku, sku, cost: cost.trim() || costPrice, price, qty: qty.trim() || defaultQty, weight: (w ?? "").trim() || weightG, image: image ?? "" }))), [rows, costPrice, defaultQty, weightG]);
   const dupes = new Set(rows.map((r) => r.sku).filter((s, i, a) => s && a.indexOf(s) !== i));
 
   return (
