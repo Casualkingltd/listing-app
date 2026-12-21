@@ -19,7 +19,7 @@ import { SizeChartPicker } from "@/components/SizeChartPicker";
 import { chartsForPicker, parseChart } from "@/lib/sizeCharts";
 import { roomForPicker } from "@/lib/photoRoom";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { productProfit } from "@/lib/profit";
+import { productProfit, skuPriceOn } from "@/lib/profit";
 import { createVariantsAction, dropDraftAction, keepDraftAction } from "@/app/product-actions";
 import { parseJson, type Basics } from "@/lib/basics";
 import { SkuTable } from "./SkuTable";
@@ -283,6 +283,11 @@ export default async function ProductPage({
             aiSku={aiSku}
             eanDefault={settings.ean_default || "Does not apply"}
             mainCost={p.cost_price != null ? String(p.cost_price) : ""}
+            accountPrices={accounts.filter((a) => targets[a.id]).map((a) => ({
+              label: a.name,
+              channel: a.channel,
+              rows: Object.fromEntries((variants.length ? variants : [p]).map((v) => [v.id, skuPriceOn(p.id, a, { sell_price: v.sell_price ?? p.sell_price, cost_price: v.cost_price ?? p.cost_price, weight_g: v.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost })])),
+            }))}
           />
           <form action={saveStockRowAction} className="row stock-control-row">
             <input type="hidden" name="id" value={p.id} />

@@ -43,6 +43,7 @@ export function SkuTable({
   aiSku,
   eanDefault,
   mainCost = "",
+  accountPrices = [],
 }: {
   productId: number;
   approved: boolean;
@@ -55,6 +56,8 @@ export function SkuTable({
   eanDefault: string;
   /** The main product's cost, shown in empty variation cost boxes. */
   mainCost?: string;
+  /** What each SKU sells for on each ticked account (the price picked in Price and profit, a target margin, or the markup). */
+  accountPrices?: { label: string; channel: string; rows: Record<number, { price: number | null; how: "target" | "picked" | "markup" }> }[];
 }) {
   const [mainSku, setMainSku] = useState(main.sku);
   const [mainEan, setMainEan] = useState(main.ean);
@@ -300,7 +303,8 @@ export function SkuTable({
               <th>EAN</th>
               {optionNames.map((n) => <th key={n}>{n}</th>)}
               <th>Quantity</th>
-              <th>Price (£)</th>
+              <th title="Your base price. An account with a price picked in Price and profit, or a target margin, uses that instead (next columns).">Price (£)</th>
+              {accountPrices.map((a) => <th key={a.label} className="acc-price" title={`What each SKU sells for on ${a.label}`}>{a.label} (£)</th>)}
               {hasVariants && <th title="Shipping weight with packaging, for postage and shipping compliance. It is not written into the listing.">Weight (g)</th>}
               {hasVariants && <th title="The supplier's code for this variation, shown on purchase orders">Supplier code</th>}
               {hasVariants && <th title="What you pay the supplier. Empty: the main product's cost">Cost (£)</th>}
@@ -326,6 +330,15 @@ export function SkuTable({
                 {optionNames.map((n) => <td key={n}>{r.options[n] ?? ""}</td>)}
                 <td><input value={r.qty} onChange={(e) => set(r.id, "qty", e.target.value)} inputMode="numeric" style={{ width: 70 }} /></td>
                 <td><input value={r.price} onChange={(e) => set(r.id, "price", e.target.value)} inputMode="decimal" style={{ width: 90 }} /></td>
+                {accountPrices.map((a) => {
+                  const x = a.rows[r.id];
+                  return (
+                    <td key={a.label} className="acc-price">
+                      {x?.price != null ? <strong>{x.price.toFixed(2)}</strong> : <span className="muted">-</span>}
+                      <div className="hint">{x?.how === "picked" ? "picked" : x?.how === "target" ? "target margin" : "price + markup"}</div>
+                    </td>
+                  );
+                })}
                 {hasVariants && <td><input value={r.weight ?? ""} onChange={(e) => setWeight(r.id, e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder="g" /></td>}
                 {hasVariants && <td><input value={r.supplier_sku ?? ""} onChange={(e) => set(r.id, "supplier_sku", e.target.value)} style={{ width: 110 }} /></td>}
                 {hasVariants && <td><input value={r.cost ?? ""} onChange={(e) => set(r.id, "cost", e.target.value)} inputMode="decimal" style={{ width: 70 }} placeholder={mainCost} /></td>}
@@ -336,7 +349,7 @@ export function SkuTable({
         </table>
       </div>
       <p className="hint" style={{ margin: 0 }}>
-        Click a photo to choose the one for that SKU: it is the photo the supplier sees on purchase orders. Quantity and price here are used on every channel.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging (type it once for a size and every colour of that size gets it), used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Each account&apos;s own price markup is added on top. Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
+        Click a photo to choose the one for that SKU: it is the photo the supplier sees on purchase orders. Quantity here is used on every channel. Each account column shows the price that SKU goes to that account at: the price you picked in Price and profit (AI price, cheaper or dearer end), a target margin, or your base Price plus the account&apos;s markup.{hasVariants && " Weight (g) is each variation\u2019s shipping weight with packaging (type it once for a size and every colour of that size gets it), used for postage labels and the channels\u2019 shipping fields only, never written into the listing."} Amazon listings use your GTIN exemption brand, so they need no EAN. Other channels get &quot;{eanDefault}&quot; when the EAN is empty.
       </p>
       <div className="row">
         {!approved && <span onClickCapture={() => approveRef.current && (approveRef.current.value = "1")}><SubmitButton pending="Saving...">Save and approve SKUs</SubmitButton></span>}

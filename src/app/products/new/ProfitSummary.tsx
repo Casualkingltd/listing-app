@@ -173,6 +173,9 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
       const p = aiFor(a);
       if (p) next[a.id] = { pct: "", gbp: "", price: pick(p, end).toFixed(2), last: "price" };
     }
+    // The selling price (and so the variation table's prices) follows the picked prices, as a target for all channels does.
+    const picked = accounts.map((a) => (next[a.id]?.last === "price" && Number(next[a.id].price) > 0 ? baseFor(Number(next[a.id].price), a.markup) : null)).filter((x): x is number => x != null);
+    if (picked.length) usePrice(Math.max(...picked));
     setTargets(next);
     try {
       localStorage.setItem(TKEY, JSON.stringify(next));
