@@ -118,11 +118,14 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   const aiWords = str(f, "ai_sku");
   const short = (w: string) => (code ? shortSku(withCode(code, w)) : shortSku(`X-${cleanSku(w)}`).slice(2));
   const aiSku = aiWords && cleanSku(aiWords) ? uniqueSku(short(aiWords)) : null;
-  const typedSku = (varRows.length ? str(f, "var_base") : null) || str(f, "sku") || aiSku;
+  // A SKU typed in the check before creating wins.
+  const typedSku = str(f, "review_sku") || (varRows.length ? str(f, "var_base") : null) || str(f, "sku") || aiSku;
   // Every new SKU is different from every SKU made in ListFlow before: a used one gets -2, -3...
   const sku = uniqueSku(typedSku ? withCode(code, typedSku) : withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
   const url = str(f, "source_url");
-  const notes = str(f, "notes");
+  // Changes and suggestions typed in the check before creating: the listing AI follows them first.
+  const reviewNotes = str(f, "review_notes");
+  const notes = [str(f, "notes"), reviewNotes ? `SELLER'S FINAL CHANGES AND SUGGESTIONS (follow these first):\n${reviewNotes}` : null].filter(Boolean).join("\n\n") || null;
   const photos = files(f, "photos");
   const pages = files(f, "page_file");
   const basics = readBasics(f);

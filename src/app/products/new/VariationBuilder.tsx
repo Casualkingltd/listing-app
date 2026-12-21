@@ -6,6 +6,7 @@ import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { wasFormSent } from "@/components/FormMemory";
 import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
 import { freeSkusAction } from "@/app/sku-check-actions";
+import { REVIEW_APPLY, type ReviewResult } from "./ReviewBeforeCreate";
 
 type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
 const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
@@ -133,17 +134,36 @@ export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty =
     setBoxes(bx);
     setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : baseMain, bx));
   };
-  const handlers = useRef({ onApplySku, applyRead: (r: VariationsRead) => applyRead(r) });
-  handlers.current = { onApplySku, applyRead: (r: VariationsRead) => applyRead(r) };
+  // Changes made in the check before creating: a new main SKU rebuilds the SKUs not typed by hand, then each row's edits.
+  const onReview = (d: { main: string | null; rows: ReviewResult["rows"] }) => {
+    let rs = rows;
+    if (d.main != null) {
+      setBase(d.main);
+      setBoxes(null);
+      const m = d.main ? (code && !d.main.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(d.main)}` : clean(d.main)) : "";
+      rs = withSkus(rs, names, m, null);
+    }
+    rs = rs.map((r, i) => {
+      const e = d.rows[i];
+      if (!e) return r;
+      return { ...r, ...(e.skuChanged ? { sku: e.sku.trim(), touched: true } : {}), ...(e.price !== r.price ? { price: e.price, priceSet: true } : {}), qty: e.qty };
+    });
+    setRows(rs);
+  };
+  const handlers = useRef({ onApplySku, onReview, applyRead: (r: VariationsRead) => applyRead(r) });
+  handlers.current = { onApplySku, onReview, applyRead: (r: VariationsRead) => applyRead(r) };
   useEffect(() => {
     const a = (e: Event) => handlers.current.onApplySku((e as CustomEvent<{ boxes: string[] | null }>).detail.boxes);
     // Box 2's "Read everything with AI" sends the variations it read here.
     const b = (e: Event) => handlers.current.applyRead((e as CustomEvent<VariationsRead>).detail);
+    const c = (e: Event) => handlers.current.onReview((e as CustomEvent<{ main: string | null; rows: ReviewResult["rows"] }>).detail);
     window.addEventListener("lf:apply-sku", a);
     window.addEventListener(VARIATIONS_READ, b);
+    window.addEventListener(REVIEW_APPLY, c);
     return () => {
       window.removeEventListener("lf:apply-sku", a);
       window.removeEventListener(VARIATIONS_READ, b);
+      window.removeEventListener(REVIEW_APPLY, c);
     };
   }, []);
 

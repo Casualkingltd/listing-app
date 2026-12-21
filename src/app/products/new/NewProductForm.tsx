@@ -1,5 +1,5 @@
 "use client";
-import { useActionState, useState } from "react";
+import { useActionState, useRef, useState } from "react";
 import Link from "next/link";
 import { createProduct, type FormState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -21,6 +21,7 @@ import { ChannelFields } from "@/components/ChannelFields";
 import { VariationBuilder } from "./VariationBuilder";
 import { AudienceCheck } from "./AudienceCheck";
 import { AiReadAll } from "./AiReadAll";
+import { ReviewBeforeCreate, REVIEW_APPLY, type ReviewData, type ReviewResult } from "./ReviewBeforeCreate";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
 import type { PostageTable } from "@/lib/profitCalc";
 import { StudioKinds } from "@/components/StudioKinds";
@@ -122,10 +123,65 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
   useEffect(() => {
     if (state?.error) formNotSent("addproduct");
   }, [state]);
+  // Check before the SKUs are created: Write listings first opens the review; Create SKUs and write listings sends.
+  const formRef = useRef<HTMLFormElement>(null);
+  const reviewed = useRef(false);
+  const [review, setReview] = useState<ReviewData | null>(null);
+  const [reviewNotes, setReviewNotes] = useState("");
+  const [reviewSku, setReviewSku] = useState("");
+  const buildReview = (el: HTMLFormElement): ReviewData => {
+    const fd = new FormData(el);
+    const g = (k: string) => String(fd.get(k) ?? "").trim();
+    const pickText = (name: string) => {
+      const sel = el.querySelector<HTMLSelectElement>(`select[name="${name}"]`);
+      return sel && sel.value ? sel.selectedOptions[0]?.text ?? "" : "";
+    };
+    let rows: { options: Record<string, string>; sku: string; price: string; qty: string }[] = [];
+    try { rows = JSON.parse(g("var_rows") || "[]"); } catch {}
+    const main = rows.length ? g("var_base") : g("sku");
+    const ai = g("ai_sku");
+    const mainNote = main
+      ? `${rows.length ? "Each variation's SKU starts with it." : "Used as the SKU."} A SKU already used in ListFlow gets -2, -3...`
+      : ai ? `Empty: a short SKU is made from "${ai}" (e.g. ${ai.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w.slice(0, 3).toUpperCase()).join("-")}).` : "Empty: the AI makes a short SKU once it has read the product.";
+    const ticked = fd.getAll("account_ids").map(Number);
+    let picked: Record<string, { price?: number }> = {};
+    try { picked = JSON.parse(g("target_prices") || "{}"); } catch {}
+    const prices = summary.accounts.filter((a) => ticked.includes(a.id)).map((a): [string, string] => {
+      const p = picked[String(a.id)]?.price;
+      return [a.label, p ? `£${Number(p).toFixed(2)}` : g("b_price") ? `My price £${Number(g("b_price")).toFixed(2)} + markup` : "No price yet"];
+    });
+    return {
+      main,
+      mainNote,
+      rows: rows.map((r) => ({ label: Object.values(r.options).join(" / "), sku: r.sku, price: r.price, qty: r.qty })),
+      facts: [
+        ["Category", pickText("product_category_id")],
+        ["AI prompt", pickText("prompt_category_id")],
+        ["Who it is for", g("b_target")],
+        ["Supplier", pickText("supplier_id")],
+        ["Cost price", g("b_cost") ? `£${g("b_cost")}` : ""],
+        ["My selling price", g("b_price") ? `£${g("b_price")}` : ""],
+        ["Quantity", g("stock_qty")],
+        ["Weight", g("b_weight") ? `${g("b_weight")} ${g("b_weight_unit")}` : ""],
+        ["Accounts", `${ticked.length} ticked`],
+      ],
+      prices,
+    };
+  };
+  const confirmReview = (r: ReviewResult) => {
+    setReviewNotes(r.notes);
+    // SKU, price and quantity changes go to the variation table (or, without variations, the SKU goes as typed).
+    if (r.rows.length) window.dispatchEvent(new CustomEvent(REVIEW_APPLY, { detail: { main: r.mainChanged ? r.main : null, rows: r.rows } }));
+    else setReviewSku(r.mainChanged ? r.main : "");
+    setReview(null);
+    reviewed.current = true;
+    // Sent once the table and the hidden boxes show the changes.
+    requestAnimationFrame(() => requestAnimationFrame(() => formRef.current?.requestSubmit()));
+  };
   const sup = suppliers.find((x) => String(x.id) === supplierId);
   const short = sup ? (sup.short_code?.trim() || sup.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase()) : "";
   return (
-    <form action={action} className="stack add-product" onKeyDown={(e) => {
+    <form ref={formRef} action={action} className="stack add-product" onKeyDown={(e) => {
       // Enter in a one-line box does not send the form half-way through.
       if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") e.preventDefault();
     }} onSubmit={(e) => {
@@ -138,8 +194,18 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
         return;
       }
       setTooBig("");
+      // First the check before the SKUs are created.
+      if (!reviewed.current) {
+        e.preventDefault();
+        setReview(buildReview(e.currentTarget));
+        return;
+      }
+      reviewed.current = false;
       markFormSent("addproduct");
     }}>
+      <input type="hidden" name="review_notes" value={reviewNotes} />
+      <input type="hidden" name="review_sku" value={reviewSku} />
+      {review && <ReviewBeforeCreate data={review} onBack={() => setReview(null)} onConfirm={confirmReview} />}
       {state?.error && <p className="warn">{state.error}</p>}
       {leftover.length > 0 && !state?.error && (
         <div className="warn row" style={{ justifyContent: "space-between" }}>
