@@ -87,7 +87,13 @@ export function BackBar() {
 
   // The browser's own Back and Forward buttons.
   useEffect(() => {
-    const on = () => (popped.current = true);
+    const on = () => {
+      popped.current = true;
+      // Pages that open differently when come back to (Add product opens the product just made).
+      try {
+        sessionStorage.setItem("lf.popped", location.pathname);
+      } catch {}
+    };
     window.addEventListener("popstate", on);
     return () => window.removeEventListener("popstate", on);
   }, []);

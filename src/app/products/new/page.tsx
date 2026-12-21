@@ -3,6 +3,7 @@ import { listVariants } from "@/lib/variants";
 import { getAccountSettings, getTargetOverrides } from "@/lib/accountSettings";
 import { parseJson, type Basics, type Package } from "@/lib/basics";
 import type { PromptChoice } from "@/lib/prompts";
+import { StartNewProduct } from "./StartNewProduct";
 import Link from "next/link";
 import { NewProductForm } from "./NewProductForm";
 import { accountOptions } from "@/lib/pickers";
@@ -64,6 +65,7 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
       accounts: Object.keys(targets).map(Number),
       prices,
       photos: ep.images.length,
+      images: ep.images.slice(0, 12),
       rows: kids.map((k) => ({ id: k.id, options: k.options, supplier_sku: k.supplier_sku ?? "", sku: k.sku, cost: k.cost_price != null ? String(k.cost_price) : "", price: k.sell_price != null ? k.sell_price.toFixed(2) : "", qty: String(k.keep_qty ?? k.stock_qty ?? ""), weight: k.weight_g != null ? String(k.weight_g) : "", image: k.image ?? "" })),
     };
   })() : null;
@@ -81,6 +83,7 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
         <>
           <h1>Change {editing.sku}</h1>
           <p className="hint" style={{ marginTop: -8 }}>Everything you entered for this product is filled in. Change anything, then press Save changes and rewrite listings at the bottom: the SKUs, prices, variations and accounts are updated and every listing is written again. <Link href={`/products/${editing.id}`}>Back to the product without changing anything</Link></p>
+          <StartNewProduct />
         </>
       ) : <h1>Add product</h1>}
       <NewProductForm editing={editing} suppliers={suppliers} accounts={accounts} prompts={pickerProps(choice)} categories={categoryPickerProps(editing ? ep?.category_id ?? null : lastProductCategory())} charts={chartsForPicker()} room={roomForPicker()} preRoom={preRoom} studio={studio}

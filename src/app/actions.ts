@@ -351,7 +351,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);
   }
-  redirect(`/products/${id}`);
+  redirect(`/products/${id}?made=1`);
 }
 
 /**

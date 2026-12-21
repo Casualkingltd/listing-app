@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { keepFiles, keepJson, readFiles, readJson } from "@/lib/keepDraft";
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { readAllAction, type ReadAllResult } from "@/app/read-all-actions";
 import { applyFormRead, setField } from "./FillFromPhotos";
@@ -15,7 +16,7 @@ import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 export type VariationsRead = Extract<ReadAllResult, { ok: true }>["variations"];
 export const VARIATIONS_READ = "lf:variations-read";
 
-export function AiReadAll({ form, room = [], supplierId }: { form: string; room?: (RoomGroup & { supplier_id?: number | null })[]; supplierId: string }) {
+export function AiReadAll({ form, room = [], supplierId, keepKey }: { /** Keep the screenshots and the AI's read in this browser while moving with Back and Next. */ keepKey?: string; form: string; room?: (RoomGroup & { supplier_id?: number | null })[]; supplierId: string }) {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<ReadAllResult | null>(null);
   const [filled, setFilled] = useState("");
@@ -31,6 +32,34 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
     shots.forEach((x) => dt.items.add(x));
     refInput.current.files = dt.files;
   }, [shots]);
+  const [roomPicks, setRoomPicks] = useState<string[]>([]);
+  // Back and Next: the screenshots, the Photo room picks and the AI's read are kept and put back.
+  const restored = useRef(!keepKey);
+  useEffect(() => {
+    if (!keepKey) return;
+    let live = true;
+    const r = readJson<ReadAllResult>(`read:${keepKey}`);
+    if (r) {
+      setRes(r);
+      setFilled("Read earlier and kept: the form still has what it filled in.");
+    }
+    readFiles<{ room: string[] }>(keepKey).then((k) => {
+      if (!live) return;
+      if (k?.files.length) setShots(k.files);
+      if (k?.meta?.room?.length) setRoomPicks(k.meta.room);
+      restored.current = true;
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (keepKey && restored.current) keepFiles(keepKey, shots, { room: roomPicks });
+  }, [shots, roomPicks, keepKey]);
+  useEffect(() => {
+    if (keepKey && res?.ok) keepJson(`read:${keepKey}`, res);
+  }, [res, keepKey]);
   const thumbs = useMemo(() => shots.map((x) => URL.createObjectURL(x)), [shots]);
   useEffect(() => () => thumbs.forEach((u) => URL.revokeObjectURL(u)), [thumbs]);
   const addPictures = (files: File[]) => {
@@ -46,7 +75,6 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
     return true;
   };
   // Screenshots picked from Photo room: the supplier's folders come first.
-  const [roomPicks, setRoomPicks] = useState<string[]>([]);
   const [roomOpen, setRoomOpen] = useState(false);
   const folders = [...room].sort((a, b) => Number(String(b.supplier_id ?? "") === supplierId) - Number(String(a.supplier_id ?? "") === supplierId));
   const [folderId, setFolderId] = useState<number | null>(null);

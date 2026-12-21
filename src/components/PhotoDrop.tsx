@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { keepFiles, readFiles } from "@/lib/keepDraft";
 
 export type RoomGroup = { id: number; name: string; photos: { id: number; file: string }[] };
 export type Item = { key: string; kind: "file"; file: File; url: string } | { key: string; kind: "room"; id: number; url: string } | { key: string; kind: "made"; name: string; url: string };
@@ -35,7 +36,9 @@ export async function shrink(f: File): Promise<File> {
  * Photos for a new product: drag files in, pick them, or take them from the Photo room.
  * Sends the files as "photos", the room photo ids as "room_photos", and the order as "photo_order".
  */
-export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = [], onChange, add, canMarkRef = false }: {
+export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = [], onChange, add, canMarkRef = false, keepKey }: {
+  /** Keep the photos in this browser under this name while moving with Back and Next (until the product is made). */
+  keepKey?: string;
   /** Each photo can be marked "Reference only": it guides Gemini but is not a listing photo. */
   canMarkRef?: boolean;
   name?: string; max?: number; room?: RoomGroup[]; preselect?: { id: number; file: string }[];
@@ -60,6 +63,41 @@ export function PhotoDrop({ name = "photos", max = 12, room = [], preselect = []
     input.current.files = dt.files;
   }, [items]);
   useEffect(() => () => items.forEach((i) => i.kind === "file" && URL.revokeObjectURL(i.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Back and Next: the photos picked are kept (files in the browser's own storage) and put back when the page opens again.
+  type Meta = { order: ({ kind: "file"; key: string; n: number } | { kind: "room"; key: string; id: number; url: string } | { kind: "made"; key: string; name: string; url: string })[]; ref: string[] };
+  const restored = useRef(!keepKey);
+  useEffect(() => {
+    if (!keepKey) return;
+    let live = true;
+    readFiles<Meta>(keepKey).then((k) => {
+      if (!live) return;
+      if (k?.meta && !preselect.length) {
+        const back: Item[] = [];
+        for (const o of k.meta.order) {
+          if (o.kind === "file") {
+            const file = k.files[o.n];
+            if (file) back.push({ key: o.key, kind: "file", file, url: URL.createObjectURL(file) });
+          } else back.push(o);
+        }
+        if (back.length) {
+          setItems(back.slice(0, max));
+          setRefOnly(new Set(k.meta.ref));
+        }
+      }
+      restored.current = true;
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!keepKey || !restored.current) return;
+    const filesOnly = items.filter((i): i is Extract<Item, { kind: "file" }> => i.kind === "file");
+    const order: Meta["order"] = items.map((i) => (i.kind === "file" ? { kind: "file", key: i.key, n: filesOnly.indexOf(i) } : i));
+    keepFiles(keepKey, filesOnly.map((i) => i.file), { order, ref: [...refOnly] } satisfies Meta);
+  }, [items, refOnly, keepKey]);
 
   const addFiles = async (list: FileList | null) => {
     if (!list) return;

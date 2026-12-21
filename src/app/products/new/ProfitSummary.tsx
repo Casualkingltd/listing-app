@@ -4,6 +4,7 @@ import type { ChannelPrice } from "@/lib/priceResearch";
 import { priceResearchAction, type PriceResult } from "@/app/suggest-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { wasFormSent } from "@/components/FormMemory";
+import { keepJson, readJson } from "@/lib/keepDraft";
 import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
 
 export type SummaryAccount = { id: number; channel: string; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
@@ -43,7 +44,9 @@ function baseFor(want: number, m: SummaryAccount["markup"]) {
 
 /** Live profit for every account while the form is filled in: price, cost, weight and size decide it.
  *  Each account also takes a target margin (% or £) and shows the price that reaches it. */
-export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initialTargets }: {
+export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initialTargets, keepKey = "new" }: {
+  /** Where the AI's price suggestions are kept in this browser, so Back and Next don't lose them ("new", or the product changed). */
+  keepKey?: string;
   /** Changing a product that exists: its own picked prices and targets, not the ones kept in this browser. */
   initialTargets?: Record<number, Target>;
   accounts: SummaryAccount[];
@@ -55,7 +58,8 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
 }) {
   const [targets, setTargets] = useState<Record<number, Target>>({});
   useEffect(() => {
-    if (initialTargets) return setTargets(initialTargets);
+    // Changing a product: its saved prices, or the changes made since (kept while moving with Back and Next).
+    if (initialTargets) return setTargets(readJson<Record<number, Target>>(`targets:${keepKey}`) ?? initialTargets);
     try {
       const saved = tidy(JSON.parse(localStorage.getItem(TKEY) || "{}"));
       // A price picked for the last product is not carried into a new one (target margins are kept).
@@ -63,11 +67,15 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
       setTargets(saved);
     } catch {}
   }, []);
+  const saveTargets = (next: Record<number, Target>) => {
+    if (initialTargets) keepJson(`targets:${keepKey}`, next);
+    else localStorage.setItem(TKEY, JSON.stringify(next));
+  };
   const setT = (id: number, t: Target) => {
     const next = { ...targets, [id]: t };
     setTargets(next);
     try {
-      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
+      saveTargets(next);
     } catch {}
   };
   const usePrice = (base: number) => {
@@ -130,7 +138,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
     for (const a of accounts) next[a.id] = { ...t };
     setTargets(next);
     try {
-      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
+      saveTargets(next);
     } catch {}
   };
   const bases = accounts.map((a) => {
@@ -152,6 +160,15 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
   }
   // AI suggested prices: one per marketplace, after looking up what similar items sell for there.
   const [ai, setAi] = useState<{ busy: boolean; res: PriceResult | null }>({ busy: false, res: null });
+  // Kept while moving around with Back and Next, until the product is made, so every option stays to change your mind.
+  useEffect(() => {
+    const kept = readJson<PriceResult>(`ai-prices:${keepKey}`);
+    if (kept) setAi({ busy: false, res: kept });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (ai.res?.ok) keepJson(`ai-prices:${keepKey}`, ai.res);
+  }, [ai.res, keepKey]);
   const aiPrices = ai.res?.ok ? ai.res.prices : {};
   const findPrices = async () => {
     const form = document.querySelector("form.add-product") as HTMLFormElement | null;
@@ -190,7 +207,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
 
     setTargets(next);
     try {
-      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
+      saveTargets(next);
     } catch {}
   };
   const withAi = accounts.filter((a) => aiFor(a));
@@ -207,7 +224,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
     for (const a of list) next[a.id] = { pct: "", gbp: "", price: "", last: "pct" };
     setTargets(next);
     try {
-      if (!initialTargets) localStorage.setItem(TKEY, JSON.stringify(next));
+      saveTargets(next);
     } catch {}
   };
 
@@ -221,9 +238,9 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
       </div>
       <div className="row ai-price-bar">
         <button type="button" className="secondary" onClick={findPrices} disabled={ai.busy}>{ai.busy ? "Looking up prices on each marketplace... about a minute" : ai.res?.ok ? "Look up the AI prices again" : "Find AI suggested prices"}</button>
+        {v.price != null && <button type="button" className="secondary" title="Back to your own selling price on every account, whatever was picked before" onClick={() => useMine(accounts)}>Use my price</button>}
         {withAi.length > 0 && (
           <>
-            {v.price != null && <button type="button" className="secondary" onClick={() => useMine(accounts)}>Use my price</button>}
             <button type="button" className="secondary" onClick={() => useAi(withAi, "low")}>Use each account&apos;s cheaper end</button>
             <button type="button" onClick={() => useAi(withAi)}>Use each account&apos;s AI price</button>
             <button type="button" className="secondary" onClick={() => useAi(withAi, "high")}>Use each account&apos;s dearer end</button>
