@@ -7,7 +7,7 @@ import { SuggestSchema, suggestProduct, type Suggestion } from "./suggest";
 import { VariationSchema, readVariations, type VariationRead } from "./variationReader";
 
 // Add product → box 2's "Read everything with AI": ONE read of the product photos (box 1), the screenshots
-// (supplier page, label, care label, size chart), the link and anything typed. It picks the seller's category
+// (supplier page, label, care label, size chart), anything pasted, the link and anything typed. It picks the seller's category
 // and AI prompt, says who it is for, fills the form's boxes and reads the variations, all from the same look,
 // so the answers agree with each other (a "Boys 5-13" label also decides the category and Department).
 
@@ -32,6 +32,8 @@ export async function readEverything(input: {
   pageText: string | null;
   url: string;
   typed: string;
+  /** Text the seller pasted into the panel (a supplier's description, an email, a size chart...). */
+  pasted?: string;
   categories: { id: number; path: string }[];
   prompts: { id: number; name: string }[];
 }): Promise<ReadAll> {
@@ -65,6 +67,7 @@ async function oneRead(input: Parameters<typeof readEverything>[0], all: (Img & 
       `THE SELLER'S CATEGORIES (id: path):\n${input.categories.map((c) => `${c.id}: ${c.path}`).join("\n") || "(none)"}`,
       `THE SELLER'S AI PROMPTS (id: name):\n${input.prompts.map((p) => `${p.id}: ${p.name}`).join("\n") || "(none)"}`,
       input.typed ? `WHAT THE SELLER TYPED:\n${input.typed.slice(0, 4000)}` : null,
+      input.pasted ? `TEXT THE SELLER PASTED (about this product, e.g. the supplier's description or a size chart; read it like the supplier page):\n${input.pasted.slice(0, 20000)}` : null,
       input.url ? `Page link: ${input.url}` : null,
       input.pageText ? `TEXT OF THE SUPPLIER PAGE:\n${input.pageText.slice(0, 50000)}` : null,
     ].filter(Boolean).join("\n\n"),
@@ -96,6 +99,9 @@ async function oneRead(input: Parameters<typeof readEverything>[0], all: (Img & 
 
 /** The old way, three reads side by side, used only if the one read is refused. */
 async function inParts(input: Parameters<typeof readEverything>[0], all: Img[]): Promise<ReadAll> {
+  // Pasted text is read along with the page text.
+  const pageText = [input.pageText, input.pasted ? `TEXT THE SELLER PASTED:\n${input.pasted.slice(0, 20000)}` : null].filter(Boolean).join("\n\n") || null;
+  input = { ...input, pageText };
   const [s, form, variations] = await Promise.all([
     suggestProduct({ images: [...input.photos, ...input.shots].slice(0, 6), pageText: input.pageText, typed: input.typed, categories: input.categories, prompts: input.prompts }),
     readFormFromImages(all.slice(0, 10), input.pageText),

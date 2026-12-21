@@ -49,7 +49,7 @@ async function load(items: (File | string)[], max: number, px: number) {
 
 /**
  * Add product → box 2's "Read everything with AI": one AI read of the product photos, the screenshots, the link
- * and what was typed. Gives the category, AI prompt and who it is for, every form box it can see, the variations
+ * and what was typed or pasted. Gives the category, AI prompt and who it is for, every form box it can see, the variations
  * (with a picture for each colour), and what similar items sell for on eBay UK.
  */
 export async function readAllAction(f: FormData): Promise<ReadAllResult> {
@@ -76,7 +76,8 @@ export async function readAllAction(f: FormData): Promise<ReadAllResult> {
     }
   }
   const typed = String(f.get("typed") ?? "").trim();
-  if (!photos.length && !shots.length && !pageText && !typed) return { ok: false, error: warning ?? "Add product photos or the supplier link in box 1, or screenshots here, first." };
+  const pasted = String(f.get("pasted") ?? "").trim();
+  if (!photos.length && !shots.length && !pageText && !typed && !pasted) return { ok: false, error: warning ?? "Add product photos or the supplier link in box 1, or paste or upload screenshots or text here, first." };
 
   const toImg = (b: Buffer) => ({ data: b.toString("base64"), type: "image/jpeg" });
   let r;
@@ -87,6 +88,7 @@ export async function readAllAction(f: FormData): Promise<ReadAllResult> {
       pageText,
       url,
       typed,
+      pasted,
       categories: listProductCategories().map((c) => ({ id: c.id, path: c.path })),
       prompts: listCategories().map((p) => ({ id: p.id, name: p.name })),
     });

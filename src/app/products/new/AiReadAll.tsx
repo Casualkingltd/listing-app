@@ -1,12 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { readAllAction, type ReadAllResult } from "@/app/read-all-actions";
 import { applyFormRead, setField } from "./FillFromPhotos";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 
 // Add product → box 2: ONE AI read of everything. The product photos and link from box 1, the screenshots added
-// here (supplier page, label, care label, size chart) and anything typed are read together, once. It picks the
+// or pasted here (supplier page, label, care label, size chart, copied text) and anything typed are read together, once. It picks the
 // category and AI prompt from your own lists, says who it is for, fills the boxes it can see (price, cost,
 // material, size, weight, origin, features, care, supplier, the supplier's SKU), fills the variation table in
 // box 3 and shows what similar items sell for on eBay UK. Everything it fills turns green and can be changed.
@@ -22,6 +22,20 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
   const [res, setRes] = useState<ReadAllResult | null>(null);
   const [filled, setFilled] = useState("");
   const [shots, setShots] = useState<File[]>([]);
+  // Pictures and text pasted (Ctrl+V) or dropped into the paste box: read in the same one read.
+  const [pasted, setPasted] = useState("");
+  const [pasteNote, setPasteNote] = useState("");
+  const thumbs = useMemo(() => shots.map((x) => URL.createObjectURL(x)), [shots]);
+  useEffect(() => () => thumbs.forEach((u) => URL.revokeObjectURL(u)), [thumbs]);
+  const addPictures = (files: File[]) => {
+    const imgs = files.filter((x) => x.type.startsWith("image/"));
+    if (!imgs.length) return false;
+    const n = shots.length;
+    // Pasted pictures have no real name ("image.png"), so they are numbered.
+    setShots([...shots, ...imgs.map((x, i) => (x.name && x.name !== "image.png" ? x : new File([x], `Pasted picture ${n + i + 1}.${x.type.split("/")[1] || "png"}`, { type: x.type })))]);
+    setPasteNote(`${imgs.length} picture${imgs.length > 1 ? "s" : ""} added.`);
+    return true;
+  };
   // Screenshots picked from Photo room: the supplier's folders come first.
   const [roomPicks, setRoomPicks] = useState<string[]>([]);
   const [roomOpen, setRoomOpen] = useState(false);
@@ -37,6 +51,7 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
     for (const x of all.getAll("photos").filter((x): x is File => typeof x !== "string" && x.size > 0 && x.type.startsWith("image/")).slice(0, 4)) fd.append("img", x);
     fd.set("room_photos", String(all.get("room_photos") ?? ""));
     for (const x of shots.slice(0, 8)) fd.append("shot", x);
+    fd.set("pasted", pasted);
     for (const n of roomPicks.slice(0, Math.max(0, 8 - shots.length))) fd.append("shot_room", n);
     fd.set("url", String(all.get("source_url") ?? ""));
     const page = all.get("page_file");
@@ -85,20 +100,43 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
       <input type="hidden" name="ai_search_words" value={s?.search_words ?? ""} />
       <strong>Let the AI read everything and fill the form</strong>
       <span className="hint">
-        Add screenshots of the supplier&apos;s page, label, care label or size chart here if you have them. One press reads them together with your photos and link from box 1, once, and fills the category, AI prompt, who it is for, key features, price, cost, material, size, weight, origin, care, supplier, the supplier&apos;s SKU and the variation table in box 3, and finds what similar items sell for.
+        Paste or upload screenshots of the supplier&apos;s page, label, care label or size chart, and paste any text about the product, here if you have them. One press reads them together with your photos and link from box 1, once, and fills the category, AI prompt, who it is for, key features, price, cost, material, size, weight, origin, care, supplier, the supplier&apos;s SKU and the variation table in box 3, and finds what similar items sell for.
       </span>
+      <textarea
+        className="paste-box"
+        rows={3}
+        value={pasted}
+        onChange={(e) => setPasted(e.target.value)}
+        onPaste={(e) => {
+          // A copied picture (screenshot, Snipping Tool, a picture copied from a web page) is added as a screenshot; text pastes as text.
+          if (addPictures([...e.clipboardData.files])) e.preventDefault();
+        }}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          if (addPictures([...e.dataTransfer.files])) e.preventDefault();
+        }}
+        placeholder={"Paste here (Ctrl+V, or Cmd+V on Mac): a screenshot or copied picture, or text such as the supplier's description, an email or a size chart. You can also drop pictures here."}
+      />
+      {pasteNote && <span className="hint">{pasteNote}</span>}
+      {thumbs.length > 0 && (
+        <div className="paste-thumbs">
+          {shots.map((x, i) => (
+            <span key={thumbs[i]} className="paste-thumb" title={x.name}>
+              <img src={thumbs[i]} alt="" />
+              <button type="button" className="linklike" title="Remove this picture" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="row">
         <label className="button secondary" style={{ cursor: "pointer" }}>
           Upload screenshots
-          <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { setShots([...shots, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = ""; }} />
+          <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { addPictures(e.target.files ? [...e.target.files] : []); e.target.value = ""; }} />
         </label>
         {room.length > 0 && (
           <button type="button" className="secondary" onClick={() => setRoomOpen(!roomOpen)}>{roomOpen ? "Close Photo room" : "From Photo room"}</button>
         )}
         {roomPicks.length > 0 && <span className="badge">{roomPicks.length} from Photo room <button type="button" className="linklike" onClick={() => setRoomPicks([])}>×</button></span>}
-        {shots.map((x, i) => (
-          <span key={i} className="badge">{x.name} <button type="button" className="linklike" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button></span>
-        ))}
         <button type="button" onClick={run} disabled={busy}>{busy ? "Reading everything..." : "✦ Read everything with AI"}</button>
       </div>
       {roomOpen && folder && (
