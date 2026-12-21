@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { db } from "./db";
 import { get } from "./watch";
-import { applyPrice as withAccountSettings, getAccountSettings, getTargetOverrides } from "./accountSettings";
+import { applyPrice as withAccountSettings, getAccountSettings, getTargetOverrides, setTypedPrice, typedPrice } from "./accountSettings";
 import { feesFor, priceForProfit, targetPriceFor } from "./profit";
 import { getSettings } from "./settings";
 import { marketplaceLabel } from "./channels";
@@ -441,8 +441,10 @@ export function targetFor(w: TargetInput, acc: Pick<AccountPrice, "channel" | "f
 /** The price going to an account now: the one the price check set, or its normal price. */
 export const currentPrice = (a: AccountPrice) => a.price ?? a.base_price;
 
-/** The price check's price for one account, used when publishing (null: use the normal price). */
+/** The price check's price for one account, used when publishing (null: use the normal price).
+ *  A £ price you typed for this product on this account always wins: Price check never changes it. */
 export function repricedPrice(productId: number, accountId: number): number | null {
+  if (typedPrice(productId, accountId) != null) return null;
   const r = db()
     .prepare(`SELECT ra.price FROM price_rule_accounts ra JOIN price_rules r ON r.product_id = ra.product_id WHERE ra.product_id = ? AND ra.account_id = ? AND ra.enabled = 1 AND ra.price IS NOT NULL`)
     .get(productId, accountId) as { price: number } | undefined;
@@ -456,6 +458,11 @@ export async function applyAccountPrice(productId: number, accountId: number, pr
   const old = currentPrice(acc);
   const floor = acc.floor_price ?? (db().prepare(`SELECT floor_price FROM price_rules WHERE product_id = ?`).get(productId) as { floor_price: number | null } | undefined)?.floor_price ?? acc.profit_floor;
   if (floor != null && price < floor) throw new Error(`£${price.toFixed(2)} is below your lowest price £${floor.toFixed(2)}.`);
+  // A typed £ price is only changed when you press Use: the new price becomes your typed price.
+  if (typedPrice(productId, accountId) != null) {
+    setTypedPrice(productId, accountId, price);
+    clearAccountPrice(productId, accountId);
+  } else
   db()
     .prepare(
       `INSERT INTO price_rule_accounts (product_id, account_id, price, changed_at) VALUES (?, ?, ?, datetime('now'))
@@ -498,9 +505,26 @@ export async function runRule(productId: number, opts: { apply?: boolean; market
   for (const a of fresh.accounts.filter((a) => a.enabled)) {
     const t = targetFor(fresh, a);
     let note = t.note;
-    const now = currentPrice(a);
+    const typed = typedPrice(productId, a.account_id);
+    if (typed != null && a.price != null) {
+      // Price check used to change typed prices too: put the price you typed back on the live listing.
+      clearAccountPrice(productId, a.account_id);
+      if (a.price !== typed && a.status === "listed" && a.connected) {
+        try {
+          const { publishTarget } = await import("./connectors");
+          await publishTarget(productId, a.account_id);
+          note += ` Your typed price £${typed.toFixed(2)} sent back to the live listing.`;
+        } catch (e) {
+          note += ` Could not send your typed price £${typed.toFixed(2)}: ${e instanceof Error ? e.message : e}`;
+        }
+      }
+    }
+    const now = typed ?? currentPrice(a);
     if (t.price != null && t.price !== now) {
-      if (auto && t.floor == null) {
+      if (typed != null) {
+        note += ` Suggested £${t.price.toFixed(2)} (your typed price £${typed.toFixed(2)} is kept until you press Use).`;
+        suggested++;
+      } else if (auto && t.floor == null) {
         note += " Not changed: add the cost price (or a lowest price) first.";
         blocked++;
       } else if (auto) {

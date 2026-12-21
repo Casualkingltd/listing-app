@@ -346,7 +346,7 @@ export default async function ProductPage({
         <ProfitTable
           productId={p.id}
           action={saveProductPricesAction}
-          rows={profitRows.map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, mode: r.mode, target: r.target, ticked: !!targets[r.account.id], calc: r.calc, rule: markupRule(r.account.id) }))}
+          rows={profitRows.map((r) => ({ id: r.account.id, label: r.label, active: !!r.account.active, price: r.price, markup: r.markup, mode: r.mode, target: r.target, checked: r.checked, ticked: !!targets[r.account.id], calc: r.calc, rule: markupRule(r.account.id) }))}
         />
         <p className="hint" style={{ margin: 0 }}>For each ticked account, set the price by the account markup, a price in £, or a target profit in % or £. Profit and margin update as you type, and Save prices keeps it for this product on that account. Variations with their own cost get their own price from a target profit. Postage: {p.ship_cost != null ? `£${p.ship_cost.toFixed(2)} typed on this product` : `Evri band from the weight (${p.weight_g ?? "default"}g) and package size`}.</p>
       </div>

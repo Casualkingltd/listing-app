@@ -12,6 +12,8 @@ type Row = {
   markup: number | null;
   mode: Mode;
   target: string;
+  /** The price Price check set on this account: it is the one sent to the marketplace (null: none). */
+  checked?: number | null;
   /** Ticked for this product: only then can it have its own price. */
   ticked: boolean;
   calc: Omit<Parameters<typeof calcProfit>[0], "price">;
@@ -84,7 +86,12 @@ export function ProfitTable({ productId, rows, action }: { productId: number; ro
             const changed = r.ticked && (s.mode !== r.mode || (s.mode === "price" ? Math.abs(Number(s.v) - (r.price ?? 0)) >= 0.005 : s.mode !== "markup" && s.v !== r.target));
             return (
               <tr key={r.id} className={[r.active ? "" : "muted", changed ? "step-todo" : ""].join(" ")}>
-                <td>{r.label}{!r.active && " (not in use)"}{changed && <span className="ptab-flag" style={{ marginLeft: 6 }}>not saved</span>}{follows && <span className="follows-tag" title="The new price from the SKU table, with this account's markup. Save the SKU table to keep it.">new SKU price</span>}{r.ticked && s.mode === "price" && base !== undefined && <span className="hint" style={{ display: "block" }}>Fixed £ price: it does not follow the SKU price</span>}</td>
+                <td>{r.label}{!r.active && " (not in use)"}{changed && <span className="ptab-flag" style={{ marginLeft: 6 }}>not saved</span>}{follows && <span className="follows-tag" title="The new price from the SKU table, with this account's markup. Save the SKU table to keep it.">new SKU price</span>}{r.ticked && s.mode === "price" && base !== undefined && <span className="hint" style={{ display: "block" }}>Fixed £ price: it does not follow the SKU price</span>}
+                  {r.checked != null && s.mode !== "price" && (
+                    <span className="hint" style={{ display: "block" }}>
+                      Price check has this account at <b>{money(r.checked)}</b> (it follows competitors). Choose Price £ and save to keep your own price.
+                    </span>
+                  )}</td>
                 <td>
                   {r.ticked ? (
                     <div className="profit-price">

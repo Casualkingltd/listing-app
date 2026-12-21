@@ -1,5 +1,5 @@
 import { db, type Account } from "./db";
-import { applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
+import { applyPrice, getAccountSettings, getTargetOverrides, typedPrice } from "./accountSettings";
 import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
 import { bandFor, calcProfit, priceForTarget, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
@@ -84,6 +84,16 @@ export function activeAccounts() {
   return db().prepare(`SELECT * FROM accounts ORDER BY active DESC, channel, name COLLATE NOCASE`).all() as Account[];
 }
 
+/** The price Price check (Home / Price watch) set for this product on one account: when there is one it is the price
+ *  that goes to the marketplace. Never for a typed £ price, which Price check leaves alone. Same rule as repricedPrice. */
+export function checkPriceOn(productId: number, accountId: number): number | null {
+  if (typedPrice(productId, accountId) != null) return null;
+  const r = db()
+    .prepare(`SELECT ra.price FROM price_rule_accounts ra JOIN price_rules r ON r.product_id = ra.product_id WHERE ra.product_id = ? AND ra.account_id = ? AND ra.enabled = 1 AND ra.price IS NOT NULL`)
+    .get(productId, accountId) as { price: number } | undefined;
+  return r?.price ?? null;
+}
+
 /** Profit for one product on every selling account. */
 export function productProfit(p: ProductLite, accounts = activeAccounts()) {
   const postage = postageCosts();
@@ -105,6 +115,7 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
       typed: !!over.price,
       mode: (over.target_pct ? "pct" : over.target_gbp ? "gbp" : over.price ? "price" : "markup") as "pct" | "gbp" | "price" | "markup",
       target: over.target_pct || over.target_gbp || "",
+      checked: checkPriceOn(p.id, a.id),
       calc,
       line: price == null ? null : calcProfit({ price, ...calc }),
     };

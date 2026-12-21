@@ -74,6 +74,21 @@ export function getTargetOverrides(productId: number, accountId: number): Accoun
   return r?.overrides ? JSON.parse(r.overrides) : {};
 }
 
+/** A £ price typed for this product on this account (Price and profit, "Price £"), or null. Price check never changes it. */
+export function typedPrice(productId: number, accountId: number): number | null {
+  const o = getTargetOverrides(productId, accountId) as { price?: string; target_pct?: string; target_gbp?: string };
+  return o.price && !o.target_pct && !o.target_gbp && Number(o.price) > 0 ? Number(o.price) : null;
+}
+
+/** Saves a new typed £ price for this product on this account (when you press Use on a Price check suggestion). */
+export function setTypedPrice(productId: number, accountId: number, price: number) {
+  const o = getTargetOverrides(productId, accountId) as Record<string, string>;
+  delete o.target_pct;
+  delete o.target_gbp;
+  o.price = price.toFixed(2);
+  db().prepare(`UPDATE listing_targets SET overrides = ? WHERE product_id = ? AND account_id = ?`).run(JSON.stringify(o), productId, accountId);
+}
+
 export function readSettingsForm(f: FormData, extra: string[] = []): Record<string, string> {
   const out: Record<string, string> = {};
   for (const fd of ACCOUNT_FIELDS) {
