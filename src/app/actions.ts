@@ -1,5 +1,7 @@
 "use server";
 
+import crypto from "node:crypto";
+
 import { parseColourPhotos, withoutPhoto } from "@/lib/colourPhotos";
 import { setSetting } from "@/lib/settings";
 import { categoryPath, readProductCategory } from "@/lib/categories";
@@ -31,6 +33,7 @@ import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { defaultQty, sellingIds, setKeepQty } from "@/lib/stockControl";
 import { autoAplus } from "@/lib/aplus/store";
 import { cleanSku, renameSku, shopCode, uniqueSku, withCode } from "@/lib/skus";
+import { shortSku } from "@/lib/skuParts";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -110,12 +113,14 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
     }
   })();
   // With variations the table's main SKU wins (it follows the Parent SKU boxes, or what was typed over it).
-  const typedSku = (varRows.length ? str(f, "var_base") : null) || str(f, "sku");
   const code = shopCode(num(f, "supplier_id"));
-  const sku = typedSku ? (varRows.length ? uniqueSku(withCode(code, typedSku)) : withCode(code, typedSku)) : uniqueSku(withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
-  if (db().prepare(`SELECT 1 FROM products WHERE sku = ?`).get(sku)) {
-    return { error: `SKU ${sku} already exists. Use a different SKU.` };
-  }
+  // No SKU shown in the pictures: the one AI read's product words, in short form (AY-Fleece-Cuffed-Joggers → AY-FLC-CUF-JOG).
+  const aiWords = str(f, "ai_sku");
+  const short = (w: string) => (code ? shortSku(withCode(code, w)) : shortSku(`X-${cleanSku(w)}`).slice(2));
+  const aiSku = aiWords && cleanSku(aiWords) ? uniqueSku(short(aiWords)) : null;
+  const typedSku = (varRows.length ? str(f, "var_base") : null) || str(f, "sku") || aiSku;
+  // Every new SKU is different from every SKU made in ListFlow before: a used one gets -2, -3...
+  const sku = uniqueSku(typedSku ? withCode(code, typedSku) : withCode(code, str(f, "supplier_sku") || `NEW-${Date.now().toString(36).toUpperCase()}`));
   const url = str(f, "source_url");
   const notes = str(f, "notes");
   const photos = files(f, "photos");
@@ -265,8 +270,16 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
   // Box 2's screenshots and pasted text: kept with the product so every write and rewrite reads them (never listed).
   {
     const refs: string[] = [];
+    // A screenshot that is also one of the product photos, or pasted twice, is kept once.
+    const hash = (b: Buffer) => crypto.createHash("sha1").update(b).digest("hex");
+    const seen = new Set<string>();
+    for (const file of photos) seen.add(hash(Buffer.from(await file.arrayBuffer())));
     for (const file of files(f, "ref_shots").slice(0, 12)) {
-      const name = await saveImage(Buffer.from(await file.arrayBuffer()));
+      const buf = Buffer.from(await file.arrayBuffer());
+      const h = hash(buf);
+      if (seen.has(h)) continue;
+      seen.add(h);
+      const name = await saveImage(buf);
       if (name) refs.push(name);
     }
     for (const n of f.getAll("ref_room").map(String).filter(Boolean).slice(0, Math.max(0, 12 - refs.length))) {
@@ -284,7 +297,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
     const words = getProduct(id)?.master?.sku_words;
     if (words && cleanSku(words)) {
       try {
-        renameSku(id, uniqueSku(withCode(code, words), id));
+        renameSku(id, uniqueSku(short(words), id));
       } catch {
         /* keep the first SKU; the seller can change it when approving */
       }

@@ -32,7 +32,7 @@ export const RawSchema = z.object({
   weight_unit: t("Unit of the weight: g, kg, oz or lb"),
   target: t("Who it is for, e.g. 'Boys', 'Girls', 'Unisex Kids', 'Men', 'Women', 'Unisex Adults', 'Baby', with the age range if shown, e.g. 'Boys aged 5 to 13'"),
   origin: t("Country of origin, e.g. from 'Made in Turkey' on the label"),
-  features: z.array(z.string()).describe("Up to 8 key features clearly visible or stated (fabric, fit, pockets, closure, lining...), each 2 to 8 words. Only what is shown"),
+  features: z.array(z.string()).describe("Up to 8 key features clearly visible or stated (fabric, fit, pockets, closure, lining...), each 2 to 8 words. Only what is shown. Each fact once: the same detail often shows in several pictures and the text, so never list two features that say the same thing"),
   care: t("Washing and care instructions from the care label or page, as one or two sentences"),
   pack_contents: t("What is in the pack and how many, e.g. 'Pack of 3 pairs'"),
   colours: z.array(z.string()).describe("Every colour offered, as named on the page or label. Empty if not shown"),

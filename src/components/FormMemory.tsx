@@ -18,20 +18,24 @@ export function clearFormMemory(key: string) {
   }
 }
 
-/** Marks the form as sent: the next time the page opens it starts empty. Undo with formNotSent if sending failed. */
+/**
+ * Marks the form as sent: the next time the page opens, in this tab or any other, it starts empty. Undo with
+ * formNotSent if sending failed. Kept in localStorage so a new tab does not bring back the last product.
+ */
 export const markFormSent = (key: string) => {
   try {
-    sessionStorage.setItem(`sent:${key}`, "1");
+    localStorage.setItem(`sent:${key}`, "1");
   } catch {}
 };
 export const formNotSent = (key: string) => {
   try {
+    localStorage.removeItem(`sent:${key}`);
     sessionStorage.removeItem(`sent:${key}`);
   } catch {}
 };
 export const wasFormSent = (key: string) => {
   try {
-    return sessionStorage.getItem(`sent:${key}`) === "1";
+    return localStorage.getItem(`sent:${key}`) === "1" || sessionStorage.getItem(`sent:${key}`) === "1";
   } catch {
     return false;
   }
