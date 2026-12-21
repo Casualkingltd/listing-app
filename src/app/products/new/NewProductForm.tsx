@@ -10,7 +10,10 @@ import { PromptPicker } from "@/components/PromptPicker";
 import { PhotoDrop, type RoomGroup } from "@/components/PhotoDrop";
 import { KeepOriginal, setField } from "./FillFromPhotos";
 import { SkuBoxes } from "./SkuBoxes";
-import { clearFormMemory, formNotSent, FormMemory, markFormSent } from "@/components/FormMemory";
+import { clearFormMemory, formNotSent, FormMemory, markFormSent, wasFormSent } from "@/components/FormMemory";
+import { useRouter } from "next/navigation";
+import { stampSent } from "@/lib/keepDraft";
+import { LAST_MADE } from "./StartNewProduct";
 import { useEffect } from "react";
 import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
 import type { ProductDefaults } from "@/lib/settings";
@@ -70,6 +73,8 @@ export type Editing = {
   accounts: number[];
   prices: Record<number, { pct: string; gbp: string; price: string; last: "pct" | "gbp" | "price" }>;
   photos: number;
+  /** The product's photos, shown so the seller sees what it has. */
+  images: string[];
   rows: { id: number; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; weight: string; image: string }[];
 };
 
@@ -106,6 +111,28 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
   // A product that was started but never written is brought back when the page opens. Say so, so its key
   // features, SKUs and variations are not taken into a different product by mistake.
   const [leftover, setLeftover] = useState<string[]>([]);
+  // Where this form is kept in the browser while moving with Back and Next: one for a new product, one per product changed.
+  const memKey = editing ? `addproduct:edit:${editing.id}` : "addproduct";
+  // Just made a product and came back with Back: it opens again, filled in, until a new product is started.
+  const router = useRouter();
+  const [justMade] = useState(() => typeof window !== "undefined" && !editing && wasFormSent("addproduct"));
+  useEffect(() => {
+    if (editing) return;
+    let popped = false;
+    try {
+      popped = sessionStorage.getItem("lf.popped") === "/products/new";
+      sessionStorage.removeItem("lf.popped");
+    } catch {}
+    const last = (() => {
+      try {
+        return Number(localStorage.getItem(LAST_MADE)) || 0;
+      } catch {
+        return 0;
+      }
+    })();
+    if (popped && justMade && last) router.replace(`/products/new?edit=${last}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (editing) return;
     try {
@@ -131,6 +158,18 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
     if (!editing) return;
     const el = document.querySelector("form.add-product") as HTMLFormElement | null;
     if (!el) return;
+    // Changes made here before, kept while moving with Back and Next: those are put back instead (by the form memory).
+    const kept = (k: string) => {
+      try {
+        return !!localStorage.getItem(`form:${k}`);
+      } catch {
+        return false;
+      }
+    };
+    if (kept(memKey)) {
+      if (!kept(`${memKey}:variations`) && editing.rows.length) window.dispatchEvent(new CustomEvent("lf:load-rows", { detail: { main: editing.sku, rows: editing.rows } }));
+      return;
+    }
     const fill = () => {
       for (const [k, v] of Object.entries(editing.values)) if (v !== "") { setField(el, k, v); el.querySelector(`[name="${k}"]`)?.classList.remove("ai-filled"); }
     };
@@ -141,6 +180,7 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const startFresh = () => {
+    stampSent();
     clearFormMemory("addproduct");
     clearFormMemory("addproduct:variations");
     clearFormMemory("addproduct:sku");
@@ -148,7 +188,7 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
   };
   // Sending failed (the page stayed): keep what was typed for next time.
   useEffect(() => {
-    if (state?.error) formNotSent("addproduct");
+    if (state?.error) formNotSent(memKey);
   }, [state]);
   // Check before the SKUs are created: Write listings first opens the review; Create SKUs and write listings sends.
   const formRef = useRef<HTMLFormElement>(null);
@@ -228,9 +268,10 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
         return;
       }
       reviewed.current = false;
-      if (!editing) markFormSent("addproduct");
+      markFormSent(memKey);
     }}>
       {editing && <input type="hidden" name="edit_id" value={editing.id} />}
+      {editing && editing.photos > 0 && <input type="hidden" name="kept_photos" value={editing.photos} />}
       <input type="hidden" name="review_notes" value={reviewNotes} />
       <input type="hidden" name="review_sku" value={reviewSku} />
       {review && <ReviewBeforeCreate editing={!!editing} data={review} onBack={() => setReview(null)} onConfirm={confirmReview} />}
@@ -249,8 +290,13 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
       <div className="card stack">
         <h2 style={{ marginTop: 0 }}>1. Photos and link</h2>
         {studio?.fromStudio && <p className="ok" style={{ margin: 0 }}>Your Image studio pictures are added below, main image first. Fill in the rest and press Write listings.</p>}
-        {editing && <p className="hint" style={{ margin: 0 }}>This product has {editing.photos} photo{editing.photos === 1 ? "" : "s"}; they stay as they are. Photos added here are put after them. Arrange or remove photos on the product page.</p>}
-        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} canMarkRef /></div>
+        {editing && (
+          <div className="stack" style={{ gap: 6 }}>
+            {editing.images.length > 0 && <div className="kept-photos">{editing.images.map((n) => <img key={n} src={`/files/${n}`} alt="" />)}</div>}
+            <p className="hint" style={{ margin: 0 }}>This product has {editing.photos} photo{editing.photos === 1 ? "" : "s"}{editing.photos ? " (above)" : ""}; they stay as they are. Photos added here are put after them. Arrange or remove photos on the product page.</p>
+          </div>
+        )}
+        <div data-field="photos"><PhotoDrop room={room} preselect={preRoom} canMarkRef keepKey={`photos:${memKey}`} /></div>
         <input type="hidden" name="photo_mode" value={keepOriginal ? "original" : "auto"} />
         <KeepOriginal on={keepOriginal} onChange={(on) => { setKeepOriginal(on); if (on) setStudioOn(false); }} />
         {!keepOriginal && studio?.ready && (
@@ -301,7 +347,7 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
       <div className="card stack" id="category">
         <h2 style={{ marginTop: 0 }}>2. Category, AI prompt and who it is for</h2>
         <p className="hint" style={{ margin: 0 }}>These decide each marketplace&apos;s category and details like eBay&apos;s Department, so a wrong one is the most common reason a listing is refused. They stay picked for your next product: check them each time.</p>
-        <AiReadAll form="form.add-product" room={room} supplierId={supplierId} />
+        <AiReadAll form="form.add-product" room={room} supplierId={supplierId} keepKey={`shots:${memKey}`} />
         <div className="grid2">
           <ProductCategoryPicker {...categories} />
           <label data-field="target">
@@ -360,6 +406,7 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
           <input type="hidden" name="pkg_weight_unit" value={wt.unit} />
           <ProfitSummary
             initialTargets={editing?.prices}
+            keepKey={editing ? `p${editing.id}` : "new"}
             accounts={summary.accounts}
             postage={summary.postage}
             onPriceInUse={setPriceInUse}
@@ -378,7 +425,7 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
             }
           />
         </fieldset>
-        <VariationBuilder memory={!editing} productId={editing?.id} code={short} sellPrice={priceInUse != null ? priceInUse.toFixed(2) : sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
+        <VariationBuilder memoryKey={memKey} productId={editing?.id} code={short} sellPrice={priceInUse != null ? priceInUse.toFixed(2) : sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
       </div>
 
       <div className="card stack">
@@ -440,7 +487,7 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
           </>
         )}
       </div>
-      {!editing && <FormMemory form="form.add-product" storageKey="addproduct" extraKeys={["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text", "ref_text"]} />}
+      <FormMemory form="form.add-product" storageKey={memKey} extraKeys={editing ? [`${memKey}:variations`] : ["addproduct:variations", "addproduct:sku"]} skip={["prompt_category_text"]} />
     </form>
   );
 }

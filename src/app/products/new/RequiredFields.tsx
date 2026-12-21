@@ -32,13 +32,13 @@ const RULES: Rule[] = [
     label: "A photo, link, saved page, key features or notes",
     who: () => [LISTFLOW],
     filled: ({ fd }) =>
-      !!(val(fd, "source_url") || val(fd, "notes") || val(fd, "b_features") || val(fd, "room_photos") || hasFiles(fd, "photos") || hasFiles(fd, "page_file") || val(fd, "ref_text") || hasFiles(fd, "ref_shots")),
+      !!(val(fd, "kept_photos") || val(fd, "source_url") || val(fd, "notes") || val(fd, "b_features") || val(fd, "room_photos") || hasFiles(fd, "photos") || hasFiles(fd, "page_file") || val(fd, "ref_text") || hasFiles(fd, "ref_shots")),
   },
   {
     field: "photos",
     label: "At least one photo",
     who: ({ picked }) => channelsOf(picked, ["ebay", "amazon", "etsy", "tiktok"]),
-    filled: ({ fd }) => !!(val(fd, "room_photos") || hasFiles(fd, "photos") || (fd.get("use_page_images") === "on" && (val(fd, "source_url") || hasFiles(fd, "page_file")))),
+    filled: ({ fd }) => !!(val(fd, "kept_photos") || val(fd, "room_photos") || hasFiles(fd, "photos") || (fd.get("use_page_images") === "on" && (val(fd, "source_url") || hasFiles(fd, "page_file")))),
   },
   {
     field: "price",

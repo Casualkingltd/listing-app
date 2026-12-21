@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
-import { boxMainSku, boxVariantSkus, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
+import { boxMainSku, boxVariantSkus, mainForVariants, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
 import { wasFormSent } from "@/components/FormMemory";
 import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
@@ -16,7 +16,7 @@ const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolea
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
 /** Variations are finished here, before anything else: typed in, or read by the AI in box 2 from the link and screenshots. */
-export function VariationBuilder({ memory = true, productId, code, sellPrice, costPrice = "", defaultQty = "10", weight, skuBox }: { /** Keep the table in this browser between visits (off when changing a product that exists). */ memory?: boolean; /** The product being changed: its own SKUs are kept, not given -2. */ productId?: number; /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; sellPrice: string; costPrice?: string; defaultQty?: string; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
+export function VariationBuilder({ memoryKey = "addproduct", productId, code, sellPrice, costPrice = "", defaultQty = "10", weight, skuBox }: { /** Where the table is kept in this browser between visits: the Add product form's key ("addproduct", or one per product changed). */ memoryKey?: string; /** The product being changed: its own SKUs are kept, not given -2. */ productId?: number; /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; sellPrice: string; costPrice?: string; defaultQty?: string; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
   const weightG = weight?.value ? String(toGrams(weight.value, weight.unit) ?? "") : "";
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -42,10 +42,12 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
   const [stepPct, setStepPct] = useState("");
   // Keep the table when leaving the page and coming back (cleared once the product is created).
   const [loaded, setLoaded] = useState(false);
+  // The Parent SKU boxes last applied: when the page opens again they are sent once more, and must not undo a main SKU typed since.
+  const applied = useRef("");
   useEffect(() => {
     try {
-      if (memory && !wasFormSent("addproduct")) {
-        const s = JSON.parse(localStorage.getItem("form:addproduct:variations") || "null");
+      if (!wasFormSent(memoryKey)) {
+        const s = JSON.parse(localStorage.getItem(`form:${memoryKey}:variations`) || "null");
         if (s) {
           setType(s.type ?? "");
           setVals(s.vals ?? {});
@@ -55,15 +57,16 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
           setBase(s.base ?? "");
           setColourImgs(s.colourImgs ?? {});
           setBoxes(s.boxes ?? null);
+          applied.current = s.applied ?? "";
         }
       }
     } catch {}
     setLoaded(true);
   }, []);
   useEffect(() => {
-    if (!loaded || !memory) return;
+    if (!loaded) return;
     try {
-      localStorage.setItem("form:addproduct:variations", JSON.stringify({ type, vals, otherName, names, rows, base, colourImgs, boxes }));
+      localStorage.setItem(`form:${memoryKey}:variations`, JSON.stringify({ type, vals, otherName, names, rows, base, colourImgs, boxes, applied: applied.current }));
     } catch {}
   }, [loaded, type, vals, otherName, names, rows, base, colourImgs, boxes]);
   // Prices follow the selling price above until changed on a row.
@@ -82,6 +85,14 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
 
   const baseMain = base ? (code && !base.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(base)}` : clean(base)) : "";
   const main = boxes ? boxMainSku(boxes, names) : baseMain;
+  // What every variation SKU starts with, when the main SKU is too long for the rows to start with all of it.
+  const fitted = main && !boxes && rows.length ? mainForVariants(main, rows.map((r) => r.options), names) : main;
+  // Typing a main SKU: every variation SKU not typed by hand follows it.
+  const setMain = (v: string) => {
+    setBase(v);
+    setBoxes(null);
+    rebuild(v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : "");
+  };
   // Variation SKU = main SKU + short colour code + size (AY-FLC-JOG-GRY-S): short, no word twice, every one different.
   // The supplier's SKU stays in its own column; it is not added to your SKU, so words are not repeated.
   // Rows whose SKU was changed by hand are kept as typed.
@@ -131,6 +142,9 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
   // arrives in the same moment as other changes (the AI read fills the Parent SKU and the table together)
   // never works from an older table or older option names.
   const onApplySku = (bx: string[] | null) => {
+    const k = JSON.stringify(bx);
+    if (k === applied.current) return;
+    applied.current = k;
     setBoxes(bx);
     setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, bx ? boxMainSku(bx, names) : baseMain, bx));
   };
@@ -194,7 +208,10 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
     const ns = r.read.options.map((o) => o.name);
     const words = clean(r.read.product_words);
     // Suggested main SKU in short form: AY + Fleece-Cuffed-Joggers → AY-FLC-CUF-JOG.
-    const m = words ? (r.code ? shortSku(`${r.code}-${words}`) : shortSku(`X-${words}`).slice(2)) : "";
+    const m0 = words ? (r.code ? shortSku(`${r.code}-${words}`) : shortSku(`X-${words}`).slice(2)) : "";
+    // Short enough that every variation SKU starts with it exactly (the main SKU and the rows match).
+    const opts = r.read.variants.map((v) => Object.fromEntries(v.values.map((x) => [x.name, x.value])));
+    const m = m0 && opts.length ? mainForVariants(m0, opts, ns) : m0;
     const b = r.code && m.toUpperCase().startsWith(r.code.toUpperCase() + "-") ? m.slice(r.code.length + 1) : m;
     setBase(b);
     setNames(ns);
@@ -219,6 +236,9 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
 
   // Every SKU must differ from every SKU made in ListFlow before: a used one gets -2, -3... at once, so the table shows what is saved.
   const [skuNote, setSkuNote] = useState("");
+  // The main SKU against every SKU in ListFlow: "free", or the free one it will be saved as.
+  const [mainCheck, setMainCheck] = useState<{ sku: string; free: string | null } | null>(null);
+  const [accepted, setAccepted] = useState("");
   const skuList = rows.map((r) => r.sku).join("|") + "|" + main;
   useEffect(() => {
     if (!loaded) return;
@@ -227,8 +247,9 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
     const t = setTimeout(async () => {
       try {
         const map = await freeSkusAction(list, productId);
+        setMainCheck(main ? { sku: main, free: map[main] ?? null } : null);
         const fixed = rows.filter((r) => map[r.sku]).length;
-        if (fixed) setRows((rs) => rs.map((r) => (map[r.sku] ? { ...r, sku: map[r.sku], touched: true } : r)));
+        if (fixed) setRows((rs) => rs.map((r) => (map[r.sku] ? { ...r, sku: map[r.sku] } : r)));
         const parts = [fixed ? `${fixed} SKU${fixed > 1 ? "s were" : " was"} already used in ListFlow, so ${fixed > 1 ? "they now end" : "it now ends"} in -2, -3...` : "", main && map[main] ? `The main SKU ${main} is already used: it will be saved as ${map[main]}.` : ""].filter(Boolean);
         // Kept after the fix (the next check finds nothing taken), so the seller sees why a SKU ends in -2.
         if (parts.length) setSkuNote(parts.join(" "));
@@ -287,8 +308,17 @@ export function VariationBuilder({ memory = true, productId, code, sellPrice, co
         <>
           <div className="grid2">
             <label>
-              Main SKU (the listing)
-              <input value={main || base} onChange={(e) => { const v = e.target.value; setBase(v); setBoxes(null); const m = v ? (code && !v.toUpperCase().startsWith(code.toUpperCase() + "-") ? `${code}-${clean(v)}` : clean(v)) : ""; rebuild(m); }} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
+              Main SKU (the listing): suggested, accept it or change it
+              <input value={main || base} onChange={(e) => setMain(e.target.value)} placeholder={code ? `${code}-Hoodie` : "e.g. Hoodie"} />
+              <span className="main-sku-check">
+                {main && mainCheck?.sku === main && (mainCheck.free
+                  ? <span className="error">Already used in ListFlow. <button type="button" className="linklike" onClick={() => setMain(mainCheck.free!)}>Use {mainCheck.free}</button></span>
+                  : <span className="ok">✓ Not used by any other product in ListFlow.</span>)}
+                {main && fitted !== main && (
+                  <span className="hint">The SKUs below start with <strong>{fitted}</strong> so the longest one stays within Evri&apos;s 20 characters. <button type="button" className="linklike" onClick={() => setMain(fitted)}>Use {fitted} for the main SKU too</button></span>
+                )}
+                {main && (accepted === main ? <span className="badge approved">Accepted</span> : <button type="button" className="secondary small" onClick={() => setAccepted(main)}>Accept this SKU</button>)}
+              </span>
               <span className="hint">{boxes ? "Made from the Parent SKU above (shop code + supplier SKU); each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
             </label>
             <div className="row" style={{ alignItems: "flex-end" }}>

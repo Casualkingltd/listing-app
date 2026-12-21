@@ -838,3 +838,7 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 
 .edit-again { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; }
 .edit-again .button { font-weight: 600; }
+
+.main-sku-check { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13px; margin-top: 4px; }
+.kept-photos { display: flex; flex-wrap: wrap; gap: 6px; }
+.kept-photos img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #e4e7ec); }

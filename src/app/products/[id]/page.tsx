@@ -6,6 +6,7 @@ import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
 import { saveStockRowAction, setPhotoModeAction } from "@/app/workflow-actions";
+import { ForgetChange, RememberMade } from "@/app/products/new/StartNewProduct";
 import Link from "next/link";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ListingEditor } from "./ListingEditor";
@@ -59,10 +60,10 @@ export default async function ProductPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string; reprice?: string; saved?: string }>;
+  searchParams: Promise<{ error?: string; msg?: string; bad?: string; skumsg?: string; reprice?: string; saved?: string; made?: string }>;
 }) {
   const { id } = await params;
-  const { error, msg, bad, skumsg, reprice, saved } = await searchParams;
+  const { error, msg, bad, skumsg, reprice, saved, made } = await searchParams;
   const p = getProduct(Number(id));
   if (!p) notFound();
   const suppliers = listSuppliers();
@@ -135,6 +136,8 @@ export default async function ProductPage({
   return (
     <>
       <OpenForHash />
+      {made && <RememberMade id={p.id} />}
+      {saved && <ForgetChange id={p.id} />}
       <div className="spread">
         <h1>{p.title || p.sku}</h1>
         <span className={`badge ${p.status}`}>{p.status}</span>

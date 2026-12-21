@@ -127,6 +127,15 @@ function baseWithoutOptions(base: string, tail: string[], options: Record<string
 
 const tailOf = (options: Record<string, string>, names: string[]) => names.map((n) => skuPart(options[n] ?? "", n)).filter(Boolean);
 
+/**
+ * The main SKU that every variation SKU can start with as it is: the longest colour and size still fit in
+ * Evri's 20 characters (AY-PLN-ZPD-HDY with BLK-XXL → AY-PLN-HDY). Used so the main SKU and the rows match.
+ */
+export function mainForVariants(base: string, list: Record<string, string>[], names: string[], max = SKU_MAX): string {
+  const longest = Math.max(0, ...list.map((o) => tailOf(o, names).join("-").length));
+  return longest ? fitBase(base, max - longest - 1) : fitSku(base, max);
+}
+
 /** Base SKU + each option, short and with no word twice: AY-Fleece-Cuffed-Joggers + {Colour: Grey, Size: S} → AY-FLC-CUF-JOG-GRY-S. */
 export function variantSku(base: string, options: Record<string, string>, names = Object.keys(options), max = SKU_MAX): string {
   const tail = tailOf(options, names);
