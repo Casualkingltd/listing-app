@@ -16,14 +16,11 @@ import type { Suggestion } from "@/lib/suggest";
 import type { FormRead } from "@/lib/formReader";
 import type { VariationRead } from "@/lib/variationReader";
 import { cropColourImages, spreadProductSku } from "@/lib/colourCrops";
-import { ebayMarketPrices, type MarketPrices } from "@/lib/connectors/ebay";
 
 export type ReadAllResult =
   | {
       ok: true;
       s: Suggestion;
-      market: MarketPrices | null;
-      marketNote: string;
       form: FormRead;
       supplierId: number | null;
       variations: { read: VariationRead; code: string | null; colourImages: Record<string, string> };
@@ -58,7 +55,7 @@ async function load(items: (File | string)[], max: number, px: number, seen: Set
 /**
  * Add product → box 2's "Read everything with AI": one AI read of the product photos, the screenshots, the link
  * and what was typed or pasted. Gives the category, AI prompt and who it is for, every form box it can see, the variations
- * (with a picture for each colour), and what similar items sell for on eBay UK.
+ * (with a picture for each colour). Prices are suggested in Price and profit, per account.
  */
 export async function readAllAction(f: FormData): Promise<ReadAllResult> {
   await requireUser();
@@ -114,19 +111,5 @@ export async function readAllAction(f: FormData): Promise<ReadAllResult> {
   const colourImages = await cropColourImages(r.variations, [...shots, ...photos]);
   spreadProductSku(r.variations);
 
-  // What similar new items sell for on eBay UK, through the first connected eBay account.
-  let market: MarketPrices | null = null;
-  let marketNote = "";
-  const ebay = db().prepare(`SELECT id FROM accounts WHERE channel = 'ebay' AND active = 1 ORDER BY id LIMIT 1`).get() as { id: number } | undefined;
-  if (!ebay) marketNote = "Connect an eBay account to see what similar items sell for.";
-  else {
-    try {
-      market = await ebayMarketPrices(ebay.id, r.s.search_words || r.s.product_name);
-      if (!market) marketNote = `eBay found too few similar items for "${r.s.search_words}".`;
-    } catch (e) {
-      console.error("eBay price search:", e instanceof Error ? e.message : e);
-      marketNote = "eBay's search did not answer, so this is the AI's estimate only.";
-    }
-  }
-  return { ok: true, s: r.s, market, marketNote, form: r.form, supplierId: sup?.id ?? null, variations: { read: r.variations, code: shopCode(supplierId), colourImages }, warning };
+  return { ok: true, s: r.s, form: r.form, supplierId: sup?.id ?? null, variations: { read: r.variations, code: shopCode(supplierId), colourImages }, warning };
 }
