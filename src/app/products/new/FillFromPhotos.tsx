@@ -1,6 +1,5 @@
 "use client";
-import { readFormAction } from "@/app/fill-actions";
-import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
+import type { FormRead } from "@/lib/formReader";
 
 /** Sets a form box the way typing would, so React-controlled boxes (size, weight, supplier) update too. */
 export function setField(form: HTMLFormElement, name: string, value: string): boolean {
@@ -19,76 +18,63 @@ export function setField(form: HTMLFormElement, name: string, value: string): bo
   return true;
 }
 
-const LABELS: Record<string, string> = { b_cost: "cost", b_price: "price", stock_qty: "quantity", b_condition: "condition", b_material: "material", b_size_l: "size", b_weight: "weight", b_target: "target customer", b_origin: "country of origin", b_features: "key features", b_care: "care", supplier_id: "supplier", source_url: "link", notes: "notes for the AI" };
+const LABELS: Record<string, string> = { b_cost: "cost", b_price: "price", stock_qty: "quantity", b_condition: "condition", b_material: "material", b_size_l: "size", b_weight: "weight", b_target: "who it is for", b_origin: "country of origin", b_features: "key features", b_care: "care", supplier_id: "supplier", source_url: "link", notes: "notes for the AI" };
 
 /**
- * Add product → step 2's "Let the AI read them": reads the uploaded screenshots and Photo room picks (never the
- * product photos in step 1) and the link, and fills the form's boxes. Boxes it fills turn green; the seller edits anything.
- * `vars`: the variation table is read too (by the caller), so the message does not ask for it.
+ * Add product → box 2's "Read everything with AI": fills the form's boxes from the one AI read. Boxes it fills turn
+ * green; the seller edits anything. Key features are added to what is already typed. Gives back what it filled.
  */
-export async function fillFormFromScreenshots(files: File[], rooms: string[], vars: boolean): Promise<{ ok: boolean; text: string }> {
-  const form = document.querySelector("form.add-product") as HTMLFormElement | null;
-  if (!form) return { ok: false, text: "The form is not on this page." };
+export function applyFormRead(form: HTMLFormElement, d: FormRead, supplierId: number | null): { filled: string[]; text: string } {
+  const filled: string[] = [];
+  const put = (name: string, v: string | number | null | undefined) => {
+    if (v == null || String(v).trim() === "") return;
+    if (setField(form, name, String(v)) && LABELS[name]) filled.push(LABELS[name]);
+  };
   const url = (form.querySelector('input[name="source_url"]') as HTMLInputElement | null)?.value.trim() ?? "";
-  if (!files.length && !rooms.length && !url) return { ok: false, text: "Upload screenshots or pick them from Photo room first." };
-  const fd = new FormData();
-  for (const f of files.slice(0, 10)) fd.append("img", f);
-  for (const n of rooms.slice(0, Math.max(0, 10 - files.length))) fd.append("img", n);
-  fd.set("url", url);
-  try {
-    const r = await readFormAction(fd);
-    if (!r.ok) return { ok: false, text: r.error };
-    const d = r.read;
-    const filled: string[] = [];
-    const put = (name: string, v: string | number | null | undefined) => {
-      if (v == null || String(v).trim() === "") return;
-      if (setField(form, name, String(v)) && LABELS[name]) filled.push(LABELS[name]);
-    };
-    put("b_cost", d.cost_gbp != null ? d.cost_gbp.toFixed(2) : null);
-    put("b_price", d.price_gbp != null ? d.price_gbp.toFixed(2) : null);
-    put("stock_qty", d.quantity);
-    put("b_condition", d.condition);
-    put("b_material", d.material);
-    if (d.size && (d.size.l || d.size.w || d.size.h)) {
-      put("b_size_unit", d.size.unit);
-      put("b_size_l", d.size.l); put("b_size_w", d.size.w); put("b_size_h", d.size.h);
-    }
-    if (d.weight?.value) { put("b_weight_unit", d.weight.unit); put("b_weight", d.weight.value); }
-    put("b_target", d.target);
-    put("b_origin", d.origin);
-    put("b_features", d.features.length ? d.features.join("\n") : null);
-    put("b_care", d.care);
-    if (r.supplierId) put("supplier_id", String(r.supplierId));
-    if (!url) put("source_url", d.source_url);
-    // Parent SKU: the supplier's SKU, if the box is still empty.
-    const sup = form.querySelector('input[name="supplier_sku"]') as HTMLInputElement | null;
-    if (d.supplier_sku && sup && !sup.value.trim()) put("supplier_sku", d.supplier_sku);
-    // What has no box of its own goes into the notes, so the listing AI uses it (reference-only screenshots are not listing photos).
-    const extra = [
-      d.product_name && `Product: ${d.product_name}`,
-      d.brand && `Brand: ${d.brand}`,
-      d.pack_contents && `In the pack: ${d.pack_contents}`,
-      d.colours.length && `Colours: ${d.colours.join(", ")}`,
-      d.sizes.length && `Sizes: ${d.sizes.join(", ")}`,
-      d.size_chart && `Size chart:\n${d.size_chart}`,
-      d.other_details && d.other_details,
-      d.supplier_name && !r.supplierId && `Supplier on the page: ${d.supplier_name}`,
-    ].filter(Boolean).join("\n");
-    if (extra) {
-      const cur = (form.querySelector('textarea[name="notes"]') as HTMLTextAreaElement | null)?.value.replace(/\n?--- From the photos ---[\s\S]*$/, "").trim() ?? "";
-      put("notes", `${cur ? cur + "\n" : ""}--- From the photos ---\n${extra}`);
-    }
-    // Several colours or sizes: the variation table is read from the same pictures.
-    const varies = d.colours.length > 1 || d.sizes.length > 1;
-    const missing = [...new Set(d.not_found)].filter(Boolean);
-    return {
-      ok: true,
-      text: `Filled ${filled.length ? [...new Set(filled)].join(", ") : "nothing"} from the pictures (green boxes; change anything).${varies && !vars ? " It shows several colours or sizes: tick Read the variations to fill the table." : ""}${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku}: put in the Parent SKU box above the variation table.` : ""}${missing.length ? ` Not shown in the pictures, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !r.supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
-    };
-  } catch (e) {
-    if (isStaleAppError(e) && reloadForUpdate()) return { ok: false, text: "ListFlow was updated. Reloading..." };
-    return { ok: false, text: "Could not reach ListFlow. Try again." };
+  put("b_cost", d.cost_gbp != null ? d.cost_gbp.toFixed(2) : null);
+  put("b_price", d.price_gbp != null ? d.price_gbp.toFixed(2) : null);
+  put("stock_qty", d.quantity);
+  put("b_condition", d.condition);
+  put("b_material", d.material);
+  if (d.size && (d.size.l || d.size.w || d.size.h)) {
+    put("b_size_unit", d.size.unit);
+    put("b_size_l", d.size.l); put("b_size_w", d.size.w); put("b_size_h", d.size.h);
   }
+  if (d.weight?.value) { put("b_weight_unit", d.weight.unit); put("b_weight", d.weight.value); }
+  put("b_target", d.target);
+  put("b_origin", d.origin);
+  if (d.features.length) {
+    const box = form.querySelector<HTMLTextAreaElement>('textarea[name="b_features"]');
+    const have = (box?.value ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const add = d.features.filter((x) => !have.some((h) => h.toLowerCase() === x.toLowerCase()));
+    if (add.length) put("b_features", [...have, ...add].join("\n"));
+  }
+  put("b_care", d.care);
+  if (supplierId) put("supplier_id", String(supplierId));
+  if (!url) put("source_url", d.source_url);
+  // Parent SKU: the supplier's SKU, if the box is still empty.
+  const sup = form.querySelector('input[name="supplier_sku"]') as HTMLInputElement | null;
+  if (d.supplier_sku && sup && !sup.value.trim()) put("supplier_sku", d.supplier_sku);
+  // What has no box of its own goes into the notes, so the listing AI uses it (reference-only screenshots are not listing photos).
+  const extra = [
+    d.product_name && `Product: ${d.product_name}`,
+    d.brand && `Brand: ${d.brand}`,
+    d.pack_contents && `In the pack: ${d.pack_contents}`,
+    d.colours.length && `Colours: ${d.colours.join(", ")}`,
+    d.sizes.length && `Sizes: ${d.sizes.join(", ")}`,
+    d.size_chart && `Size chart:\n${d.size_chart}`,
+    d.other_details && d.other_details,
+    d.supplier_name && !supplierId && `Supplier on the page: ${d.supplier_name}`,
+  ].filter(Boolean).join("\n");
+  if (extra) {
+    const cur = (form.querySelector('textarea[name="notes"]') as HTMLTextAreaElement | null)?.value.replace(/\n?--- From the photos ---[\s\S]*$/, "").trim() ?? "";
+    put("notes", `${cur ? cur + "\n" : ""}--- From the photos ---\n${extra}`);
+  }
+  const missing = [...new Set(d.not_found)].filter(Boolean);
+  return {
+    filled: [...new Set(filled)],
+    text: `${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku} is in the Parent SKU box above the variation table.` : ""}${missing.length ? ` Not shown, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
+  };
 }
 
 /** Add product → step 1: keep the product photos as they are (no picture edits, no Gemini). */
@@ -98,7 +84,7 @@ export function KeepOriginal({ on, onChange }: { on: boolean; onChange: (on: boo
       <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
       <span>
         <strong>Keep my original photos as they are</strong>
-        <span className="hint">For pictures you made yourself, e.g. in the Gemini app: no sharpening, resizing, white background, colour grid or banner, and no Gemini key used. They go to every channel exactly as uploaded. The AI only looks at them to pick the category and key features (Let the AI pick these, in box 2); the variations are read from the screenshots in box 3.</span>
+        <span className="hint">For pictures you made yourself, e.g. in the Gemini app: no sharpening, resizing, white background, colour grid or banner, and no Gemini key used. They go to every channel exactly as uploaded. The AI only looks at them when you press Read everything with AI in box 2, to pick the category and fill the form.</span>
       </span>
     </label>
   );

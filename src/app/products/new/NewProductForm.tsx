@@ -20,7 +20,7 @@ import { RequiredFields, type ReqAccount } from "./RequiredFields";
 import { ChannelFields } from "@/components/ChannelFields";
 import { VariationBuilder } from "./VariationBuilder";
 import { AudienceCheck } from "./AudienceCheck";
-import { AiSuggest } from "./AiSuggest";
+import { AiReadAll } from "./AiReadAll";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
 import type { PostageTable } from "@/lib/profitCalc";
 import { StudioKinds } from "@/components/StudioKinds";
@@ -168,7 +168,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
       <div className="card stack" id="category">
         <h2 style={{ marginTop: 0 }}>2. Category, AI prompt and who it is for</h2>
         <p className="hint" style={{ margin: 0 }}>These decide each marketplace&apos;s category and details like eBay&apos;s Department, so a wrong one is the most common reason a listing is refused. They stay picked for your next product: check them each time.</p>
-        <AiSuggest form="form.add-product" />
+        <AiReadAll form="form.add-product" room={room} supplierId={supplierId} />
         <div className="grid2">
           <ProductCategoryPicker {...categories} />
           <label data-field="target">
@@ -237,7 +237,7 @@ export function NewProductForm({ suppliers, accounts, prompts, categories, chart
           <input type="hidden" name="pkg_weight_unit" value={wt.unit} />
           <ProfitSummary accounts={summary.accounts} postage={summary.postage} />
         </fieldset>
-        <VariationBuilder code={short} supplierId={supplierId} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} room={room} weight={wt} skuBox={<SkuBoxes code={short} />} />
+        <VariationBuilder code={short} sellPrice={sellPrice} costPrice={costPrice} defaultQty={defaults.quantity} weight={wt} skuBox={<SkuBoxes code={short} />} />
       </div>
 
       <div className="card stack">

@@ -32,7 +32,7 @@ export function SkuBoxes({ code }: { code: string }) {
         {sup && <button type="button" className="linklike" onClick={() => setSup("")} style={{ paddingBottom: 10 }}>Clear</button>}
       </div>
       <span className="hint">
-        Filled from the screenshots by Read with AI (Fill the form ticked). Change it here and the SKUs in the table below change with it.
+        Filled from the screenshots by Read everything with AI in box 2. Change it here and the SKUs in the table below change with it.
         {code ? ` Starts with ${code}-, the supplier's shop code.` : " Pick the supplier above to put its shop code in front."} Each variation adds its colour and size, e.g. {sku || "AY-4521"}-BLK-S.
       </span>
     </div>
