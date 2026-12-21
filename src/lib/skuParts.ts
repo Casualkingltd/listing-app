@@ -150,11 +150,11 @@ export function variantSku(base: string, options: Record<string, string>, names 
  */
 export function variantSkus(base: string, list: Record<string, string>[], names: string[], taken: string[] = [], max = SKU_MAX): string[] {
   const tails = list.map((o) => tailOf(o, names));
-  const longest = Math.max(0, ...tails.map((t) => t.join("-").length));
-  const room = longest ? max - longest - 1 : max;
   const used = new Set(taken.map((s) => s.toUpperCase()));
   return list.map((o, k) => {
     const t = tails[k].join("-");
+    // Each SKU keeps the whole main SKU when it fits; only one too long for Evri's 20 characters is shortened.
+    const room = t ? max - t.length - 1 : max;
     const want = fitSku([fitBase(baseWithoutOptions(base, tails[k], o, names), room), t].filter(Boolean).join("-"), max);
     let sku = want;
     for (let i = 2; used.has(sku.toUpperCase()); i++) sku = `${fitSku(want, max - String(i).length - 1)}-${i}`;
