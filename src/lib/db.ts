@@ -654,6 +654,9 @@ const MIGRATIONS: string[] = [
    );`,
   // Price check is always on and automatic, 5p under the cheapest competitor (Arif, 20 Dec).
   `UPDATE price_rules SET mode = 'auto', beat_by = 0.05, beat_unit = 'gbp';`,
+  // Screenshots and pasted text from Add product box 2: read by the listing AI, never listed as photos.
+  `ALTER TABLE products ADD COLUMN ref_images TEXT;
+   ALTER TABLE products ADD COLUMN ref_text TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -712,6 +715,10 @@ export type ProductRow = {
   package?: string | null;
   photo_drafts?: string | null;
   draft_images?: string | null;
+  /** Reference pictures (JSON list of file names): screenshots of the supplier page, label, size chart. Read by the AI, never listed. */
+  ref_images?: string | null;
+  /** Text the seller pasted about the product (supplier description, email, size chart). */
+  ref_text?: string | null;
   stock_qty: number;
   keep_qty?: number | null;
   supplier_oos?: number;

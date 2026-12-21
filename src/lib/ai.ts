@@ -21,6 +21,7 @@ Rules:
 - The seller's notes and instructions win over the page text when they conflict.
 - Channel instructions apply only to that channel's listing. Category instructions apply to all of them. Where they conflict, the channel instructions win for that channel.
 - Never write shipping, postage or returns terms into a listing; those come from each account's own settings.
+- Make every listing as strong as the facts allow. Read every photo, reference screenshot, label, size chart, pasted text, page text and note, and use every specific, true detail they give (material and fabric %, fit, cut, closure, pockets, lining, sizes and measurements, age range, pack contents, care, country of origin, style and model names, the occasion and who it is for). Put the words UK buyers search for in the title, most important first, without stuffing or repeating words. Bullet points and key features each lead with the buyer benefit, backed by the specific fact. Fill every required and recommended item specific or attribute these sources support. The description sells the product to the buyer while staying factual.
 - Never mention the weight of the item or its package anywhere: not in titles, summaries, key features, bullet points, descriptions, item specifics, attributes or specifications, even when the page, the photos or the seller's notes give it. Weight is used only for postage and shipping compliance, and is sent separately. Describing it as "lightweight" is fine.`;
 
 export type GenerateInput = {
@@ -42,7 +43,13 @@ export type GenerateInput = {
   sizeChart?: { image?: string | null; text?: string | null } | null;
   /** Details the seller's channel defaults already fill (brand, barcode), so the AI does not ask for them. */
   defaultsText?: string;
+  /** Reference pictures (saved file names): supplier page screenshots, labels, care labels, size charts. Read for facts, never listed. */
+  refImages?: string[];
+  /** Text the seller pasted about the product. */
+  refText?: string | null;
 };
+
+const MAX_REF_IMAGES = 8;
 
 const SIZE_GUIDE = `SIZE CHART: the seller has given this product's size chart. Read every size and measurement exactly, as an expert UK fashion lister would, and add a clear size guide to every channel listing:
 - eBay (description_html): a heading "Size guide" and an HTML <table> with a header row; first column the size (UK), then each measurement in cm with inches in brackets, e.g. "96 cm (37.8 in)".
@@ -59,6 +66,16 @@ export async function generateListings(input: GenerateInput): Promise<Generation
       type: "image",
       source: { type: "base64", media_type: "image/jpeg", data: await imageForAi(name) },
     });
+  }
+  // Reference pictures go after the product photos: read for facts, never described as product photos.
+  let refCount = 0;
+  for (const name of (input.refImages ?? []).slice(0, MAX_REF_IMAGES)) {
+    try {
+      content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await imageForAi(name) } });
+      refCount++;
+    } catch {
+      // The picture was removed.
+    }
   }
   let chartImage = false;
   if (input.sizeChart?.image) {
@@ -86,8 +103,13 @@ export async function generateListings(input: GenerateInput): Promise<Generation
       : "No extra channels: return custom_channels as an empty list.",
     chart ? SIZE_GUIDE : null,
     input.sizeChart?.text?.trim() ? `SIZE CHART AS TEXT:\n${input.sizeChart.text.trim()}` : null,
+    input.refText?.trim() ? `TEXT THE SELLER PASTED ABOUT THIS PRODUCT (read it like the supplier page; every fact in it is usable):\n${input.refText.trim().slice(0, 20000)}` : null,
     input.sourceText ? `SOURCE PAGE CONTENT:\n${input.sourceText}` : null,
-    input.images.length ? `${Math.min(input.images.length, MAX_IMAGES)} product photo(s) attached above${chartImage ? ", then the size chart picture as the last image" : ""}.` : chartImage ? "No product photos; the one image attached is the size chart." : "No photos attached.",
+    [
+      input.images.length ? `The first ${Math.min(input.images.length, MAX_IMAGES)} image(s) above are product photos.` : "No product photos attached.",
+      refCount ? `The next ${refCount} image(s) are REFERENCE screenshots (the supplier's page, labels, care label, size chart, invoice): read every detail in them for the title, bullet points, key features, description and item specifics, but never describe them as product photos or mention that they are screenshots.` : null,
+      chartImage ? "The last image is the size chart picture." : null,
+    ].filter(Boolean).join(" "),
     "Write the master record and every channel listing.",
   ].filter(Boolean);
   content.push({ type: "text", text: lines.join("\n\n") });

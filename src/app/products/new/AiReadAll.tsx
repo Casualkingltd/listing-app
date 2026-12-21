@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { RoomGroup } from "@/components/PhotoDrop";
 import { readAllAction, type ReadAllResult } from "@/app/read-all-actions";
 import { applyFormRead, setField } from "./FillFromPhotos";
@@ -25,6 +25,14 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
   // Pictures and text pasted (Ctrl+V) or dropped into the paste box: read in the same one read.
   const [pasted, setPasted] = useState("");
   const [pasteNote, setPasteNote] = useState("");
+  // The screenshots also go with the product when Write listings is pressed, so the listing AI reads them too.
+  const refInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!refInput.current) return;
+    const dt = new DataTransfer();
+    shots.forEach((x) => dt.items.add(x));
+    refInput.current.files = dt.files;
+  }, [shots]);
   const thumbs = useMemo(() => shots.map((x) => URL.createObjectURL(x)), [shots]);
   useEffect(() => () => thumbs.forEach((u) => URL.revokeObjectURL(u)), [thumbs]);
   const addPictures = (files: File[]) => {
@@ -98,11 +106,15 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
       {/* What the AI says the product is, for the AI suggested prices in Price and profit. */}
       <input type="hidden" name="ai_product" value={s?.product_name ?? ""} />
       <input type="hidden" name="ai_search_words" value={s?.search_words ?? ""} />
+      {/* Sent with the product: the listing AI reads them for the title, bullet points and details. Never listed as photos. */}
+      <input ref={refInput} type="file" name="ref_shots" multiple hidden tabIndex={-1} aria-hidden />
+      {roomPicks.map((n) => <input key={n} type="hidden" name="ref_room" value={n} />)}
       <strong>Let the AI read everything and fill the form</strong>
       <span className="hint">
-        Paste or upload screenshots of the supplier&apos;s page, label, care label or size chart, and paste any text about the product, here if you have them. One press reads them together with your photos and link from box 1, once, and fills the category, AI prompt, who it is for, key features, price, cost, material, size, weight, origin, care, supplier, the supplier&apos;s SKU and the variation table in box 3, and finds what similar items sell for.
+        Paste or upload screenshots of the supplier&apos;s page, label, care label or size chart, and paste any text about the product, here if you have them. One press reads them together with your photos and link from box 1, once, and fills the category, AI prompt, who it is for, key features, price, cost, material, size, weight, origin, care, supplier, the supplier&apos;s SKU and the variation table in box 3, and finds what similar items sell for. They also go with the product: when you press Write listings with AI, every detail in them is used for the title, bullet points, key features and required details on every channel. They are never listed as photos.
       </span>
       <textarea
+        name="ref_text"
         className="paste-box"
         rows={3}
         value={pasted}

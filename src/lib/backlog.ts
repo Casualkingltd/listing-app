@@ -118,6 +118,8 @@ export async function writeMissingListing(productId: number, channelKey: string)
     variantText: variantSummary(listVariants(p.id)),
     sizeChart: (await import("./sizeCharts")).parseChart(p.size_chart),
     defaultsText: (await import("./listingDefaults")).defaultsForAi(p.id),
+    refImages: (() => { try { return JSON.parse(p.ref_images || "[]") as string[]; } catch { return []; } })(),
+    refText: p.ref_text ?? null,
   });
   let data: unknown;
   if (channelKey.startsWith("c_")) {

@@ -32,7 +32,7 @@ const RULES: Rule[] = [
     label: "A photo, link, saved page, key features or notes",
     who: () => [LISTFLOW],
     filled: ({ fd }) =>
-      !!(val(fd, "source_url") || val(fd, "notes") || val(fd, "b_features") || val(fd, "room_photos") || hasFiles(fd, "photos") || hasFiles(fd, "page_file")),
+      !!(val(fd, "source_url") || val(fd, "notes") || val(fd, "b_features") || val(fd, "room_photos") || hasFiles(fd, "photos") || hasFiles(fd, "page_file") || val(fd, "ref_text") || hasFiles(fd, "ref_shots")),
   },
   {
     field: "photos",
