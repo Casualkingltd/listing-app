@@ -87,6 +87,13 @@ export function VariationBuilder({ memoryKey = "addproduct", productId, code, se
   const main = boxes ? boxMainSku(boxes, names) : baseMain;
   // What every variation SKU starts with, when the main SKU is too long for the rows to start with all of it.
   const fitted = main && !boxes && rows.length ? mainForVariants(main, rows.map((r) => r.options), names) : main;
+  // Accept: exactly what is in the box becomes the start of every SKU below (rows typed by hand too), plus colour and size.
+  const acceptMain = () => {
+    setAccepted(main);
+    setBoxes(null);
+    setBase(main);
+    setRows((rs) => withSkus(rs.map((r) => ({ ...r, touched: false })), names, main, null));
+  };
   // SKUs made from the main SKU that could not hold all of it.
   const short = main && !boxes ? rows.filter((r) => !r.touched && r.sku && !r.sku.toUpperCase().startsWith(main.toUpperCase() + "-")).map((r) => r.sku) : [];
   // Typing a main SKU: every variation SKU not typed by hand follows it.
@@ -319,7 +326,7 @@ export function VariationBuilder({ memoryKey = "addproduct", productId, code, se
                 {main && short.length > 0 && (
                   <span className="hint">Your main SKU is used in full in {rows.length - short.length} of {rows.length} SKUs. {short.length === 1 ? "1 SKU" : `${short.length} SKUs`} with the longest colour and size ({short.slice(0, 2).join(", ")}{short.length > 2 ? "..." : ""}) {short.length === 1 ? "is" : "are"} shortened to stay within Evri&apos;s 20 characters. Keep yours as it is, or <button type="button" className="linklike" onClick={() => setMain(fitted)}>use {fitted} so every SKU matches</button>.</span>
                 )}
-                {main && (accepted === main ? <span className="badge approved">Accepted</span> : <button type="button" className="secondary small" onClick={() => setAccepted(main)}>Accept this SKU</button>)}
+                {main && (accepted === main ? <span className="badge approved">Accepted: every SKU below starts with it</span> : <button type="button" className="secondary small" title="Every SKU below is made again from exactly what is in the box, plus its colour and size" onClick={acceptMain}>Accept this SKU and use it</button>)}
               </span>
               <span className="hint">{boxes ? "Made from the Parent SKU above (shop code + supplier SKU); each row adds its own colour and size. Type here to make your own instead." : <>{code ? `Starts with ${code}-, the supplier's shop code.` : "Pick the supplier above to add its shop code."} Each SKU below follows it unless you change it.</>}</span>
             </label>
