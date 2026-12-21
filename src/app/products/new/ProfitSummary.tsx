@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import type { ChannelPrice } from "@/lib/priceResearch";
 import { priceResearchAction, type PriceResult } from "@/app/suggest-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
@@ -163,11 +164,14 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
   };
   // Each account has its own suggestion (two stores on one marketplace are priced apart).
   const aiFor = (a: SummaryAccount) => aiPrices[`a${a.id}`];
-  const useAi = (list: SummaryAccount[]) => {
+  // Which of the AI's prices to use: the cheaper end of what similar items sell for, its suggested price, or the dearer end.
+  type End = "low" | "price" | "high";
+  const pick = (p: ChannelPrice, end: End) => (end === "low" ? p.low : end === "high" ? p.high : p.price) ?? p.price;
+  const useAi = (list: SummaryAccount[], end: End = "price") => {
     const next: Record<number, Target> = { ...targets };
     for (const a of list) {
       const p = aiFor(a);
-      if (p) next[a.id] = { pct: "", gbp: "", price: p.price.toFixed(2), last: "price" };
+      if (p) next[a.id] = { pct: "", gbp: "", price: pick(p, end).toFixed(2), last: "price" };
     }
     setTargets(next);
     try {
@@ -185,12 +189,18 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
       </div>
       <div className="row ai-price-bar">
         <button type="button" className="secondary" onClick={findPrices} disabled={ai.busy}>{ai.busy ? "Looking up prices on each marketplace... about a minute" : ai.res?.ok ? "Look up the AI prices again" : "Find AI suggested prices"}</button>
-        {withAi.length > 0 && <button type="button" onClick={() => useAi(withAi)}>Use each account&apos;s AI price</button>}
+        {withAi.length > 0 && (
+          <>
+            <button type="button" className="secondary" onClick={() => useAi(withAi, "low")}>Use each account&apos;s cheaper end</button>
+            <button type="button" onClick={() => useAi(withAi)}>Use each account&apos;s AI price</button>
+            <button type="button" className="secondary" onClick={() => useAi(withAi, "high")}>Use each account&apos;s dearer end</button>
+          </>
+        )}
         <span className="hint">
           {ai.res && !ai.res.ok
             ? <span className="error">{ai.res.error}</span>
             : ai.res?.ok
-              ? `A price for every account, from what similar new items sell for now on each marketplace, for "${ai.res.product}". Press Use on a row to take that account's price, or Use each account's AI price to take each row's own price.`
+              ? `A price for every account, from what similar new items sell for now on each marketplace, for "${ai.res.product}". Pick the cheaper end, the AI price or the dearer end on a row, or use the buttons above to do it for every account.`
               : "The AI looks up what similar items sell for on each marketplace you sell on, and suggests a price for every account. Nothing changes until you press Use."}
         </span>
       </div>
@@ -227,14 +237,24 @@ export function ProfitSummary({ accounts, postage }: { accounts: SummaryAccount[
                       const s = aiFor(a);
                       if (!s) return <span className="hint">{ai.busy ? "..." : "-"}</span>;
                       const at = calcProfit({ price: s.price, postageCharged: a.fees.postage_charge, cost: v.cost, weightG: v.weight ?? 0, fees: a.fees, postage, parcel: band.key });
-                      const inUse = t.last === "price" && Number(t.price) === s.price;
+                      const inUse = (n: number) => t.last === "price" && Number(t.price) === n;
+                      const opt = (end: End, label: string) => {
+                        const n = pick(s, end);
+                        return inUse(n)
+                          ? <span key={end} className="badge approved" title={label}>£{n.toFixed(2)} in use</span>
+                          : <button key={end} type="button" className={`${end === "price" ? "" : "secondary "}small`} title={`Use the ${label}`} onClick={() => useAi([a], end)}>£{n.toFixed(2)}</button>;
+                      };
+                      const range = s.low != null && s.high != null && s.low < s.high;
                       return (
                         <>
-                          <strong>£{s.price.toFixed(2)}</strong>{" "}
-                          {inUse ? <span className="badge approved">In use</span> : <button type="button" className="secondary small" onClick={() => useAi([a])}>Use</button>}
+                          <div className="row ai-ends" style={{ gap: 4, flexWrap: "nowrap" }}>
+                            {range && s.low !== s.price && opt("low", "cheaper end")}
+                            {opt("price", "AI price")}
+                            {range && s.high !== s.price && opt("high", "dearer end")}
+                          </div>
                           <div className="hint" title={[s.why, ...s.sources].join("\n")}>
-                            {s.low != null && s.high != null ? `Sells for £${s.low.toFixed(2)}-£${s.high.toFixed(2)}. ` : ""}
-                            {at.profit != null ? <span className={at.profit < 0 ? "error" : ""}>Profit £{at.profit.toFixed(2)}{at.margin != null ? ` (${at.margin}%)` : ""}</span> : "Add the cost for profit"}
+                            {range ? "Cheaper end, AI price, dearer end. " : ""}
+                            {at.profit != null ? <span className={at.profit < 0 ? "error" : ""}>AI price profit £{at.profit.toFixed(2)}{at.margin != null ? ` (${at.margin}%)` : ""}</span> : "Add the cost for profit"}
                           </div>
                           {s.sources[0] && <div className="hint"><a href={s.sources[0]} target="_blank" rel="noreferrer">Where it was found</a></div>}
                         </>

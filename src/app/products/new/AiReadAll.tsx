@@ -9,9 +9,7 @@ import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 // or pasted here (supplier page, label, care label, size chart, copied text) and anything typed are read together, once. It picks the
 // category and AI prompt from your own lists, says who it is for, fills the boxes it can see (price, cost,
 // material, size, weight, origin, features, care, supplier, the supplier's SKU), fills the variation table in
-// box 3 and shows what similar items sell for on eBay UK. Everything it fills turns green and can be changed.
-
-const gbp = (n: number) => `£${n.toFixed(2)}`;
+// box 3. Everything it fills turns green and can be changed.
 
 /** Sent to the variation table in box 3 when the read has finished. */
 export type VariationsRead = Extract<ReadAllResult, { ok: true }>["variations"];
@@ -95,15 +93,9 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
     }
   };
 
-  const usePrice = (n: number) => {
-    const el = document.querySelector(form) as HTMLFormElement | null;
-    if (el) setField(el, "b_price", n.toFixed(2));
-    el?.querySelector('[data-field="price"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
+
 
   const s = res?.ok ? res.s : null;
-  const m = res?.ok ? res.market : null;
-  const mid = s && s.price_low > 0 && s.price_high > 0 ? Math.round(((s.price_low + s.price_high) / 2) * 100) / 100 - 0.01 : 0;
   return (
     <div className="var-ai ai-suggest stack">
       {/* What the AI says the product is, for the AI suggested prices in Price and profit. */}
@@ -116,7 +108,7 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
       {roomPicks.map((n) => <input key={n} type="hidden" name="ref_room" value={n} />)}
       <strong>Let the AI read everything and fill the form</strong>
       <span className="hint">
-        Paste or upload screenshots of the supplier&apos;s page, label, care label or size chart, and paste any text about the product, here if you have them. One press reads them together with your photos and link from box 1, once, and fills the category, AI prompt, who it is for, key features, price, cost, material, size, weight, origin, care, supplier, the supplier&apos;s SKU and the variation table in box 3, and finds what similar items sell for. They also go with the product: when you press Write listings with AI, every detail in them is used for the title, bullet points, key features and required details on every channel. They are never listed as photos.
+        Paste or upload screenshots of the supplier&apos;s page, label, care label or size chart, and paste any text about the product, here if you have them. One press reads them together with your photos and link from box 1, once, and fills the category, AI prompt, who it is for, key features, price, cost, material, size, weight, origin, care, supplier, the supplier&apos;s SKU and the variation table in box 3. They also go with the product: when you press Write listings with AI, every detail in them is used for the title, bullet points, key features and required details on every channel. They are never listed as photos.
       </span>
       <textarea
         name="ref_text"
@@ -181,31 +173,6 @@ export function AiReadAll({ form, room = [], supplierId }: { form: string; room?
         <div className="box stack">
           <p className="ok" style={{ margin: 0 }}>{filled} {s.why}</p>
           {!s.category_id && <p className="hint" style={{ margin: 0 }}>None of your categories fits &quot;{s.product_name}&quot;. <a href="/categories">Add one</a>, or leave it on None and the AI suggests each marketplace&apos;s category.</p>}
-          <div>
-            <strong>Price check</strong>
-            {m ? (
-              <>
-                <p className="hint" style={{ margin: "2px 0 6px" }}>{m.count} similar new items on eBay UK, with postage: most sell between {gbp(m.low)} and {gbp(m.high)}, middle {gbp(m.middle)}.</p>
-                <div className="row">
-                  <button type="button" className="secondary" onClick={() => usePrice(m.low)}>Use {gbp(m.low)} (cheaper end)</button>
-                  <button type="button" className="secondary" onClick={() => usePrice(m.middle)}>Use {gbp(m.middle)} (middle)</button>
-                  <button type="button" className="secondary" onClick={() => usePrice(m.high)}>Use {gbp(m.high)} (dearer end)</button>
-                </div>
-                {m.examples.length > 0 && (
-                  <ul className="hint" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                    {m.examples.map((x) => <li key={x.url}><a href={x.url} target="_blank" rel="noreferrer">{x.title.slice(0, 70)}</a> {gbp(x.price)}</li>)}
-                  </ul>
-                )}
-              </>
-            ) : (
-              <p className="hint" style={{ margin: "2px 0 6px" }}>
-                {res?.ok ? res.marketNote : ""}
-                {mid ? ` The AI's estimate: ${gbp(s.price_low)} to ${gbp(s.price_high)}.` : ""}
-              </p>
-            )}
-            {!m && mid > 0 && <button type="button" className="secondary" onClick={() => usePrice(mid)}>Use {gbp(mid)}</button>}
-            <p className="hint" style={{ margin: "6px 0 0" }}>Each account&apos;s markup is added on top, and the profit for each channel shows under Price in box 3.</p>
-          </div>
         </div>
       )}
     </div>
