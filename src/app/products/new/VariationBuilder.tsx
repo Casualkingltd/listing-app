@@ -87,6 +87,8 @@ export function VariationBuilder({ memoryKey = "addproduct", productId, code, se
   const main = boxes ? boxMainSku(boxes, names) : baseMain;
   // What every variation SKU starts with, when the main SKU is too long for the rows to start with all of it.
   const fitted = main && !boxes && rows.length ? mainForVariants(main, rows.map((r) => r.options), names) : main;
+  // SKUs made from the main SKU that could not hold all of it.
+  const short = main && !boxes ? rows.filter((r) => !r.touched && r.sku && !r.sku.toUpperCase().startsWith(main.toUpperCase() + "-")).map((r) => r.sku) : [];
   // Typing a main SKU: every variation SKU not typed by hand follows it.
   const setMain = (v: string) => {
     setBase(v);
@@ -314,8 +316,8 @@ export function VariationBuilder({ memoryKey = "addproduct", productId, code, se
                 {main && mainCheck?.sku === main && (mainCheck.free
                   ? <span className="error">Already used in ListFlow. <button type="button" className="linklike" onClick={() => setMain(mainCheck.free!)}>Use {mainCheck.free}</button></span>
                   : <span className="ok">✓ Not used by any other product in ListFlow.</span>)}
-                {main && fitted !== main && (
-                  <span className="hint">The SKUs below start with <strong>{fitted}</strong> so the longest one stays within Evri&apos;s 20 characters. <button type="button" className="linklike" onClick={() => setMain(fitted)}>Use {fitted} for the main SKU too</button></span>
+                {main && short.length > 0 && (
+                  <span className="hint">Your main SKU is used in full in {rows.length - short.length} of {rows.length} SKUs. {short.length === 1 ? "1 SKU" : `${short.length} SKUs`} with the longest colour and size ({short.slice(0, 2).join(", ")}{short.length > 2 ? "..." : ""}) {short.length === 1 ? "is" : "are"} shortened to stay within Evri&apos;s 20 characters. Keep yours as it is, or <button type="button" className="linklike" onClick={() => setMain(fitted)}>use {fitted} so every SKU matches</button>.</span>
                 )}
                 {main && (accepted === main ? <span className="badge approved">Accepted</span> : <button type="button" className="secondary small" onClick={() => setAccepted(main)}>Accept this SKU</button>)}
               </span>
