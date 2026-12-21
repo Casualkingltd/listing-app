@@ -14,7 +14,7 @@ const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
 // "not shown" is an empty string here and is turned into null below.
 const t = (d: string) => z.string().describe(`${d}. Empty string if not shown.`);
 
-const RawSchema = z.object({
+export const RawSchema = z.object({
   product_name: t("What the product is, in plain words, e.g. 'Kids zip hoodie with brushed fleece lining'"),
   brand: t("Brand printed on the product, label or page"),
   supplier_name: t("The seller/shop/wholesaler whose page or invoice this is"),
@@ -50,7 +50,7 @@ const num = (v: string) => {
   const x = Number(v.replace(/[£,\s]/g, ""));
   return v.trim() && Number.isFinite(x) && x >= 0 ? x : null;
 };
-function tidy(r: Raw) {
+export function tidy(r: Raw) {
   const unit = (["cm", "mm", "in"] as const).find((u) => u === r.size_unit.trim().toLowerCase()) ?? "cm";
   const wUnit = (["g", "kg", "oz", "lb"] as const).find((u) => u === r.weight_unit.trim().toLowerCase()) ?? "g";
   const sized = [r.size_l, r.size_w, r.size_h].some((x) => num(x) != null);

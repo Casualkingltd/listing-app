@@ -3,13 +3,13 @@ import { z } from "zod";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { aiKey } from "./aiKey";
 
-// Add product → "Let the AI pick": looks at the product photos, the link and anything typed, and picks
+// Add product → the price research (and the fallback of "Read everything with AI"): looks at the product photos, the link and anything typed, and picks
 // the seller's own category and AI prompt from their lists, says who the product is for, collects key
 // features, and writes the search words used to find what similar items sell for.
 
 const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
 
-const Schema = z.object({
+export const SuggestSchema = z.object({
   product_name: z.string().describe("What the product is in plain words, e.g. 'Men's cargo trousers with elasticated waist'"),
   category_id: z.number().describe("The id of the ONE category from the seller's list that fits best (the most specific one), or 0 if none fits"),
   prompt_id: z.number().describe("The id of the AI prompt from the seller's list that fits this kind of product best, or 0 if none fits"),
@@ -20,7 +20,7 @@ const Schema = z.object({
   price_high: z.number().describe("Your estimate in GBP of a high but normal UK online selling price for one, or 0 if you cannot tell"),
   why: z.string().describe("One short sentence on why this category, e.g. 'Men's trousers with cargo pockets'"),
 });
-export type Suggestion = z.infer<typeof Schema>;
+export type Suggestion = z.infer<typeof SuggestSchema>;
 
 export async function suggestProduct(input: {
   images: { data: string; type: string }[];
@@ -47,7 +47,7 @@ export async function suggestProduct(input: {
     max_tokens: 3000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    output_config: { effort: "low", format: betaZodOutputFormat(Schema) },
+    output_config: { effort: "low", format: betaZodOutputFormat(SuggestSchema) },
     messages: [{ role: "user", content }],
   });
   if (!r.parsed_output) throw new Error("The AI answer could not be read. Try again.");

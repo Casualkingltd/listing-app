@@ -20,7 +20,7 @@ export type SuggestResult =
 
 const small = async (buf: Buffer) => sharp(buf).rotate().resize(1200, 1200, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
 
-/** Add product → "Let the AI pick": category, AI prompt, who it is for, key features, and what similar items sell for. */
+/** Category, AI prompt, who it is for, key features and eBay prices (used by the price research): category, AI prompt, who it is for, key features, and what similar items sell for. */
 export async function suggestAction(f: FormData): Promise<SuggestResult> {
   await requireUser();
   const images: { data: string; type: string }[] = [];
@@ -81,7 +81,7 @@ export type PriceResult = { ok: true; prices: Record<string, ChannelPrice>; prod
 /**
  * Add product → Price and profit: a suggested selling price for each marketplace the seller lists on,
  * after looking up what similar items sell for there. The product is read from the photos and link
- * when "Let the AI pick these" has not named it yet.
+ * when "Read everything with AI" has not named it yet.
  */
 export async function priceResearchAction(f: FormData): Promise<PriceResult> {
   await requireUser();

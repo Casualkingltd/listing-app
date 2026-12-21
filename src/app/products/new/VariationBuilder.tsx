@@ -1,12 +1,10 @@
 "use client";
-import type { RoomGroup } from "@/components/PhotoDrop";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
 import { boxMainSku, boxVariantSkus, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
 import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
-import { readVariationsAction } from "@/app/variation-actions";
 import { wasFormSent } from "@/components/FormMemory";
-import { fillFormFromScreenshots } from "./FillFromPhotos";
+import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
 
 type Row = { key: string; options: Record<string, string>; supplier_sku: string; sku: string; cost: string; price: string; qty: string; touched: boolean; priceSet?: boolean; costSet?: boolean; image?: string; /** Shipping weight in grams (postage and shipping compliance only, never in the listing). */ weight?: string; weightSet?: boolean };
 const colourOf = (o: Record<string, string>) => Object.entries(o).find(([k]) => /colou?r/i.test(k))?.[1] ?? "";
@@ -15,8 +13,8 @@ const NAMES: Record<string, string[]> = { size: ["Size"], colour: ["Colour"], si
 const split = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 
-/** Variations are finished here, before anything else: typed in, or read by the AI from the link or a screenshot. */
-export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", defaultQty = "10", room = [], weight, skuBox }: { /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; supplierId: string; sellPrice: string; costPrice?: string; defaultQty?: string; room?: (RoomGroup & { supplier_id?: number | null })[]; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
+/** Variations are finished here, before anything else: typed in, or read by the AI in box 2 from the link and screenshots. */
+export function VariationBuilder({ code, sellPrice, costPrice = "", defaultQty = "10", weight, skuBox }: { /** The Parent SKU box, shown just above the table. */ skuBox?: React.ReactNode; code: string; sellPrice: string; costPrice?: string; defaultQty?: string; /** The product's weight (Product basics / Shipping & compliance): each variation starts with it. */ weight?: { value: string; unit: string } }) {
   const weightG = weight?.value ? String(toGrams(weight.value, weight.unit) ?? "") : "";
   const [type, setType] = useState("");
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -32,44 +30,7 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
   const [base, setBase] = useState("");
   // The five SKU boxes in step 1, once applied: each row's SKU is made from them.
   const [boxes, setBoxes] = useState<string[] | null>(null);
-  const [shots, setShots] = useState<File[]>([]);
-  // Screenshots picked from Photo room: the supplier's folders come first.
-  const [roomPicks, setRoomPicks] = useState<string[]>([]);
-  const [roomOpen, setRoomOpen] = useState(false);
-  const folders = [...room].sort((a, b) => Number(String(b.supplier_id ?? "") === supplierId) - Number(String(a.supplier_id ?? "") === supplierId));
-  const [folderId, setFolderId] = useState<number | null>(null);
-  const folder = folders.find((g) => g.id === folderId) ?? folders[0];
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [pending, start] = useTransition();
-  // What "Read with AI" does with the screenshots: fill the form, read the variations, or both (remembered).
-  const [fillForm, setFillForm] = useState(true);
-  const [readVars, setReadVars] = useState(true);
-  const [filling, setFilling] = useState(false);
-  const [fillMsg, setFillMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    try {
-      const o = JSON.parse(localStorage.getItem("lf:read-opts") || "null");
-      if (o) { setFillForm(o.fill !== false); setReadVars(o.vars !== false); }
-    } catch {}
-  }, []);
-  const saveOpts = (fill: boolean, vars: boolean) => {
-    setFillForm(fill);
-    setReadVars(vars);
-    try { localStorage.setItem("lf:read-opts", JSON.stringify({ fill, vars })); } catch {}
-  };
-  const readAll = async () => {
-    if (!fillForm && !readVars) return setFillMsg({ ok: false, text: "Tick Fill the form, Read the variations, or both." });
-    const url = (document.querySelector("form.add-product input[name=source_url]") as HTMLInputElement | null)?.value.trim();
-    if (!shots.length && !roomPicks.length && !url) return setFillMsg({ ok: false, text: "Upload screenshots or pick them from Photo room first (or paste the supplier link above)." });
-    setFillMsg(null);
-    setMsg(null);
-    if (readVars) readWithAi();
-    if (fillForm) {
-      setFilling(true);
-      setFillMsg(await fillFormFromScreenshots(shots, roomPicks, readVars));
-      setFilling(false);
-    }
-  };
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkQty, setBulkQty] = useState("");
   const [bulkWeight, setBulkWeight] = useState("");
@@ -171,47 +132,38 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
     return () => window.removeEventListener("lf:apply-sku", h);
   });
 
-  function readWithAi(extra?: { files: File[]; rooms: string[] }) {
-    const form = document.querySelector("form") as HTMLFormElement | null;
-    const fd = new FormData();
-    const url = (form?.querySelector("input[name=source_url]") as HTMLInputElement | null)?.value ?? "";
-    fd.set("url", url);
-    fd.set("supplier_id", supplierId);
-    const page = (form?.querySelector("input[name=page_file]") as HTMLInputElement | null)?.files?.[0];
-    if (page) fd.set("page_file", page);
-    const files = extra ? [...shots, ...extra.files] : shots;
-    const rooms = extra ? [...roomPicks, ...extra.rooms] : roomPicks;
-    files.slice(0, 8).forEach((s) => fd.append("var_images", s));
-    rooms.slice(0, Math.max(0, 8 - files.length)).forEach((n) => fd.append("room_files", n));
-    if (!url && !page && !files.length && !rooms.length) return setMsg({ ok: false, text: "Paste the supplier link above or upload a screenshot of the page first." });
-    setMsg(null);
-    start(async () => {
-      const r = await readVariationsAction(fd);
-      if (!r.ok) return setMsg({ ok: false, text: r.error });
-      const ns = r.read.options.map((o) => o.name);
-      const words = clean(r.read.product_words);
-      // Suggested main SKU in short form: AY + Fleece-Cuffed-Joggers → AY-FLC-CUF-JOG.
-      const m = words ? (r.code ? shortSku(`${r.code}-${words}`) : shortSku(`X-${words}`).slice(2)) : "";
-      const b = r.code && m.toUpperCase().startsWith(r.code.toUpperCase() + "-") ? m.slice(r.code.length + 1) : m;
-      setBase(b);
-      setNames(ns);
-      const mm = boxes ? boxMainSku(boxes, ns) : m;
-      const lower = ns.map((n) => n.toLowerCase());
-      const t = lower.some((n) => /colou?r/.test(n)) ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "";
-      setType(t);
-      if (t === "other") setOtherName(ns[0]);
-      const list = r.read.variants.length
-        ? r.read.variants.map((v, k) => {
-            const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
-            return { key: `a${k}`, options: o, supplier_sku: v.supplier_sku ?? "", sku: "", cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : costPrice, costSet: v.price_gbp != null, price: sellPrice, qty: defaultQty, weight: weightG, touched: false, image: imgFor(o, r.colourImages ?? {}) };
-          })
-        : [];
-      setColourImgs(r.colourImages ?? {});
-      setRows(withSkus(list, ns, mm));
-      fillFields(ns, list);
-      const pics = Object.keys(r.colourImages ?? {}).length;
-      setMsg({ ok: true, text: `${pics ? `${pics} colour picture(s) found. ` : ""}Found ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}${r.warning ?? ""}Check them below.` });
-    });
+  // Box 2's "Read everything with AI" sends the variations it read here.
+  useEffect(() => {
+    const h = (e: Event) => applyRead((e as CustomEvent<VariationsRead>).detail);
+    window.addEventListener(VARIATIONS_READ, h);
+    return () => window.removeEventListener(VARIATIONS_READ, h);
+  });
+
+  function applyRead(r: VariationsRead) {
+    if (!r.read.options.length && !r.read.variants.length) return setMsg({ ok: true, text: "The AI found no colours or sizes. If it comes in options, type them below." });
+    const ns = r.read.options.map((o) => o.name);
+    const words = clean(r.read.product_words);
+    // Suggested main SKU in short form: AY + Fleece-Cuffed-Joggers → AY-FLC-CUF-JOG.
+    const m = words ? (r.code ? shortSku(`${r.code}-${words}`) : shortSku(`X-${words}`).slice(2)) : "";
+    const b = r.code && m.toUpperCase().startsWith(r.code.toUpperCase() + "-") ? m.slice(r.code.length + 1) : m;
+    setBase(b);
+    setNames(ns);
+    const mm = boxes ? boxMainSku(boxes, ns) : m;
+    const lower = ns.map((n) => n.toLowerCase());
+    const t = lower.some((n) => /colou?r/.test(n)) ? (lower.some((n) => n.includes("size")) ? "size_colour" : "colour") : lower.some((n) => n.includes("size")) ? "size" : ns.length ? "other" : "";
+    setType(t);
+    if (t === "other") setOtherName(ns[0]);
+    const list = r.read.variants.length
+      ? r.read.variants.map((v, k) => {
+          const o = Object.fromEntries(v.values.map((x) => [x.name, x.value]));
+          return { key: `a${k}`, options: o, supplier_sku: v.supplier_sku ?? "", sku: "", cost: v.price_gbp != null ? v.price_gbp.toFixed(2) : costPrice, costSet: v.price_gbp != null, price: sellPrice, qty: defaultQty, weight: weightG, touched: false, image: imgFor(o, r.colourImages ?? {}) };
+        })
+      : [];
+    setColourImgs(r.colourImages ?? {});
+    setRows(withSkus(list, ns, mm));
+    fillFields(ns, list);
+    const pics = Object.keys(r.colourImages ?? {}).length;
+    setMsg({ ok: true, text: `${pics ? `${pics} colour picture(s) found. ` : ""}Read by the AI in box 2: ${list.length} variation(s)${ns.length ? ` (${ns.join(", ")})` : ""}. ${r.read.notes ? r.read.notes + " " : ""}Check them below.` });
   }
 
   // A weight typed on one row goes to every colour of the same size.
@@ -235,56 +187,9 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
       <input type="hidden" name="var_base" value={main} />
       <input type="hidden" name="var_type" value={type} />
 
-      <div className="var-ai stack">
-        <strong>Let the AI read the screenshots</strong>
-        <span className="hint">Upload screenshots of the supplier&apos;s page, label, care label or size chart, or pick them from Photo room. The AI reads them (and the link above) once. Your product photos in box 1 are not read.</span>
-        <div className="row" style={{ gap: 16 }}>
-          <label className="check">
-            <input type="checkbox" checked={fillForm} onChange={(e) => saveOpts(e.target.checked, readVars)} />
-            <span><strong>Fill the form</strong><span className="hint">Price, cost, material, size, weight, origin, features, care, supplier and the supplier&apos;s SKU.</span></span>
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={readVars} onChange={(e) => saveOpts(fillForm, e.target.checked)} />
-            <span><strong>Read the variations</strong><span className="hint">Colours, sizes, and the supplier&apos;s SKU and price for each, into the table below.</span></span>
-          </label>
-        </div>
-        <div className="row">
-          <label className="button secondary" style={{ cursor: "pointer" }}>
-            Upload screenshots
-            <input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { setShots([...shots, ...(e.target.files ? [...e.target.files] : [])]); e.target.value = ""; }} />
-          </label>
-          {room.length > 0 && (
-            <button type="button" className="secondary" onClick={() => setRoomOpen(!roomOpen)}>{roomOpen ? "Close Photo room" : "From Photo room"}</button>
-          )}
-          {roomPicks.length > 0 && <span className="badge">{roomPicks.length} from Photo room <button type="button" className="linklike" onClick={() => setRoomPicks([])}>×</button></span>}
-          {shots.map((s, i) => (
-            <span key={i} className="badge">{s.name} <button type="button" className="linklike" onClick={() => setShots(shots.filter((_, k) => k !== i))}>×</button></span>
-          ))}
-          <button type="button" onClick={readAll} disabled={pending || filling || (!fillForm && !readVars)}>{pending || filling ? "Reading..." : "✦ Read with AI"}</button>
-        </div>
-        {roomOpen && folder && (
-          <div className="var-room stack">
-            <select value={folder.id} onChange={(e) => setFolderId(Number(e.target.value))} style={{ maxWidth: 360 }}>
-              {folders.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.photos.length})</option>)}
-            </select>
-            <div className="var-room-grid">
-              {folder.photos.map((p) => {
-                const on = roomPicks.includes(p.file);
-                return (
-                  <button type="button" key={p.id} className={`var-room-pic ${on ? "sel" : ""}`} onClick={() => setRoomPicks(on ? roomPicks.filter((x) => x !== p.file) : [...roomPicks, p.file])} title={on ? "Picked" : "Pick this screenshot"}>
-                    <img src={`/files/${p.file}`} alt="" loading="lazy" />
-                    {on && <span className="var-room-tick">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
-            <span className="hint">Tick the screenshots that show the colours, sizes, SKUs, prices, label or size chart, then press Read with AI.</span>
-          </div>
-        )}
-      </div>
-
+      <p className="hint" style={{ margin: 0 }}>Read everything with AI in box 2 fills this table from your screenshots and link. Or type them here.</p>
       <label>
-        Or type them: does it come in options?
+        Does it come in options?
         <select value={type} onChange={(e) => setType(e.target.value)}>
           {VARIATION_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
@@ -301,7 +206,6 @@ export function VariationBuilder({ code, supplierId, sellPrice, costPrice = "", 
         </div>
       )}
       {type && <div><button type="button" className="secondary" onClick={makeTable}>{rows.length ? "Make the table again" : "Make the table"}</button></div>}
-      {fillMsg && <p className={fillMsg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{fillMsg.text}</p>}
       {msg && <p className={msg.ok ? "ok" : "warn"} style={{ margin: 0 }}>{msg.text}</p>}
       {skuBox}
 
