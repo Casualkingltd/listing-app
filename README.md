@@ -4,7 +4,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 
 ## What works now
 
-- Logins for each person (the first login is created with `SETUP_CODE`).
+- Logins for each person (the first login is created with `SETUP_CODE`). If no admin can sign in, add `RESET_CODE` (20 or more random letters and numbers) to the hosting settings and use "Forgot your password?" on the sign-in page. Each code works once, and two-step login stays on.
 - Add a product from photos, a supplier link, a saved webpage and your notes. Claude writes a master product record plus listings for eBay, Amazon, Etsy, TikTok Shop and other marketplaces.
 - Edit each channel's listing with length checks, then approve it.
 - Suppliers with order email and daily cut-off time; each SKU links to a supplier.

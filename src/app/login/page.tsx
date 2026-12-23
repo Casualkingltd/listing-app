@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { userCount } from "@/lib/users";
 import { PASSWORD_RULE } from "@/lib/security";
 import { login, setup } from "./actions";
@@ -12,8 +13,8 @@ const ERRORS: Record<string, string> = {
   timeout: "That took too long. Please sign in again.",
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; msg?: string }> }) {
-  const { error, msg } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; msg?: string; reset?: string }> }) {
+  const { error, msg, reset } = await searchParams;
   const missing = ["SESSION_SECRET", ...(userCount() === 0 ? ["SETUP_CODE"] : [])].filter((k) => !process.env[k]?.trim());
   if (missing.length)
     return (
@@ -28,6 +29,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <p className="login-brand"><span className="logo">LF</span> ListFlow</p>
       <h1>{firstRun ? "Set up your login" : "Sign in"}</h1>
       {error && <p className="error">{ERRORS[error] ?? ERRORS["1"]}</p>}
+      {reset && <p className="ok">Your new password is saved. Sign in with it, then type the code from your authenticator app. You can now remove RESET_CODE from your hosting settings.</p>}
       {msg && <p className="error">{msg}</p>}
       {firstRun ? (
         <form action={setup} className="stack">
@@ -43,6 +45,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <label>Username<input name="username" autoComplete="username" autoFocus required /></label>
           <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
           <button type="submit">Continue</button>
+          <p className="hint"><Link href="/login/reset">Forgot your password?</Link></p>
         </form>
       )}
     </div>

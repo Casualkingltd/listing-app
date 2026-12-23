@@ -12,6 +12,8 @@ export const AUDIT_LABEL: Record<string, string> = {
   code_failed: "Wrong authenticator code",
   locked: "Login locked for 15 minutes",
   twostep_reset: "Two-step login reset",
+  password_reset: "Password reset with the reset code",
+  password_reset_refused: "Refused: password reset with a wrong code",
   person_added: "Person added",
   person_removed: "Person removed",
   password_changed: "Password changed",
