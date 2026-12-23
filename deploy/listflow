@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# ListFlow on your own server. Commands: setup, copy, switch, update, restart, status, logs
+set -euo pipefail
+ROOT=${LISTFLOW_ROOT:-/opt/listflow}
+REPO=${LISTFLOW_REPO:-https://github.com/casualkingltd/listing-app.git}
+APP=$ROOT/app; DATA=$ROOT/data; ENVF=$ROOT/listflow.env; CONF=$ROOT/listflow.conf
+umask 077
+say() { printf '\n%s\n' "$*"; }
+die() { printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "start the command with sudo."
+
+lock() { exec 9>"$ROOT/lock"; flock -w 1200 9 || die "another ListFlow command is still running."; }
+conf() { # shellcheck disable=SC1090
+  [ -f "$CONF" ] || die "run: sudo listflow setup"; . "$CONF"; }
+
+build() { say "Building ListFlow. This takes a few minutes..."; docker build -q -t listflow:new "$APP" >/dev/null || die "the build failed. The version already running was not touched."; }
+
+run_app() { # image, network, extra docker options...
+  local image=$1 net=$2; shift 2
+  docker rm -f listflow >/dev/null 2>&1 || true
+  docker run -d --name listflow --network "$net" --restart unless-stopped --env-file "$ENVF" "$@" \
+    -v "$DATA:/data" --log-opt max-size=20m --log-opt max-file=5 "$image" >/dev/null
+}
+healthy() { local i; for i in $(seq 60); do docker exec listflow node -e 'fetch("http://127.0.0.1:"+(process.env.PORT||3000)+"/login").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+# Until "switch", this server only shows the copy. It runs on a network with no way out to the internet, so it cannot
+# reach a marketplace, renew a login (which would sign the old server out), or send an email, whatever is pressed.
+start() { if [ -f "$ROOT/live" ]; then run_app "$1" listflow; else run_app "$1" listflow-closed -e DISABLE_SCHEDULER=1 -e LISTFLOW_LOOK_ONLY=1; fi; healthy; }
+
+start_new() { # swaps to the new build, and back if it does not start
+  docker image inspect listflow:live >/dev/null 2>&1 && docker tag listflow:live listflow:previous
+  docker tag listflow:new listflow:live
+  if start listflow:live; then docker image prune -f >/dev/null; return 0; fi
+  docker logs --tail 40 listflow >&2 || true
+  docker image inspect listflow:previous >/dev/null 2>&1 || die "ListFlow did not start."
+  docker tag listflow:previous listflow:live; start listflow:live || true
+  die "the new version did not start, so the version before it was put back."
+}
+
+start_web() {
+  mkdir -p "$ROOT/caddy"
+  printf '%s {\n\tencode gzip\n\treverse_proxy listflow:3000 {\n\t\theader_up X-Real-IP {remote_host}\n\t}\n}\n' "$DOMAIN" >"$ROOT/caddy/Caddyfile"
+  docker rm -f listflow-web >/dev/null 2>&1 || true
+  docker run -d --name listflow-web --network listflow --restart unless-stopped -p 80:80 -p 443:443 \
+    -v "$ROOT/caddy:/etc/caddy:ro" -v listflow-certs:/data --log-opt max-size=10m --log-opt max-file=3 caddy:2 >/dev/null
+  docker network connect listflow-closed listflow-web
+}
+
+fetch_data() {
+  say "Copying your data from $OLD. Photos can take a while..."
+  local next; next=$(mktemp -d "$ROOT/incoming.XXXXXX")
+  INCOMING=$next; trap 'rm -rf -- "${INCOMING:?}"' EXIT # a copy that was not used is not left lying around
+  # The code goes in through a file, so it does not show in the list of running programs.
+  curl -fsS --retry 3 -H @<(printf 'Authorization: Bearer %s\n' "$MOVE_TOKEN") "$OLD/move/export" -o "$next/all.tar" \
+    || die "could not copy the data. Check that MOVE_TOKEN on Railway is the same one you pasted here, and that Railway has finished deploying."
+  mkdir "$next/data"
+  tar -xf "$next/all.tar" -C "$next/data" --no-same-owner || die "the copy was cut short. Run the command again."
+  [ -s "$next/data/app.db" ] || die "the copy has no database in it. Run the command again."
+  docker run --rm --env-file "$ENVF" -v "$next/data:/data" listflow:live node deploy/check.mjs || die "the copy was not used."
+  docker rm -f listflow >/dev/null 2>&1 || true
+  # The copy that was here before is kept once, as data.before.
+  if [ -d "$DATA" ]; then
+    if [ -d "$ROOT/data.before" ]; then mv "$ROOT/data.before" "$next/older"; fi
+    mv "$DATA" "$ROOT/data.before"
+  fi
+  mv "$next/data" "$DATA"
+  rm -rf -- "${next:?}"
+}
+
+cmd_setup() {
+  [ ! -f "$ROOT/live" ] || die "this server is already live. Setup would replace its settings."
+  mkdir -p "$ROOT"; lock
+  local old domain token pasted
+  read -rp "Old ListFlow address (the up.railway.app one): " old </dev/tty
+  read -rp "New web address, e.g. app.yourshop.co.uk: " domain </dev/tty
+  old=${old#http*://}; old=${old%%/*}; domain=${domain#http*://}; domain=${domain%%/*}
+  [[ $old =~ ^[A-Za-z0-9.-]+$ && $domain =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || die "one of those addresses does not look right."
+  say "In Railway open listing-app, Variables, Raw Editor. Copy everything and paste it here. Then press Enter, and Ctrl+D."
+  pasted=$(cat </dev/tty)
+  token=$(printf '%s' "$pasted" | sed -nE 's/^[[:space:]]*"?MOVE_TOKEN"?[[:space:]]*[=:][[:space:]]*"?([^",[:space:]]+).*/\1/p' | head -1)
+  [ "${#token}" -ge 32 ] || die "MOVE_TOKEN is missing or shorter than 32 characters. Add it on Railway first."
+  [[ $token =~ ^[A-Za-z0-9_-]+$ ]] || die "MOVE_TOKEN may only have letters, numbers, - and _."
+  clear 2>/dev/null || true
+
+  say "Installing what ListFlow needs..."
+  export DEBIAN_FRONTEND=noninteractive
+  command -v docker >/dev/null || { apt-get update -q; apt-get install -yq docker.io docker-buildx; } >/dev/null
+  command -v git >/dev/null || apt-get install -yq git >/dev/null
+  if [ ! -f /swapfile ] && [ -z "${LISTFLOW_NO_SWAP:-}" ]; then
+    fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile && echo '/swapfile none swap sw 0 0' >>/etc/fstab
+  fi
+  [ -d "$APP/.git" ] || git clone -q "$REPO" "$APP"
+  printf '%s' "$pasted" | python3 "$APP/deploy/env.py" "https://$domain" >"$ENVF.new" || die "the settings were not saved."
+  mv "$ENVF.new" "$ENVF"
+  printf 'OLD=https://%s\nDOMAIN=%s\nMOVE_TOKEN=%s\n' "$old" "$domain" "$token" >"$CONF"
+  conf
+  install -m 755 "$APP/deploy/listflow" /usr/local/bin/listflow
+  docker network inspect listflow >/dev/null 2>&1 || docker network create listflow >/dev/null
+  docker network inspect listflow-closed >/dev/null 2>&1 || docker network create --internal listflow-closed >/dev/null
+  build; docker tag listflow:new listflow:live
+  fetch_data
+  start listflow:live || { docker logs --tail 40 listflow >&2; die "ListFlow did not start."; }
+  start_web
+  say "Done. Open https://$DOMAIN and check your orders, products and photos. This copy is for looking only: it cannot change anything or reach your shops. Railway is still the real one."
+}
+
+cmd_copy() { conf; [ ! -f "$ROOT/live" ] || die "this server is already live, so copying again would lose new orders."; lock; fetch_data; start listflow:live || die "ListFlow did not start."; say "Fresh copy is running."; }
+
+cmd_switch() {
+  conf; [ ! -f "$ROOT/live" ] || die "this server is already live."
+  curl -s -o /dev/null -D - "$OLD/login" | tr -d '\r' | grep -qi '^x-listflow: paused$' || die "the old ListFlow is not paused. On Railway set LISTFLOW_PAUSED to 1, wait for it to deploy, then run this again."
+  curl -fsS -o /dev/null --max-time 20 "https://$DOMAIN/healthz" || die "https://$DOMAIN does not open yet. Check the web address first."
+  lock; fetch_data
+  touch "$ROOT/live"
+  start listflow:live || { rm -f "$ROOT/live"; docker logs --tail 40 listflow >&2; die "ListFlow did not start here. To go back, remove LISTFLOW_PAUSED on Railway."; }
+  timers
+  say "ListFlow is live on https://$DOMAIN. Now on Railway add MOVED_TO = https://$DOMAIN and remove LISTFLOW_PAUSED and MOVE_TOKEN."
+}
+
+timers() { # picks up merged changes from GitHub, as Railway did
+  [ -d /run/systemd/system ] || return 0
+  printf '[Unit]\nDescription=ListFlow update\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/listflow update\n' >/etc/systemd/system/listflow-update.service
+  printf '[Unit]\nDescription=ListFlow update check\n[Timer]\nOnBootSec=3min\nOnUnitInactiveSec=2min\n[Install]\nWantedBy=timers.target\n' >/etc/systemd/system/listflow-update.timer
+  systemctl daemon-reload; systemctl enable -q --now listflow-update.timer
+}
+
+cmd_update() {
+  conf; lock
+  git -C "$APP" fetch -q origin main
+  local want; want=$(git -C "$APP" rev-parse origin/main)
+  [ "$want" != "$(cat "$ROOT/version" 2>/dev/null)" ] || return 0
+  # Written first, so a version that fails is tried once, not every two minutes.
+  echo "$want" >"$ROOT/version"
+  git -C "$APP" reset -q --hard "$want"
+  build; start_new
+  install -m 755 "$APP/deploy/listflow" /usr/local/bin/listflow.new && mv /usr/local/bin/listflow.new /usr/local/bin/listflow
+  say "ListFlow updated to ${want:0:7}."
+}
+
+case "${1:-}" in
+  setup) cmd_setup ;;
+  copy) cmd_copy ;;
+  switch) cmd_switch ;;
+  update) cmd_update ;;
+  restart) conf; lock; start listflow:live && say "Restarted." || die "ListFlow did not start." ;;
+  status) docker ps --filter name=listflow --format '{{.Names}}: {{.Status}}'; [ -f "$ROOT/live" ] && echo "This server is live." || echo "This server is a test copy."; df -h "$ROOT" | tail -1 ;;
+  logs) docker logs --tail 200 listflow ;;
+  *) echo "Use: sudo listflow setup | copy | switch | update | restart | status | logs"; exit 1 ;;
+esac

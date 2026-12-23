@@ -9,6 +9,7 @@ import { logout } from "./actions";
 import { currentUser } from "@/lib/users";
 import { Sidebar } from "@/components/Sidebar";
 import { BackBar } from "@/components/BackBar";
+import { lookOnly } from "@/lib/moveMode";
 import { orderGroups } from "@/lib/orderGroups";
 
 export const metadata = { title: "ListFlow" };
@@ -30,7 +31,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         )}
         <StaleAppWatcher />
         {user && <ImageZoom />}
-        <main>{user && <Suspense><BackBar /></Suspense>}{children}</main>
+        <main>{user && <Suspense><BackBar /></Suspense>}{lookOnly() && <p className="warn">Test copy: look only. Nothing can be saved here, and it is not connected to your shops.</p>}{children}</main>
       </body>
     </html>
   );

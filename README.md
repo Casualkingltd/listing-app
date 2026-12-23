@@ -49,6 +49,8 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 
 ## Running it
 
+Own server (Amazon Lightsail, London): see `deploy/README.md`.
+
 Hosting: Railway (railway.com). Create a project from this GitHub repository, add a volume mounted at `/data`, and set the variables in `.env.example`. Run a single instance: the daily jobs run inside the web server.
 
 On your own computer: Node 22, then `npm install`, `npm run build`, `npm start`.

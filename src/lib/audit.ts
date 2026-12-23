@@ -25,6 +25,8 @@ export const AUDIT_LABEL: Record<string, string> = {
   orders_export: "Downloaded all orders",
   erased: "Erased buyers' details",
   erase_setting: "Automatic erasing changed",
+  data_copied: "All data copied to another server",
+  data_copy_refused: "Refused: copy of all data with a wrong code",
   blocked: "Blocked: no access to buyers' details",
 };
 
