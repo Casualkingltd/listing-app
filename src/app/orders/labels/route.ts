@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest } from "next/server";
+import { goTo } from "@/lib/goTo";
 import { PDFDocument } from "pdf-lib";
 import { currentUser } from "@/lib/users";
 import { audit, orderList } from "@/lib/audit";
@@ -16,8 +17,8 @@ export const dynamic = "force-dynamic";
 
 // One PDF with the labels for the ticked orders: Evri labels saved here, plus Click & Drop labels.
 export async function GET(req: NextRequest) {
-  if (!(await currentUser())) return NextResponse.redirect(new URL("/login", req.url));
-  const back = (msg: string) => NextResponse.redirect(new URL(`/orders?msg=${encodeURIComponent(msg)}`, req.url));
+  if (!(await currentUser())) return goTo("/login");
+  const back = (msg: string) => goTo(`/orders?msg=${encodeURIComponent(msg)}`);
   const user = await buyerAccess("Labels");
   if (!user) return back(NO_ACCESS);
   const ids = (req.nextUrl.searchParams.get("ids") ?? "").split(",").map(Number).filter((n) => n > 0);

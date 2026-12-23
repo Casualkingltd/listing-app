@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ListFlow on your own server. Commands: setup, copy, switch, update, restart, status, logs
+# ListFlow on your own server. Commands: setup, copy, switch, back, update, restart, status, logs
 set -euo pipefail
 ROOT=${LISTFLOW_ROOT:-/opt/listflow}
 REPO=${LISTFLOW_REPO:-https://github.com/casualkingltd/listing-app.git}
@@ -111,9 +111,17 @@ cmd_switch() {
   curl -fsS -o /dev/null --max-time 20 "https://$DOMAIN/healthz" || die "https://$DOMAIN does not open yet. Check the web address first."
   lock; fetch_data
   touch "$ROOT/live"
-  start listflow:live || { rm -f "$ROOT/live"; docker logs --tail 40 listflow >&2; die "ListFlow did not start here. To go back, remove LISTFLOW_PAUSED on Railway."; }
+  start listflow:live || { rm -f "$ROOT/live"; docker logs --tail 40 listflow >&2; docker stop listflow >/dev/null; die "ListFlow did not start here. To go back, remove LISTFLOW_PAUSED on Railway."; }
   timers
   say "ListFlow is live on https://$DOMAIN. Now on Railway add MOVED_TO = https://$DOMAIN and remove LISTFLOW_PAUSED and MOVE_TOKEN."
+}
+
+cmd_back() { # stops this server so the old one can take over again
+  conf; [ -f "$ROOT/live" ] || die "this server is not live."
+  lock
+  if [ -d /run/systemd/system ]; then systemctl disable -q --now listflow-update.timer; fi
+  docker stop listflow >/dev/null; rm -f "$ROOT/live"
+  say "ListFlow is stopped here. Now on Railway remove LISTFLOW_PAUSED and MOVED_TO. Orders and changes made here since the switch stay here, in $DATA."
 }
 
 timers() { # picks up merged changes from GitHub, as Railway did
@@ -140,9 +148,10 @@ case "${1:-}" in
   setup) cmd_setup ;;
   copy) cmd_copy ;;
   switch) cmd_switch ;;
+  back) cmd_back ;;
   update) cmd_update ;;
   restart) conf; lock; start listflow:live && say "Restarted." || die "ListFlow did not start." ;;
   status) docker ps --filter name=listflow --format '{{.Names}}: {{.Status}}'; [ -f "$ROOT/live" ] && echo "This server is live." || echo "This server is a test copy."; df -h "$ROOT" | tail -1 ;;
   logs) docker logs --tail 200 listflow ;;
-  *) echo "Use: sudo listflow setup | copy | switch | update | restart | status | logs"; exit 1 ;;
+  *) echo "Use: sudo listflow setup | copy | switch | back | update | restart | status | logs"; exit 1 ;;
 esac
