@@ -3,7 +3,7 @@ import { db, type Account } from "@/lib/db";
 import { marketplaceLabel } from "@/lib/channels";
 import { getAccountSettings } from "@/lib/accountSettings";
 import { saveAccountSettingsAction } from "@/app/workflow-actions";
-import { amazonConnectAction, disconnectAction, syncNowAction } from "@/app/connector-actions";
+import { amazonConnectAction, disconnectAction, syncNowAction, temuConnectAction } from "@/app/connector-actions";
 import { appKeysReady, isConnectable, syncLog } from "@/lib/connectors";
 import { AMAZON_MARKETS, amazonConfigured, amazonOAuthReady } from "@/lib/connectors/amazon";
 import { AccountSettingsFields } from "@/components/AccountSettingsFields";
@@ -68,7 +68,7 @@ export default async function AccountSettingsPage({
               <span className="muted"> · {listed} product(s) listed through the app</span>
             </p>
             {a.sync_error && <p className="error">Last problem: {a.sync_error}</p>}
-            {a.channel !== "amazon" && (
+            {a.channel !== "amazon" && a.channel !== "temu" && (
               <div className="row">
                 <a className="button" href={`/connect/${a.channel}/start?account=${a.id}`}>{a.connected ? "Connect again" : `Connect to ${marketplaceLabel(a.channel)}`}</a>
                 <span className="hint">Sign in with the {marketplaceLabel(a.channel)} login for this account ({a.name}).</span>
@@ -106,6 +106,21 @@ export default async function AccountSettingsPage({
                 </details>
                 <div><SubmitButton pending="Checking...">{a.connected ? "Replace and test" : "Connect and test"}</SubmitButton></div>
               </form>
+              </details>
+            )}
+            {a.channel === "temu" && (
+              <details open={!a.connected}>
+                <summary className="hint" style={{ cursor: "pointer" }}>{a.connected ? "Enter a new access token or new app keys" : "Connect with your Temu app keys"}</summary>
+                <form action={temuConnectAction} className="stack" style={{ marginTop: 10 }}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <p className="hint">The App Key and App Secret are on Temu&apos;s partner site, on your app&apos;s page. The access token comes from Temu Seller Center when you authorise the app: tick every permission, then copy the token. All three are stored encrypted and never shown again.{a.connected ? " Leave a box empty to keep what is saved." : ""}</p>
+                  <div className="grid2">
+                    <label className={a.connected ? "" : "required"}>App Key<input name="app_key" autoComplete="off" required={!a.connected} /></label>
+                    <label className={a.connected ? "" : "required"}>App Secret<input name="app_secret" type="password" autoComplete="off" required={!a.connected} /></label>
+                    <label className={a.connected ? "" : "required"}>Access token<input name="access_token" type="password" autoComplete="off" required={!a.connected} /></label>
+                  </div>
+                  <div><SubmitButton pending="Checking...">{a.connected ? "Save and test" : "Connect and test"}</SubmitButton></div>
+                </form>
               </details>
             )}
             {!!a.connected && (

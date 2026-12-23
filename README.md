@@ -25,7 +25,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 
 - Buyers' names, addresses, phones and emails, and saved Evri labels, are encrypted (AES-256) with `ENCRYPTION_KEY`, or `SESSION_SECRET` if that is not set. Never change or lose that key.
 - Buyers' details can be hidden from a login (Settings → Users), old ones can be erased automatically (Settings → My data, off until you choose), and the activity log (Settings → Activity log, admins) keeps sign-ins and who opened, printed or downloaded buyers' details for 13 months.
-- Direct connections to eBay, Etsy and Amazon (UK): connect each account, publish a product to every ticked account at once, orders come into the one Orders screen every 5 minutes, stock is sent to every listing within a minute of any change, and tracking goes back automatically. Each needs its app keys in `.env.example`.
+- Direct connections to eBay, Etsy, Amazon (UK), TikTok Shop and Temu (UK local seller): connect each account, publish a product to every ticked account at once, orders come into the one Orders screen every 5 minutes, stock is sent to every listing within a minute of any change, and tracking goes back automatically. Each needs its app keys in `.env.example`; Temu's app key, secret and access token are typed on the account's own page instead, and Temu answers only the server addresses on the app's IP white list.
 - Royal Mail Click & Drop: send a shipping file's Royal Mail orders straight into Click & Drop, print labels there, and tracking comes back by itself.
 
 - Suppliers: short code for SKUs (new products get e.g. SW-Hoodie001), WhatsApp number, send by email / WhatsApp / their website, collection (default) or delivery.
@@ -45,7 +45,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 ## Phase 2
 
 - Accounting sync (Xero, QuickBooks).
-- Direct connections for TikTok Shop, OnBuy, Temu and other couriers' APIs.
+- Direct connections for OnBuy and other couriers' APIs.
 
 ## Running it
 

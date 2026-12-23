@@ -111,13 +111,14 @@ function basePrice(p: { id: number; sell_price: number | null; cost_price: numbe
   return withAccountSettings(p.sell_price, { ...getAccountSettings(a.id), ...over });
 }
 
+/** Temu starts left out: it sets the price buyers see itself, so matching that with the price it pays us would only lose money. */
 export function listAccountPrices(productId: number): AccountPrice[] {
   const p = db().prepare(`SELECT id, sell_price, cost_price, weight_g, package, ship_cost FROM products WHERE id = ?`).get(productId) as Parameters<typeof basePrice>[0] | undefined;
   if (!p) return [];
   const rows = db()
     .prepare(
       `SELECT a.id AS account_id, a.name, a.channel, a.connected, t.status,
-              COALESCE(r.enabled, 1) AS enabled, r.floor_price, r.ceiling_price, r.price, r.target, r.note, r.changed_at
+              COALESCE(r.enabled, a.channel != 'temu') AS enabled, r.floor_price, r.ceiling_price, r.price, r.target, r.note, r.changed_at
        FROM listing_targets t JOIN accounts a ON a.id = t.account_id
        LEFT JOIN price_rule_accounts r ON r.product_id = t.product_id AND r.account_id = t.account_id
        WHERE t.product_id = ? AND a.active = 1

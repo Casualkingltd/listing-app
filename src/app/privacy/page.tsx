@@ -1,6 +1,6 @@
 export const metadata = { title: "Privacy policy · ListFlow" };
 
-// Public page: marketplaces (eBay, Etsy, Amazon, TikTok) ask for a privacy policy URL when an app is set up.
+// Public page: marketplaces (eBay, Etsy, Amazon, TikTok, Temu) ask for a privacy policy URL when an app is set up.
 export default function Privacy() {
   return (
     <main style={{ maxWidth: 720, margin: "40px auto", padding: "0 20px", lineHeight: 1.6 }}>

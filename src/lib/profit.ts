@@ -21,6 +21,7 @@ export const FEE_DEFAULTS: Record<string, Fees & { note: string }> = {
   amazon: { fee_pct: 15, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "Amazon referral fee. Clothing is 5% up to £15, 10% £15–£20 and 15% above, so set what fits your prices. Add your monthly plan fee spread per order as a fixed fee if you like." },
   etsy: { fee_pct: 6.5, fee_fixed: 0.36, payment_pct: 4, ads_pct: 0, postage_charge: 0, note: "Etsy transaction fee 6.5% + payment processing 4% + 20p, plus the 16p listing fee." },
   tiktok: { fee_pct: 9, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "TikTok Shop UK commission. Add affiliate commission under advertising if you use creators." },
+  temu: { fee_pct: 0, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "The price here is what Temu pays you for the item (its \"base price\"), not what the buyer sees, so there is no commission to take off. Check your first payout and correct this if Temu takes anything." },
   other: { fee_pct: 0, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "Set this marketplace's fees." },
 };
 

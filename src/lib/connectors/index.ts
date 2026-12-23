@@ -20,16 +20,17 @@ import { ebayCheckValues, ebayConfigured, ebayFetchOrders, ebayFillOrderImages, 
 import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
 import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
+import { temuCheckNew, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys } from "../shippingAccounts";
 import { colourGallery, colourOf, parseColourPhotos, skuPhotosByColour } from "../colourPhotos";
 
-export const CONNECTABLE = ["ebay", "etsy", "amazon", "tiktok"] as const;
+export const CONNECTABLE = ["ebay", "etsy", "amazon", "tiktok", "temu"] as const;
 export type Connectable = (typeof CONNECTABLE)[number];
 export const isConnectable = (c: string): c is Connectable => (CONNECTABLE as readonly string[]).includes(c);
 
 export function appKeysReady(channel: string) {
-  return channel === "ebay" ? ebayConfigured() : channel === "etsy" ? etsyConfigured() : channel === "amazon" ? amazonConfigured() : channel === "tiktok" ? tiktokConfigured() : false;
+  return channel === "ebay" ? ebayConfigured() : channel === "etsy" ? etsyConfigured() : channel === "amazon" ? amazonConfigured() : channel === "tiktok" ? tiktokConfigured() : channel === "temu"; // Temu's keys are typed on each account's page
 }
 
 // ---------- Publishing ----------
@@ -90,7 +91,7 @@ async function buildInput(productId: number, accountId: number, check = false) {
   if (repriced != null) (applied.extra as Record<string, unknown>).Price = repriced;
   const base = appUrl();
   const kids = listVariants(p.id);
-  if (kids.length && a.channel === "etsy") throw new Error("This product has variations. Direct publishing of variations works for eBay, Amazon and TikTok now; for Etsy use Export for the moment.");
+  if (kids.length && a.channel === "etsy") throw new Error("This product has variations. Direct publishing of variations works for eBay, Amazon, TikTok and Temu now; for Etsy use Export for the moment.");
   const accSettings = getAccountSettings(a.id);
   // A listing keeps the SKU prefix it was first published with; new listings use the account's current one.
   const prefix = t?.status === "listed" && t.sku_prefix != null ? t.sku_prefix : accSettings.sku_prefix ?? "";
@@ -150,7 +151,7 @@ export async function publishTarget(productId: number, accountId: number): Promi
   // channel-ready versions are made here first and are then served straight from disk.
   await warmPhotos([...input.imageUrls, ...(input.variants ?? []).flatMap((v) => [...(v.imageUrls ?? []), ...(v.imageUrl ? [v.imageUrl] : [])])]);
   try {
-    const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : a.channel === "tiktok" ? await tiktokPublish(input) : await amazonPublish(input);
+    const r = a.channel === "ebay" ? await ebayPublish(input) : a.channel === "etsy" ? await etsyPublish(input) : a.channel === "tiktok" ? await tiktokPublish(input) : a.channel === "temu" ? await temuPublish(input) : await amazonPublish(input);
     db()
       .prepare(
         `INSERT INTO listing_targets (product_id, account_id, status, external_id, offer_id, error, published_at, pushed_qty) VALUES (?, ?, 'listed', ?, ?, NULL, datetime('now'), ?)
@@ -164,8 +165,9 @@ export async function publishTarget(productId: number, accountId: number): Promi
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     db()
-      .prepare(`INSERT INTO listing_targets (product_id, account_id, status, error) VALUES (?, ?, 'error', ?) ON CONFLICT(product_id, account_id) DO UPDATE SET status = 'error', error = excluded.error`)
-      .run(p.id, a.id, msg);
+      .prepare(`INSERT INTO listing_targets (product_id, account_id, status, error) VALUES (?, ?, 'error', ?) ON CONFLICT(product_id, account_id) DO UPDATE SET status = CASE WHEN status = 'listed' AND ? THEN status ELSE 'error' END, error = excluded.error`)
+      // Temu often refuses a change while it checks the last one: the listing is still live there, so its stock must keep going out.
+      .run(p.id, a.id, msg, a.channel === "temu" ? 1 : 0);
     log(a.id, "publish", `${p.sku}: ${msg}`, false);
     throw e;
   }
@@ -243,13 +245,13 @@ export function startPublishAll(productId: number) {
   db()
     .prepare(
       `UPDATE listing_targets SET queued = 1 WHERE product_id = ? AND (status IS NULL OR status != 'listed')
-       AND account_id IN (SELECT id FROM accounts WHERE channel IN ('ebay','etsy','amazon','tiktok') AND (connected = 0 OR active = 0))`,
+       AND account_id IN (SELECT id FROM accounts WHERE channel IN ('ebay','etsy','amazon','tiktok','temu') AND (connected = 0 OR active = 0))`,
     )
     .run(productId);
   const rows = (db()
     .prepare(
       `SELECT t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id
-       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon','tiktok')`,
+       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon','tiktok','temu')`,
     )
     .all(productId) as { account_id: number }[]).filter((r) => !running.has(`${productId}:${r.account_id}`));
   const mark = db().prepare(`UPDATE listing_targets SET publishing_at = datetime('now') WHERE product_id = ? AND account_id = ?`);
@@ -274,13 +276,13 @@ export async function publishAll(productId: number) {
   db()
     .prepare(
       `UPDATE listing_targets SET queued = 1 WHERE product_id = ? AND (status IS NULL OR status != 'listed')
-       AND account_id IN (SELECT id FROM accounts WHERE channel IN ('ebay','etsy','amazon','tiktok') AND (connected = 0 OR active = 0))`,
+       AND account_id IN (SELECT id FROM accounts WHERE channel IN ('ebay','etsy','amazon','tiktok','temu') AND (connected = 0 OR active = 0))`,
     )
     .run(productId);
   const rows = db()
     .prepare(
       `SELECT t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id
-       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon','tiktok')`,
+       WHERE t.product_id = ? AND a.connected = 1 AND a.active = 1 AND a.channel IN ('ebay','etsy','amazon','tiktok','temu')`,
     )
     .all(productId) as { account_id: number }[];
   const results: { accountId: number; ok: boolean; message: string }[] = [];
@@ -320,19 +322,23 @@ export async function pushStock(accountId: number) {
   const acc = getAccountSettings(accountId);
   const items = [
     ...singles.map((r) => ({ sku: accountSku(r.sku, r.sku_prefix), quantity: bufferedQty(listedQty(r), acc), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
-    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null }))),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" || a.channel === "temu" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null }))),
   ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
   else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);
   // FBA: Amazon holds the stock and counts it, so nothing is sent.
   else if (a.channel === "amazon" && !isFba(acc)) await amazonUpdateStock(accountId, items);
   else if (a.channel === "tiktok") await tiktokUpdateStock(accountId, items);
+  // Temu answers product by product: the ones it did not take are sent again next time, without holding up the rest.
+  const temu = a.channel === "temu" ? await temuUpdateStock(accountId, items) : null;
+  const took = (r: { external_id: string | null }) => !temu?.failed.has(r.external_id ?? "");
   const upd = db().prepare(`UPDATE listing_targets SET pushed_qty = ? WHERE product_id = ? AND account_id = ?`);
-  for (const r of singles) upd.run(listedQty(r), r.product_id, accountId);
+  for (const r of singles.filter(took)) upd.run(listedQty(r), r.product_id, accountId);
   const updSig = db().prepare(`UPDATE listing_targets SET pushed_sig = ? WHERE product_id = ? AND account_id = ?`);
-  for (const g of groups) updSig.run(g.sig, g.product_id, accountId);
-  const n = singles.length + groups.length;
-  log(accountId, "stock", `Updated stock for ${n} listing(s)`);
+  for (const g of groups.filter(took)) updSig.run(g.sig, g.product_id, accountId);
+  const n = singles.filter(took).length + groups.filter(took).length;
+  if (n) log(accountId, "stock", `Updated stock for ${n} listing(s)`);
+  if (temu?.problems.length) throw new Error(`Temu stock: ${temu.problems.slice(0, 5).join("; ")}${temu.problems.length > 5 ? ` and ${temu.problems.length - 5} more` : ""}`);
   return n;
 }
 
@@ -343,10 +349,12 @@ export async function pullOrders(accountId: number) {
   const since = a.last_order_time ? new Date(new Date(a.last_order_time).getTime() - 30 * 60_000) : new Date(Date.now() - 3 * 24 * 3600_000);
   const started = new Date().toISOString();
   let orders: NormalOrder[] = [];
+  let problems: string[] = [];
   if (a.channel === "ebay") orders = await ebayFetchOrders(accountId, since);
   else if (a.channel === "etsy") orders = await etsyFetchOrders(accountId, since);
   else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, since);
   else if (a.channel === "tiktok") orders = await tiktokFetchOrders(accountId, since);
+  else if (a.channel === "temu") ({ orders, problems } = await temuFetchOrders(accountId));
   let added = 0;
   const twice = new Map<number, number>();
   for (const o of orders) {
@@ -363,7 +371,10 @@ export async function pullOrders(accountId: number) {
   db().prepare(`UPDATE accounts SET last_order_time = ? WHERE id = ?`).run(started, accountId);
   // Photos for order lines (also older orders and file imports for this account), a few each run.
   if (a.channel === "ebay") await ebayFillOrderImages(accountId).catch(() => 0);
+  if (a.channel === "temu") await temuCheckNew(accountId).catch(() => {});
   if (added) log(accountId, "orders", `${added} new order(s)`);
+  // The good ones are in; these are tried again on the next sync.
+  if (problems.length) throw new Error(`${problems.length} order(s) not in yet. ${problems.slice(0, 3).join("; ")}`);
   return added;
 }
 
@@ -380,6 +391,7 @@ export async function pushTracking(accountId: number) {
       else if (a.channel === "etsy") await etsySendTracking(accountId, o);
       else if (a.channel === "amazon") await amazonSendTracking(accountId, o, lines);
       else if (a.channel === "tiktok") await tiktokSendTracking(accountId, o, lines);
+      else if (a.channel === "temu") await temuSendTracking(accountId, o, lines);
       db().prepare(`UPDATE orders SET tracking_sent = 1, tracking_error = NULL WHERE id = ?`).run(o.id);
       sent++;
     } catch (e) {
@@ -395,24 +407,34 @@ export async function pushTracking(accountId: number) {
 /** One full sync of every connected account: orders in, then stock out to all, then tracking. */
 export async function syncAll() {
   const accounts = db()
-    .prepare(`SELECT * FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon','tiktok')`)
+    .prepare(`SELECT * FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon','tiktok','temu')`)
     .all() as Account[];
   // Orders first from every account, so a sale on one account lowers stock on all the others in the same run.
+  const failed = new Set<number>();
   for (const a of accounts) {
     try {
       await pullOrders(a.id);
     } catch (e) {
+      failed.add(a.id);
       log(a.id, "orders", e instanceof Error ? e.message : String(e), false);
     }
   }
   for (const a of accounts) {
     try {
       await pushStock(a.id);
-      await pushTracking(a.id);
-      db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(a.id);
     } catch (e) {
+      failed.add(a.id);
       log(a.id, "stock", e instanceof Error ? e.message : String(e), false);
     }
+    // Tracking still goes out when a stock update was refused.
+    try {
+      await pushTracking(a.id);
+    } catch (e) {
+      failed.add(a.id);
+      log(a.id, "tracking", e instanceof Error ? e.message : String(e), false);
+    }
+    // A problem stays on the account until a whole sync goes through.
+    if (!failed.has(a.id)) db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(a.id);
   }
   if (clickDropConfigured()) {
     try {
@@ -531,7 +553,7 @@ export async function clickDropFetchTracking() {
 /** Stock only: cheap when nothing changed, so it runs every minute. */
 export async function pushStockAll() {
   const accounts = db()
-    .prepare(`SELECT id FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon','tiktok')`)
+    .prepare(`SELECT id FROM accounts WHERE connected = 1 AND active = 1 AND channel IN ('ebay','etsy','amazon','tiktok','temu')`)
     .all() as { id: number }[];
   for (const a of accounts) {
     try {
