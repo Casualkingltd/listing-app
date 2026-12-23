@@ -2,6 +2,7 @@ import { orderNo } from "@/lib/orderNo";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
+import { readBuyer } from "@/lib/secrets";
 import { itemsFor } from "@/lib/shipping";
 import { listCouriers } from "@/lib/couriers";
 import { marketplaceLabel } from "@/lib/channels";
@@ -21,6 +22,7 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
     | Record<string, string | number | null>
     | undefined;
   if (!o) notFound();
+  readBuyer(o);
   const items = itemsFor([Number(id)]);
   const lines = db().prepare(`SELECT id FROM order_items WHERE order_id = ? ORDER BY id`).all(Number(id)) as { id: number }[];
   const couriers = listCouriers(true);

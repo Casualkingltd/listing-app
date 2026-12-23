@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { PDFDocument } from "pdf-lib";
 import { currentUser } from "@/lib/users";
 import { db } from "@/lib/db";
+import { decryptBytes } from "@/lib/secrets";
 import { clickDropKey, clickDropLabels } from "@/lib/connectors/clickdrop";
 import { LABEL_DIR } from "@/lib/connectors/evri";
 import { listflowLabels } from "@/lib/labelPdf";
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
   // Orders with no courier label (shipping-file couriers): ListFlow's own 6 x 4 label.
   const own = rows.filter((r) => !r.clickdrop_id && !(r.label_file && fs.existsSync(path.join(LABEL_DIR, path.basename(r.label_file))))).map((r) => r.id);
   if (!files.length && !cdRows.length && !own.length) return back("These orders have no labels yet. Use Generate labels first.");
-  const pdfs: Uint8Array[] = files.map((f) => new Uint8Array(fs.readFileSync(f)));
+  const pdfs: Uint8Array[] = files.map((f) => new Uint8Array(decryptBytes(fs.readFileSync(f))));
   const mine = await listflowLabels(ids.filter((i) => own.includes(i)));
   if (mine) pdfs.push(mine);
   try {

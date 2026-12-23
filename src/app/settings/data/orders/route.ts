@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const rows = db()
     .prepare(
-      `SELECT o.order_ref, o.order_date, COALESCE(a.name, o.channel_label) AS account, o.status, o.buyer_name, o.postcode, o.country,
+      `SELECT o.order_ref, o.order_date, COALESCE(a.name, o.channel_label) AS account, o.status, dec(o.buyer_name) AS buyer_name, dec(o.postcode) AS postcode, o.country,
               o.shipping_service, o.carrier, o.tracking_number, o.shipped_at, o.total, i.sku, i.title, i.qty, i.price
        FROM orders o LEFT JOIN accounts a ON a.id = o.account_id LEFT JOIN order_items i ON i.order_id = o.id
        ORDER BY o.order_date DESC, o.id DESC`,

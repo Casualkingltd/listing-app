@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
         .prepare(
           `UPDATE orders SET buyer_name = 'Erased', address1 = NULL, address2 = NULL, address3 = NULL, phone = NULL, email = NULL
            WHERE status IN ('shipped','cancelled','deleted') AND account_id IN (SELECT id FROM accounts WHERE channel = 'ebay')
-             AND (email = ? OR buyer_name = ?)`,
+             AND (dec(email) = ? OR dec(buyer_name) = ?)`,
         )
         .run(user, user);
     }
