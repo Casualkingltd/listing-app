@@ -55,9 +55,12 @@ export function allShortfalls(upTo?: string | null) {
   return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id, upTo) }));
 }
 
-/** Creates a PO for the current shortfall. Returns the PO id, or null if nothing is needed. */
-export function createPurchaseOrder(supplierId: number, upTo?: string | null): number | null {
-  const lines = shortfall(supplierId, upTo);
+/** Creates a PO for the current shortfall. Returns the PO id, or null if nothing is needed.
+ *  With done (product id -> units shown on the screen), the PO is saved as already ordered: nothing is sent,
+ *  and units sold since the page was opened are left for the next order. */
+export function createPurchaseOrder(supplierId: number, upTo?: string | null, done?: Map<number, number>): number | null {
+  let lines = shortfall(supplierId, upTo);
+  if (done) lines = lines.map((l) => ({ ...l, need: Math.min(l.need, done.get(l.product_id) ?? 0) })).filter((l) => l.need > 0);
   if (!lines.length) return null;
   const d = db();
   const { date } = ukNow();
@@ -69,6 +72,7 @@ export function createPurchaseOrder(supplierId: number, upTo?: string | null): n
     const sup = d.prepare(`SELECT fulfilment FROM suppliers WHERE id = ?`).get(supplierId) as { fulfilment: string | null } | undefined;
     const ful = sup?.fulfilment === "delivery" ? "delivery" : "collection";
     id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number, fulfilment) VALUES (?, ?, ?)`).run(supplierId, poNumber, ful).lastInsertRowid);
+    if (done) markPO(id, "done");
     const ins = d.prepare(
       `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
@@ -100,6 +104,10 @@ export type PO = {
   whatsapp_sent_at: string | null;
   paid_at: string | null;
   collected_at: string | null;
+  /** "Done": sent or already ordered, so it no longer waits to be sent. */
+  done_at: string | null;
+  /** Last time its items or quantities were changed. */
+  edited_at: string | null;
 };
 export type POLine = {
   id: number;
@@ -144,7 +152,7 @@ export function listPOs(limit = 100): (PO & { line_count: number; units: number 
          (SELECT COUNT(*) FROM po_lines WHERE po_id = po.id) AS line_count,
          (SELECT COALESCE(SUM(qty), 0) FROM po_lines WHERE po_id = po.id) AS units
        FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
-       ORDER BY po.created_at DESC, po.id DESC LIMIT ?`,
+       WHERE po.status != 'deleted' ORDER BY po.created_at DESC, po.id DESC LIMIT ?`,
     )
     .all(limit) as (PO & { line_count: number; units: number })[];
 }
@@ -242,6 +250,7 @@ ${s.vat_number ? `<p>Our VAT number: ${esc(s.vat_number)}</p>` : ""}`;
       ],
     });
     db().prepare(`UPDATE purchase_orders SET email_status = 'sent', email_error = NULL, sent_at = datetime('now') WHERE id = ?`).run(id);
+    doneOnceSent(id);
   } catch (e) {
     db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run(e instanceof Error ? e.message : String(e), id);
     throw e;
@@ -307,6 +316,68 @@ export function cancelPO(id: number) {
   db().prepare(`UPDATE purchase_orders SET status = 'cancelled' WHERE id = ? AND status = 'open'`).run(id);
 }
 
+/** A PO is done by itself once it has gone to the supplier. A website order also has to be paid first. */
+function doneOnceSent(id: number) {
+  db()
+    .prepare(
+      `UPDATE purchase_orders SET done_at = datetime('now') WHERE id = ? AND done_at IS NULL
+         AND (paid_at IS NOT NULL OR supplier_id NOT IN (SELECT id FROM suppliers WHERE send_via = 'webstore'))`,
+    )
+    .run(id);
+}
+
+/** Hides a PO. It is kept as "deleted" so its number is never used again and it can be brought back.
+ *  Anything not received goes back on the To order list; goods already booked in stay in stock. */
+export function deletePO(id: number) {
+  db().prepare(`UPDATE purchase_orders SET deleted_from = status, status = 'deleted' WHERE id = ? AND status != 'deleted'`).run(id);
+}
+
+export function restorePO(id: number) {
+  db().prepare(`UPDATE purchase_orders SET status = COALESCE(deleted_from, 'open'), deleted_from = NULL WHERE id = ? AND status = 'deleted'`).run(id);
+}
+
+/** This supplier's items that are not on the PO yet. */
+export function addableItems(po: PO & { lines: POLine[] }): { id: number; sku: string; title: string | null }[] {
+  return db()
+    .prepare(
+      `SELECT p.id, p.sku, p.title FROM products p WHERE p.supplier_id = ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)
+         AND p.id NOT IN (SELECT product_id FROM po_lines WHERE po_id = ? AND product_id IS NOT NULL) ORDER BY p.sku`,
+    )
+    .all(po.supplier_id, po.id) as { id: number; sku: string; title: string | null }[];
+}
+
+/** Changes quantities on an open PO (0 takes the item off, never below what has arrived) and can add one item.
+ *  Returns what is wrong, or null when saved. */
+export function editPO(id: number, qty: Record<number, number>, add?: { sku: string; qty: number } | null): string | null {
+  const po = getPO(id);
+  if (!po || po.status !== "open") return "Only an open purchase order can be edited.";
+  const d = db();
+  const item = add ? addableItems(po).find((x) => x.sku.toLowerCase() === add.sku.toLowerCase()) : undefined;
+  if (add && po.lines.some((l) => l.sku.toLowerCase() === add.sku.toLowerCase())) return `${add.sku} is already on this order. Change its quantity instead.`;
+  if (add && !item) return `${add.sku} is not one of ${po.supplier_name}'s items.`;
+  const wanted = po.lines.map((l) => ({ l, q: Math.max(l.received_qty, qty[l.id] ?? l.qty) }));
+  if (!item && wanted.every((w) => w.q === 0)) return "That would leave the order empty. Use Delete instead.";
+  if (!item && wanted.every((w) => w.q === w.l.qty)) return null;
+  // A saved message that is just a filled-in template can hold the old total, so it is written again when next sent.
+  const contact = (d.prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null }).contact_name;
+  const plain = !!po.message && listTemplates().some((t) => renderTemplate(t.body, po, contact).trim() === po.message!.replace(/\r\n/g, "\n").trim());
+  d.transaction(() => {
+    for (const { l, q } of wanted) {
+      if (q === 0) d.prepare(`DELETE FROM po_lines WHERE id = ?`).run(l.id);
+      else if (q !== l.qty) d.prepare(`UPDATE po_lines SET qty = ? WHERE id = ?`).run(q, l.id);
+    }
+    if (item)
+      d.prepare(
+        `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost)
+         SELECT ?, id, sku, supplier_sku, title, stock_location, ?, cost_price FROM products WHERE id = ?`,
+      ).run(id, Math.max(1, add!.qty), item.id);
+    d.prepare(`UPDATE purchase_orders SET edited_at = datetime('now')${plain ? ", message = NULL" : ""} WHERE id = ?`).run(id);
+    const left = (d.prepare(`SELECT COALESCE(SUM(qty - received_qty), 0) n FROM po_lines WHERE po_id = ?`).get(id) as { n: number }).n;
+    if (left <= 0) d.prepare(`UPDATE purchase_orders SET status = 'received', received_at = datetime('now') WHERE id = ?`).run(id);
+  })();
+  return null;
+}
+
 export const sendsByEmail = (via: string | null | undefined) => !via || via === "email" || via === "both";
 
 /** International number for wa.me links: UK 07... becomes 447... */
@@ -342,19 +413,24 @@ export function waLink(number: string | null | undefined, text: string) {
 /** Open POs sorted into the three piles shown on the Purchase orders page. */
 export function poQueues() {
   const open = listPOs(500).filter((p) => p.status === "open");
+  const waiting = open.filter((p) => !p.done_at);
   return {
-    toSend: open.filter((p) => p.send_via !== "webstore" && p.email_status !== "sent" && !p.whatsapp_sent_at),
-    toPay: open.filter((p) => p.send_via === "webstore" && !p.paid_at),
-    paidToNotify: open.filter((p) => p.send_via === "webstore" && p.paid_at && !p.whatsapp_sent_at),
-    toCollect: open.filter((p) => p.fulfilment !== "delivery" && (p.email_status === "sent" || p.whatsapp_sent_at || p.paid_at)),
+    toSend: waiting.filter((p) => p.send_via !== "webstore"),
+    toPay: waiting.filter((p) => p.send_via === "webstore" && !p.paid_at),
+    paidToNotify: waiting.filter((p) => p.send_via === "webstore" && p.paid_at),
+    toCollect: open.filter((p) => p.fulfilment !== "delivery" && (p.email_status === "sent" || p.whatsapp_sent_at || p.paid_at || p.done_at)),
   };
 }
 
-export function markPO(id: number, what: "whatsapp" | "paid" | "unpaid" | "fulfilment", value?: string) {
+export function markPO(id: number, what: "whatsapp" | "paid" | "unpaid" | "done" | "undone" | "fulfilment", value?: string) {
   const d = db();
   if (what === "whatsapp") d.prepare(`UPDATE purchase_orders SET whatsapp_sent_at = datetime('now') WHERE id = ?`).run(id);
+  if (what === "whatsapp") doneOnceSent(id);
   if (what === "paid") d.prepare(`UPDATE purchase_orders SET paid_at = datetime('now') WHERE id = ?`).run(id);
-  if (what === "unpaid") d.prepare(`UPDATE purchase_orders SET paid_at = NULL WHERE id = ?`).run(id);
+  if (what === "paid" && getPO(id)?.whatsapp_sent_at) doneOnceSent(id);
+  if (what === "unpaid") d.prepare(`UPDATE purchase_orders SET paid_at = NULL, done_at = NULL WHERE id = ?`).run(id);
+  if (what === "done") d.prepare(`UPDATE purchase_orders SET done_at = datetime('now') WHERE id = ?`).run(id);
+  if (what === "undone") d.prepare(`UPDATE purchase_orders SET done_at = NULL WHERE id = ?`).run(id);
   if (what === "fulfilment") d.prepare(`UPDATE purchase_orders SET fulfilment = ? WHERE id = ?`).run(value === "delivery" ? "delivery" : "collection", id);
 }
 

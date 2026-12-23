@@ -27,6 +27,8 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Royal Mail Click & Drop: send a shipping file's Royal Mail orders straight into Click & Drop, print labels there, and tracking comes back by itself.
 
 - Suppliers: short code for SKUs (new products get e.g. SW-Hoodie001), WhatsApp number, send by email / WhatsApp / their website, collection (default) or delivery.
+- Purchase orders, Done: press Done till now (or up to a chosen date and time) when you have already ordered what is listed; nothing is sent, it is saved as an open PO to book in, and later orders start a new list. A PO is done by itself once it is emailed or sent on WhatsApp (website orders: once paid too); Done on a waiting PO takes it off Ready to send.
+- Purchase orders, Edit and Delete: change quantities, take items off or add one on an open PO, with a reminder to resend if it had been sent. Delete hides the PO (Undo brings it back) and puts anything not received back on the To order list.
 - Purchase orders: Ready to send bar with WhatsApp and email buttons, website orders to pay with the order list, "paid online, notify when ready" WhatsApp message, and a printable collection run per supplier. VAT number on POs and packing slips.
 - Orders can be deleted (stock goes back if not shipped).
 - AI prompts: saved category prompts (all channels) and per-channel prompts with default settings and required details; chosen from dropdowns on Add product and remembered. Add your own channels.

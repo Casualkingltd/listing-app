@@ -1,19 +1,21 @@
 import { BasketButtons } from "../BasketButtons";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, waNumber, whatsappText } from "@/lib/purchasing";
+import { addableItems, getPO, getTemplate, listTemplates, renderTemplate, supplierTemplate, waLink, waNumber, whatsappText } from "@/lib/purchasing";
 import { OpenAndMark } from "@/components/OpenAndMark";
 import { db } from "@/lib/db";
-import { cancelPOAction, emailPOAction, markPOAction, receivePOAction, sendBothPOAction } from "@/app/workflow-actions";
+import { cancelPOAction, deletePOAction, editPOAction, emailPOAction, markPOAction, receivePOAction, restorePOAction, sendBothPOAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
-export default async function POPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tpl?: string }> }) {
+export default async function POPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tpl?: string; edit?: string; msg?: string }> }) {
   const po = getPO(Number((await params).id));
   if (!po) notFound();
-  const { tpl } = await searchParams;
+  const { tpl, edit, msg } = await searchParams;
   const open = po.status === "open";
+  const lastSent = [po.whatsapp_sent_at, po.email_status === "sent" ? po.sent_at : null].filter((x): x is string => !!x).sort().pop();
+  const changedSinceSent = open && !!lastSent && !!po.edited_at && po.edited_at >= lastSent;
   const templates = listTemplates();
   const chosen = getTemplate(Number(tpl)) ?? supplierTemplate(po.supplier_id);
   const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null } | undefined)?.contact_name;
@@ -26,8 +28,16 @@ export default async function POPage({ params, searchParams }: { params: Promise
         <div className="row">
           <a className="button secondary" href={`/purchasing/${po.id}/csv`}>Download CSV</a>
           <Link className="button secondary" href={`/print?type=po&po=${po.id}`}>Print</Link>
+          {open && <Link className="button secondary" href={`/purchasing/${po.id}?edit=1#edit`}>Edit</Link>}
+          {po.status === "deleted" ? (
+            <form action={restorePOAction}><input type="hidden" name="id" value={po.id} /><button>Bring back</button></form>
+          ) : (
+            <form action={deletePOAction}><input type="hidden" name="id" value={po.id} /><button className="secondary">Delete</button></form>
+          )}
         </div>
       </div>
+      {msg && <p className="warn">{msg}</p>}
+      {changedSinceSent && <p className="warn">This order was changed after it was sent. Send it again so the supplier has the new quantities.</p>}
       <p>
         Supplier: <Link href={`/suppliers/${po.supplier_id}`}>{po.supplier_name}</Link> ({po.supplier_email || "no email"}) · Created {po.created_at.slice(0, 16)} · Status: <strong>{po.status}</strong>
       </p>
@@ -64,6 +74,12 @@ export default async function POPage({ params, searchParams }: { params: Promise
               </form>
             </>
           )}
+          <form action={markPOAction}>
+            <input type="hidden" name="id" value={po.id} />
+            <input type="hidden" name="what" value={po.done_at ? "undone" : "done"} />
+            <button className="secondary">{po.done_at ? "Not done yet" : "Done, already ordered"}</button>
+          </form>
+          {po.done_at && <span className="muted">Done {po.done_at.slice(0, 16)}</span>}
           {po.whatsapp_sent_at && <span className="muted">WhatsApp sent {po.whatsapp_sent_at.slice(0, 16)}</span>}
           {po.paid_at && <span className="muted">Paid {po.paid_at.slice(0, 16)}</span>}
         </div>
@@ -88,6 +104,33 @@ export default async function POPage({ params, searchParams }: { params: Promise
             )}
           </div>
           <span className="hint">Send by WhatsApp and email opens WhatsApp with the order typed in (press send there) and emails the order with a photo next to each item. If the supplier has only a WhatsApp number or only an email address, it sends by that one.</span>
+        </form>
+      )}
+      {open && edit && (
+        <form action={editPOAction} className="card stack" id="edit">
+          <h3 style={{ margin: 0 }}>Edit this order</h3>
+          <input type="hidden" name="id" value={po.id} />
+          <table>
+            <thead><tr><th>SKU</th><th>Title</th><th>Received</th><th>Quantity</th></tr></thead>
+            <tbody>
+              {po.lines.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.sku}</td><td>{l.title}</td><td>{l.received_qty || ""}</td>
+                  <td><input name={`qty_${l.id}`} type="number" min={l.received_qty} defaultValue={l.qty} aria-label={`Quantity of ${l.sku}`} style={{ width: 90 }} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row">
+            <label>Add an item (SKU)<input name="add_sku" list="po-add" autoComplete="off" /></label>
+            <label>Quantity<input name="add_qty" type="number" min={1} defaultValue={1} style={{ width: 90 }} /></label>
+            <datalist id="po-add">{addableItems(po).map((x) => <option key={x.id} value={x.sku}>{x.title ?? ""}</option>)}</datalist>
+          </div>
+          <div className="row">
+            <SubmitButton pending="Saving...">Save changes</SubmitButton>
+            <Link className="button secondary" href={`/purchasing/${po.id}`}>Close</Link>
+          </div>
+          <span className="hint">Set a quantity to 0 to take the item off. If customers still need units you take off, they go back under To order now for the next order.</span>
         </form>
       )}
       <form action={receivePOAction} className="card stack">

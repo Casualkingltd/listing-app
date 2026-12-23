@@ -71,13 +71,15 @@ export function Queues() {
                           <SubmitButton className="secondary" pending="Sending...">Email</SubmitButton>
                         </form>
                       )}
+                      <Mark id={p.id} what="done">Done</Mark>
+                      <Link className="button secondary" href={`/purchasing/${p.id}?edit=1#edit`}>Edit</Link>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          <p className="hint">Send on WhatsApp opens WhatsApp with the order typed in. Press send there; the order is marked as sent here. WhatsApp and email does both at once: WhatsApp gets the text, and the email shows a photo next to each item. With only a number or only an email address, it sends by that one.</p>
+          <p className="hint">Send on WhatsApp opens WhatsApp with the order typed in. Press send there; the order is marked as sent here. WhatsApp and email does both at once: WhatsApp gets the text, and the email shows a photo next to each item. With only a number or only an email address, it sends by that one. An order is done by itself once it is sent. The Done button is for one you have already ordered another way: it leaves this list and nothing is sent.</p>
         </div>
       )}
 
@@ -99,6 +101,7 @@ export function Queues() {
                       <BasketButtons po={po} />
                       <CopyButton text={list}>Copy list</CopyButton>
                       <Mark id={p.id} what="paid">Mark as paid</Mark>
+                      <Mark id={p.id} what="done">Done</Mark>
                     </td>
                   </tr>
                 );
@@ -129,6 +132,7 @@ export function Queues() {
                         <OpenAndMark className="whatsapp" href={waLink(p.supplier_whatsapp || p.supplier_phone, text)}>Send on WhatsApp</OpenAndMark>
                       </form>
                       <Mark id={p.id} what="unpaid">Not paid yet</Mark>
+                      <Mark id={p.id} what="done">Done</Mark>
                     </td>
                   </tr>
                 );
