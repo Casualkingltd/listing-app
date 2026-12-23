@@ -680,7 +680,10 @@ export async function saveAccount(f: FormData) {
 
 export async function deleteAccount(f: FormData) {
   await requireUser();
-  db().prepare(`DELETE FROM accounts WHERE id = ?`).run(Number(f.get("id")));
+  const id = Number(f.get("id"));
+  // Its orders stay, and still have to count as Temu's when buyers' details are erased.
+  db().prepare(`UPDATE orders SET channel_label = 'Temu' WHERE account_id IN (SELECT id FROM accounts WHERE id = ? AND channel = 'temu')`).run(id);
+  db().prepare(`DELETE FROM accounts WHERE id = ?`).run(id);
   redirect("/accounts");
 }
 

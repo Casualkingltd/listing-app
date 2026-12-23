@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
+import { eraseBuyers } from "@/lib/buyerData";
 import { ebayKeys } from "@/lib/ebayKeys";
 
 export const dynamic = "force-dynamic";
@@ -28,13 +29,10 @@ export async function POST(req: NextRequest) {
     // ListFlow keeps buyers' names and addresses on orders. A closed eBay account's details are
     // erased from orders that are finished (dispatched or cancelled); open orders are still needed to post.
     if (user) {
-      db()
-        .prepare(
-          `UPDATE orders SET buyer_name = 'Erased', address1 = NULL, address2 = NULL, address3 = NULL, phone = NULL, email = NULL
-           WHERE status IN ('shipped','cancelled','deleted') AND account_id IN (SELECT id FROM accounts WHERE channel = 'ebay')
-             AND (dec(email) = ? OR dec(buyer_name) = ?)`,
-        )
-        .run(user, user);
+      const theirs = db()
+        .prepare(`SELECT id FROM orders WHERE account_id IN (SELECT id FROM accounts WHERE channel = 'ebay') AND (dec(email) = ? OR dec(buyer_name) = ?)`)
+        .all(user, user) as { id: number }[];
+      eraseBuyers({ ids: theirs.map((o) => o.id) });
     }
   } catch {}
   return new NextResponse(null, { status: 204 });

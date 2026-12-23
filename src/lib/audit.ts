@@ -25,6 +25,8 @@ export const AUDIT_LABEL: Record<string, string> = {
   notes: "Opened despatch notes",
   courier_file: "Downloaded a courier file",
   orders_export: "Downloaded all orders",
+  buyer_search: "Looked up one buyer's orders",
+  buyer_export: "Downloaded one buyer's details",
   erased: "Erased buyers' details",
   erase_setting: "Automatic erasing changed",
   data_copied: "All data copied to another server",

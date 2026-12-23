@@ -27,6 +27,8 @@ export const SETTING_KEYS = [
   "auto_ebay_banner", // "0" off, "main" (default) or "second": the eBay banner photo
   "ebay_banners", // banner words for the eBay photo, one per line
   "erase_months", // erase buyers' details from finished orders older than this many months (empty = off)
+  "temu_erase_days", // the same for Temu orders, this many days after despatch (Temu wants them gone within 30; empty = off)
+  "privacy_email", // contact address shown on the public privacy page
   "vary_titles", // "0" to give every account the same title (default on: each account gets a slightly different one)
   // Product defaults: filled in on every new product on Add product (each can still be changed there).
   // Country of origin uses customs_origin, so it is typed once for listings and customs.

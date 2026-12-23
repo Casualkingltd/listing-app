@@ -3,7 +3,7 @@
 import { TABLE_KEYS } from "@/lib/accountSettings";
 import { courierInfo, deleteShippingAccount, forgetShippingCreds, getShippingAccount, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
 import { evriTest } from "@/lib/connectors/evri";
-import { idFromOrderNo } from "@/lib/orderNo";
+import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -215,6 +215,7 @@ export async function saveSettingsAction(f: FormData) {
   await requireUser();
   // Each settings page saves only its own boxes; tick boxes only when the page shows them.
   for (const k of SETTING_KEYS) {
+    if (k === "erase_months" || k === "temu_erase_days" || k === "privacy_email") continue; // admins only, on My data
     if (k === "po_auto_send" || k === "shipping_auto" || k === "vary_titles" || k === "stock_auto" || k === "stock_alert_email") {
       if (f.has(`has_${k}`)) setSetting(k, f.get(k) === "on" ? "1" : "0");
     } else {
@@ -571,8 +572,27 @@ export async function saveEraseMonthsAction(f: FormData) {
   const m = Math.floor(Number(f.get("erase_months")));
   const v = m >= 1 && m <= 120 ? String(m) : "";
   setSetting("erase_months", v);
-  await audit("erase_setting", user, v ? `On, after ${v} months` : "Off");
+  const d = Math.floor(Number(f.get("temu_erase_days")));
+  const t = d >= 1 && d <= 30 ? String(d) : "";
+  setSetting("temu_erase_days", t);
+  await audit("erase_setting", user, `${v ? `On, after ${v} months` : "Off"}. Temu: ${t ? `on, ${t} days after despatch` : "off"}`);
   redirect("/settings/data?auto=1");
+}
+
+/** One buyer asked for their details to be erased: the ticked orders. */
+export async function eraseBuyerOrdersAction(f: FormData) {
+  const user = await requireAdmin();
+  const ids = f.getAll("ids").map(Number).filter(Boolean);
+  const n = eraseBuyers({ ids });
+  await audit("erased", user, `One buyer's request, ${n} order${n === 1 ? "" : "s"}: ${ids.map(orderNo).join(", ")}`);
+  redirect(`/settings/data?erased=${n}${n < ids.length ? `&open=${ids.length - n}` : ""}`);
+}
+
+/** The contact address on the public privacy page. */
+export async function savePrivacyEmailAction(f: FormData) {
+  await requireAdmin();
+  setSetting("privacy_email", String(f.get("privacy_email") ?? "").trim());
+  redirect("/settings/data?privacy=1#privacy");
 }
 
 /** Cut-off time and when-to-send for every supplier, from the Purchase orders page. */
