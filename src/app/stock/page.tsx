@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
 import { getSettings } from "@/lib/settings";
-import { defaultQty, listedQty, openAlerts, soldInDays, speedLevel } from "@/lib/stockControl";
+import { defaultQty, inHand, listedQty, openAlerts, soldInDays, speedLevel } from "@/lib/stockControl";
 import { StockModeFields } from "@/components/StockModeFields";
 import { dismissAlertAction, saveStockRowAction } from "@/app/workflow-actions";
 
@@ -82,8 +82,9 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       <p className="muted" style={{ marginTop: 0 }}>
         Each SKU has its own setting. <strong>I have stock</strong>: channels show your exact count, going down as it sells.{" "}
         <strong>Pick up from supplier</strong>: channels never show less than the minimum ({defaultQty(s)} unless you change it){auto ? ", more when it sells fast," : ""} and
-        every sale goes on the supplier&apos;s next purchase order. <strong>Supplier out of stock</strong>: tick it and channels show the number you choose
+        every piece sold goes on the supplier&apos;s next purchase order (To order). <strong>Supplier out of stock</strong>: tick it and channels show the number you choose
         (0 or a few you still have), it counts down as it sells, and nothing is ordered.{" "}
+        Click a shortened product name to read all of it.{" "}
         <Link href="/settings/misc#stock-control">Stock control settings</Link>
       </p>
 
@@ -110,7 +111,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
           <thead>
             <tr>
               <th>SKU</th><th>Product</th><th>Supplier</th><th>In hand</th><th>On channels</th><th>Sold 7 days</th><th>On order</th><th>To order</th>
-              <th>Stock setting</th><th>Supplier out of stock</th><th>Row, count or adjust</th><th></th>
+              <th>Stock setting</th><th>Supplier out of stock</th><th>Row, count or adjust</th><th className="save-col"></th>
             </tr>
           </thead>
           <tbody>
@@ -121,29 +122,31 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
               return (
                 <tr key={r.id} className={r.supplier_oos ? "muted-row" : ""}>
                   <td style={{ whiteSpace: "nowrap" }}><Link href={`/products/${r.parent_id ?? r.id}`}>{r.sku}</Link></td>
-                  <td>{name(r)}</td>
-                  <td>{r.supplier_name}</td>
-                  <td className={r.stock_qty < 0 ? "error" : ""}><strong>{r.stock_qty}</strong></td>
+                  <td><div className="one-line" tabIndex={0} title={name(r)}>{name(r)}</div></td>
+                  <td><div className="one-line sup" tabIndex={0} title={r.supplier_name ?? undefined}>{r.supplier_name}</div></td>
+                  <td className={r.stock_qty < 0 ? "error" : ""}><strong>{inHand(r)}</strong></td>
                   <td>
                     <strong>{listedQty(r)}</strong>
                     {r.supplier_oos ? <span className="badge error" style={{ marginLeft: 4 }}>paused</span> : null}
                   </td>
-                  <td>{sold || ""}{fast(r) && <span className="badge listed" style={{ marginLeft: 4 }}>fast</span>}</td>
+                  <td>{sold}{fast(r) && <span className="badge listed" style={{ marginLeft: 4 }}>fast</span>}</td>
                   <td>{r.on_order || ""}</td>
                   <td>{toOrder(r) ? <strong>{toOrder(r)}</strong> : ""}</td>
                   <td>
+                    <div className="stock-line">
                     <StockModeFields key={`${level(r)}-${r.keep_min}-${r.stock_qty}`} form={f} pickup={level(r) > 0} count={r.stock_qty} min={r.keep_min || level(r)} level={level(r)} defaultMin={defaultQty(s) || 10} />
                     <input form={f} type="hidden" name="has_fixed" value="1" />
                     {auto && level(r) > 0 && (
-                      <label className="hint" style={{ display: "block", fontWeight: 400 }} title={suggest != null ? `Sales speed suggests ${suggest}` : undefined}>
+                      <label className="hint" style={{ fontWeight: 400 }} title={suggest != null ? `Sales speed suggests ${suggest}` : undefined}>
                         <input form={f} type="checkbox" name="keep_fixed" defaultChecked={!!r.keep_fixed} style={{ width: "auto" }} /> do not raise
                       </label>
                     )}
                     {!(auto && level(r) > 0) && r.keep_fixed ? <input form={f} type="hidden" name="keep_fixed" value="on" /> : null}
+                    </div>
                   </td>
                   <td>
                     <input form={f} type="hidden" name="has_oos" value="1" />
-                    <label className="row" style={{ flexDirection: "row", fontWeight: 400, gap: 4 }}>
+                    <label className="row" style={{ flexDirection: "row", flexWrap: "nowrap", whiteSpace: "nowrap", fontWeight: 400, gap: 4 }}>
                       <input form={f} type="checkbox" name="supplier_oos" defaultChecked={!!r.supplier_oos} style={{ width: "auto" }} title="Supplier out of stock" />
                       out, show <input form={f} name="show_qty" inputMode="numeric" defaultValue={r.manual_qty ?? 0} style={{ width: 50 }} />
                     </label>
@@ -158,7 +161,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                       <input form={f} name="qty" inputMode="numeric" placeholder="e.g. 5 or -2" style={{ width: 90 }} />
                     </div>
                   </td>
-                  <td>
+                  <td className="save-col">
                     <form id={f} action={saveStockRowAction}>
                       <input type="hidden" name="id" value={r.id} />
                       <input type="hidden" name="back" value={here} />

@@ -613,6 +613,18 @@ div[data-field="accounts"][data-missing] { outline: 1px solid #f97066; outline-o
 /* Stock page: one table for every SKU */
 .stock-table td { vertical-align: middle; }
 .stock-table tr.muted-row td { background: #fafafa; }
+.stock-table { overflow: visible; }
+.stock-table th { white-space: nowrap; }
+.stock-line label { flex-direction: row; align-items: center; gap: 4px; }
+.stock-table th, .stock-table td { padding-left: 8px; padding-right: 8px; }
+/* One line per SKU: long names are cut short, a click shows all of it. */
+.one-line { width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.one-line.sup { width: 110px; }
+.one-line:focus { white-space: normal; outline: none; }
+.stock-line, .stock-mode { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+/* Save stays in view when the table is wider than the screen. */
+.stock-table .save-col { position: sticky; right: 0; background: #fff; box-shadow: -1px 0 0 var(--line); }
+.stock-table th.save-col { background: #f9fafb; }
 .stock-control-row { align-items: center; margin-top: 8px; }
 
 /* Main image drop box on the Photos tab */

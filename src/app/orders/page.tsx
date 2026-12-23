@@ -1,3 +1,4 @@
+import { inHand } from "@/lib/stockControl";
 import { listShippingAccounts } from "@/lib/shippingAccounts";
 import Link from "next/link";
 import { RefreshButton } from "./RefreshButton";
@@ -157,15 +158,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const info = new Map<number, { stock: number; options: Record<string, string>; parent: number }>();
   if (pids.length) {
     const rows = db()
-      .prepare(`SELECT p.id, p.images, p.stock_qty, p.variant, p.parent_id, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id IN (${pids.map(() => "?").join(",")})`)
-      .all(...pids) as { id: number; images: string | null; parent_images: string | null; stock_qty: number; variant: string | null; parent_id: number | null }[];
+      .prepare(`SELECT p.id, p.images, p.stock_qty, p.keep_qty, p.supplier_oos, p.manual_qty, p.variant, p.parent_id, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id IN (${pids.map(() => "?").join(",")})`)
+      .all(...pids) as { id: number; images: string | null; parent_images: string | null; stock_qty: number; keep_qty: number | null; supplier_oos: number; manual_qty: number | null; variant: string | null; parent_id: number | null }[];
     for (const r of rows) {
       let options: Record<string, string> = {};
       try {
         const v = r.variant ? JSON.parse(r.variant) : null;
         if (v && typeof v === "object") options = (v.options ?? v) as Record<string, string>;
       } catch {}
-      info.set(r.id, { stock: r.stock_qty, options: Object.fromEntries(Object.entries(options).filter(([, x]) => typeof x === "string")), parent: r.parent_id ?? r.id });
+      info.set(r.id, { stock: inHand(r), options: Object.fromEntries(Object.entries(options).filter(([, x]) => typeof x === "string")), parent: r.parent_id ?? r.id });
       const first = (JSON.parse(r.images || "[]") as string[])[0] ?? (JSON.parse(r.parent_images || "[]") as string[])[0];
       if (first) photo.set(r.id, `/files/${encodeURIComponent(first)}`);
     }
@@ -176,8 +177,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const loose = new Map<string, { id: number; image: string | null; stock: number; options: Record<string, string>; parent: number }>();
   if (items.some((i) => !i.product_id && i.sku)) {
     const all = db()
-      .prepare(`SELECT p.id, p.sku, p.images, p.stock_qty, p.variant, p.parent_id, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id`)
-      .all() as { id: number; sku: string; images: string | null; parent_images: string | null; stock_qty: number; variant: string | null; parent_id: number | null }[];
+      .prepare(`SELECT p.id, p.sku, p.images, p.stock_qty, p.keep_qty, p.supplier_oos, p.manual_qty, p.variant, p.parent_id, pp.images AS parent_images FROM products p LEFT JOIN products pp ON pp.id = p.parent_id`)
+      .all() as { id: number; sku: string; images: string | null; parent_images: string | null; stock_qty: number; keep_qty: number | null; supplier_oos: number; manual_qty: number | null; variant: string | null; parent_id: number | null }[];
     const byNorm = new Map(all.filter((p) => p.sku).map((p) => [norm(p.sku), p]));
     for (const i of items) {
       if (i.product_id || !i.sku || loose.has(i.sku)) continue;
@@ -187,7 +188,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       const first = (JSON.parse(p.images || "[]") as string[])[0] ?? (JSON.parse(p.parent_images || "[]") as string[])[0];
       let options: Record<string, string> = {};
       try { options = p.variant ? JSON.parse(p.variant) : {}; } catch {}
-      loose.set(i.sku, { id: p.id, image: first ? `/files/${encodeURIComponent(first)}` : null, stock: p.stock_qty, options, parent: p.parent_id ?? p.id });
+      loose.set(i.sku, { id: p.id, image: first ? `/files/${encodeURIComponent(first)}` : null, stock: inHand(p), options, parent: p.parent_id ?? p.id });
     }
   }
   const byOrder = new Map<number, typeof items>();

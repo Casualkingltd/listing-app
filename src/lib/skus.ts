@@ -1,3 +1,4 @@
+import { inHand, type StockFields } from "./stockControl";
 import { db } from "./db";
 import { linkUnmatchedItems } from "./orders";
 import { fitSku, SKU_MAX, variantSku } from "./skuParts";
@@ -139,7 +140,7 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
     // Two passes so swapping SKUs between rows does not clash on the unique index.
     for (const r of keep) d.prepare(`UPDATE products SET sku = ? WHERE id = ?`).run(`__tmp_${r.id}_${Date.now()}`, r.id);
     for (const r of keep) {
-      const cur = d.prepare(`SELECT stock_qty, sell_price FROM products WHERE id = ?`).get(r.id) as { stock_qty: number; sell_price: number | null };
+      const cur = d.prepare(`SELECT stock_qty, keep_qty, supplier_oos, manual_qty, sell_price FROM products WHERE id = ?`).get(r.id) as StockFields & { sell_price: number | null };
       const newPrice = r.price.trim() ? Math.round(Number(r.price.replace(/[£,]/g, "")) * 100) / 100 : null;
       if (newPrice != null && newPrice !== cur.sell_price) pricesChanged = true;
       d.prepare(`UPDATE products SET sku = ?, ean = ?, image = ?, sell_price = COALESCE(?, sell_price), updated_at = datetime('now') WHERE id = ?`).run(
@@ -158,7 +159,8 @@ export function saveSkuTable(productId: number, rows: SkuRow[], deleteIds: numbe
           r.row?.trim() || null,
           r.id,
         );
-      if (r.qty.trim() && Number(r.qty) !== cur.stock_qty) moveStock(r.id, Number(r.qty) - cur.stock_qty, "stock count", null, userId);
+      // Compared with the number the table shows, so saving it unchanged keeps the pieces still to buy.
+      if (r.qty.trim() && Number(r.qty) !== inHand(cur)) moveStock(r.id, Number(r.qty) - cur.stock_qty, "stock count", null, userId);
     }
     if (approve) d.prepare(`UPDATE products SET sku_ok = 1 WHERE id = ?`).run(productId);
     // With variations, the main product's price is the lowest variation price: profit per account and

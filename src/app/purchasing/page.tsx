@@ -104,12 +104,12 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 </div>
               </div>
               <table style={{ marginTop: 8 }}>
-                <thead><tr><th>SKU</th><th>Supplier code</th><th>Title</th><th>Row</th><th>In hand</th><th>On order</th><th>To order</th></tr></thead>
+                <thead><tr><th>SKU</th><th>Supplier code</th><th>Title</th><th>Row</th><th>In hand</th><th>Sold</th><th>On order</th><th>To order</th></tr></thead>
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.product_id}>
                       <td>{l.sku}</td><td>{l.supplier_sku}</td><td>{l.title}</td><td>{l.stock_location}</td>
-                      <td className="error">{l.stock_qty}</td><td>{l.on_order || ""}</td><td><strong>{l.need}</strong></td>
+                      <td>{Math.max(l.level, l.stock_qty)}</td><td>{l.level - l.stock_qty}</td><td>{l.on_order || ""}</td><td><strong>{l.need}</strong></td>
                     </tr>
                   ))}
                 </tbody>

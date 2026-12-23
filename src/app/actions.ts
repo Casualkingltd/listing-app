@@ -537,7 +537,7 @@ export async function updateProduct(f: FormData) {
     db().prepare(`UPDATE order_items SET unit_cost = ? WHERE unit_cost IS NULL AND (product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ? AND cost_price IS NULL))`).run(num(f, "cost_price"), id, id);
   const newQty = num(f, "stock_qty");
   const cur = (db().prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(id) as { stock_qty: number }).stock_qty;
-  if (newQty !== null && Math.round(newQty) !== cur) moveStock(id, Math.round(newQty) - cur, "stock count", null, user.id);
+  if (newQty !== null && String(f.get("stock_qty")).trim() !== f.get("stock_was") && Math.round(newQty) !== cur) moveStock(id, Math.round(newQty) - cur, "stock count", null, user.id);
   linkUnmatchedItems(id, sku);
   revalidatePath(`/products/${id}`);
   revalidatePath("/");

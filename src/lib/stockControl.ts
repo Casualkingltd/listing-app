@@ -24,6 +24,12 @@ export function listedQty(p: StockFields): number {
   return Math.max(0, p.stock_qty);
 }
 
+/** The "In hand" number on screen. A SKU picked up from the supplier shows what channels show, so never less than its
+ *  minimum: stock_qty itself drops below the level only to count the pieces sold and still to buy. */
+export function inHand(p: StockFields): number {
+  return p.keep_qty != null && p.keep_qty > 0 ? listedQty(p) : p.stock_qty;
+}
+
 /** Quantity for new listings (Settings → Product defaults), 10 unless changed. */
 export function defaultQty(s = getSettings()): number {
   const n = parseInt(s.pd_quantity, 10);
