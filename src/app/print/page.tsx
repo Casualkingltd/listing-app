@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 import { itemsFor, listOrders } from "@/lib/shipping";
 import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
 import { getSettings } from "@/lib/settings";
+import { audit, orderList } from "@/lib/audit";
+import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
 import { PrintButton } from "./PrintButton";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +61,8 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
   const type = sp.type ?? "picklist";
   const group = (sp.group && sp.group in GROUPS ? sp.group : "row") as Group;
   const s = getSettings();
+  const packer = type === "packing" ? await buyerAccess("Despatch notes") : null;
+  if (type === "packing" && !packer) return <p className="warn">{NO_ACCESS}</p>;
   let title = "";
   let body: React.ReactNode = null;
 
@@ -70,6 +74,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       : batch ? listOrders({ batch }) : listOrders({ status: "new" });
     const live = orders.filter((o) => o.status !== "cancelled" && o.status !== "deleted");
     const items = itemsFor(live.map((o) => o.id));
+    if (packer) await audit("notes", packer, orderList(live.map((o) => orderNo(o.id))));
     if (type === "packing" && live.length)
       db().prepare(`UPDATE orders SET note_printed_at = datetime('now') WHERE id IN (${live.map(() => "?").join(",")})`).run(...live.map((o) => o.id));
     if (type === "picklist") {

@@ -3,6 +3,9 @@ import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { PDFDocument } from "pdf-lib";
 import { currentUser } from "@/lib/users";
+import { audit, orderList } from "@/lib/audit";
+import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
+import { orderNo } from "@/lib/orderNo";
 import { db } from "@/lib/db";
 import { decryptBytes } from "@/lib/secrets";
 import { clickDropKey, clickDropLabels } from "@/lib/connectors/clickdrop";
@@ -15,6 +18,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   if (!(await currentUser())) return NextResponse.redirect(new URL("/login", req.url));
   const back = (msg: string) => NextResponse.redirect(new URL(`/orders?msg=${encodeURIComponent(msg)}`, req.url));
+  const user = await buyerAccess("Labels");
+  if (!user) return back(NO_ACCESS);
   const ids = (req.nextUrl.searchParams.get("ids") ?? "").split(",").map(Number).filter((n) => n > 0);
   const rows = ids.length
     ? (db().prepare(`SELECT id, clickdrop_id, shipping_account_id, label_file FROM orders WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { id: number; clickdrop_id: string | null; shipping_account_id: number | null; label_file: string | null }[])
@@ -45,6 +50,7 @@ export async function GET(req: NextRequest) {
     out = await all.save();
   }
   const printed = [...files.length ? rows.filter((r) => r.label_file).map((r) => r.id) : [], ...cdRows.map((r) => r.id), ...own];
+  await audit("labels", user, orderList(printed.map(orderNo)));
   if (printed.length) db().prepare(`UPDATE orders SET label_printed_at = datetime('now') WHERE id IN (${printed.map(() => "?").join(",")})`).run(...printed);
   return new Response(new Uint8Array(out), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="labels.pdf"` } });
 }

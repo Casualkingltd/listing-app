@@ -7,7 +7,9 @@ import { idFromOrderNo } from "@/lib/orderNo";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/users";
+import { requireAdmin, requireUser } from "@/lib/users";
+import { audit } from "@/lib/audit";
+import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
 import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
 import { assignCouriers } from "@/lib/shipping";
@@ -555,18 +557,22 @@ export async function shippingAccountOpAction(f: FormData) {
 
 /** Removes buyers' names, addresses, phones and emails from orders despatched or cancelled before the cut-off. */
 export async function eraseCustomerDataAction(f: FormData) {
-  await requireUser();
-  const months = Math.max(1, Number(f.get("months")) || 24);
+  const user = await requireAdmin();
+  const months = Math.max(1, Math.floor(Number(f.get("months"))) || 24);
   const ref = String(f.get("order") || "").trim();
-  const wipe = `buyer_name = 'Erased', address1 = NULL, address2 = NULL, address3 = NULL, city = NULL, county = NULL, postcode = NULL, phone = NULL, email = NULL`;
-  let n = 0;
-  if (ref) {
-    const own = idFromOrderNo(ref);
-    n = db().prepare(`UPDATE orders SET ${wipe} WHERE (id = ? OR order_ref = ?) AND status IN ('shipped','cancelled')`).run(own ?? -1, ref).changes;
-  } else {
-    n = db().prepare(`UPDATE orders SET ${wipe} WHERE status IN ('shipped','cancelled') AND order_date < datetime('now', ?) AND buyer_name IS NOT 'Erased'`).run(`-${months} months`).changes;
-  }
+  const n = eraseBuyers(ref ? { id: idFromOrderNo(ref) ?? -1, ref } : { months });
+  await audit("erased", user, ref ? (n ? "One order" : "One order: nothing to erase") : `${n} order${n === 1 ? "" : "s"} older than ${months} months`);
   redirect(`/settings/data?erased=${n}`);
+}
+
+/** Switches the daily automatic erasing on (after so many months) or off. */
+export async function saveEraseMonthsAction(f: FormData) {
+  const user = await requireAdmin();
+  const m = Math.floor(Number(f.get("erase_months")));
+  const v = m >= 1 && m <= 120 ? String(m) : "";
+  setSetting("erase_months", v);
+  await audit("erase_setting", user, v ? `On, after ${v} months` : "Off");
+  redirect("/settings/data?auto=1");
 }
 
 /** Cut-off time and when-to-send for every supplier, from the Purchase orders page. */

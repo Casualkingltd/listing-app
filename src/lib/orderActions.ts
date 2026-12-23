@@ -122,23 +122,27 @@ export type OrderEdit = {
   items: { id?: number; sku: string; title: string; qty: number; price: number | null }[];
 };
 
-/** Saves address and package contents. Stock follows the item changes while the order is still to ship. */
-export function updateOrder(id: number, e: OrderEdit, userId?: number) {
+/** Saves address (only for people who can see it) and package contents. Stock follows the item changes while the order is still to ship. */
+export function updateOrder(id: number, e: OrderEdit, userId?: number, withBuyer = true) {
   const d = db();
   const o = d.prepare(`SELECT status, order_ref FROM orders WHERE id = ?`).get(id) as { status: string; order_ref: string } | undefined;
   if (!o) throw new Error("Order not found");
   const live = o.status === "new" || o.status === "labelling";
   const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
   d.transaction(() => {
+    if (withBuyer)
+      d.prepare(
+        `UPDATE orders SET buyer_name = enc(?), address1 = enc(?), address2 = enc(?), address3 = enc(?), city = enc(?), county = enc(?), postcode = enc(?), country = ?, phone = enc(?), email = enc(?) WHERE id = ?`,
+      ).run(
+        e.buyer_name || null, e.address1 || null, e.address2 || null, e.address3 || null, e.city || null, e.county || null, e.postcode.toUpperCase() || null,
+        e.country || "GB", e.phone || null, e.email || null, id,
+      );
     d.prepare(
-      `UPDATE orders SET buyer_name = enc(?), address1 = enc(?), address2 = enc(?), address3 = enc(?), city = enc(?), county = enc(?), postcode = enc(?), country = ?, phone = enc(?), email = enc(?), total = ?,
+      `UPDATE orders SET total = ?,
          courier_id = CASE WHEN ? THEN ? ELSE courier_id END,
          carrier = CASE WHEN ? AND ? IS NOT NULL THEN (SELECT name FROM couriers WHERE id = ?) ELSE carrier END
        WHERE id = ?`,
-    ).run(
-      e.buyer_name || null, e.address1 || null, e.address2 || null, e.address3 || null, e.city || null, e.county || null, e.postcode.toUpperCase() || null,
-      e.country || "GB", e.phone || null, e.email || null, e.total, live ? 1 : 0, e.courier_id, live ? 1 : 0, e.courier_id, e.courier_id, id,
-    );
+    ).run(e.total, live ? 1 : 0, e.courier_id, live ? 1 : 0, e.courier_id, e.courier_id, id);
     const old = d.prepare(`SELECT id, product_id, qty FROM order_items WHERE order_id = ?`).all(id) as { id: number; product_id: number | null; qty: number }[];
     const keep = new Set(e.items.filter((i) => i.id).map((i) => i.id!));
     // Removed lines: stock back.

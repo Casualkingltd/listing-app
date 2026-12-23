@@ -18,6 +18,7 @@ import { ensureTitleVariants } from "@/lib/titleVariants";
 import { getProduct, saveGeneration } from "@/lib/products";
 import { isChannel } from "@/lib/channels";
 import { COOKIE } from "@/lib/auth";
+import { audit } from "@/lib/audit";
 import { checkPassword, hashPassword, requireAdmin, requireUser } from "@/lib/users";
 import { MARKETPLACES } from "@/lib/channels";
 import { passwordProblem, resetTotp, secUser, setPassword } from "@/lib/security";
@@ -684,7 +685,7 @@ export async function deleteAccount(f: FormData) {
 }
 
 export async function addUser(f: FormData) {
-  await requireAdmin();
+  const me = await requireAdmin();
   const name = str(f, "name");
   const username = str(f, "username");
   const password = String(f.get("password") || "");
@@ -693,8 +694,9 @@ export async function addUser(f: FormData) {
   if (problem) redirect(`/people?msg=${encodeURIComponent(problem)}`);
   if (db().prepare(`SELECT 1 FROM users WHERE username = ?`).get(username)) redirect("/people?error=taken");
   // A password set by someone else must be changed by its owner at first login.
-  db().prepare(`INSERT INTO users (name, username, password_hash, is_admin, password_changed_at, must_change_password) VALUES (?, ?, ?, ?, datetime('now'), 1)`)
-    .run(name, username, hashPassword(password), f.get("is_admin") === "on" ? 1 : 0);
+  db().prepare(`INSERT INTO users (name, username, password_hash, is_admin, see_buyers, password_changed_at, must_change_password) VALUES (?, ?, ?, ?, ?, datetime('now'), 1)`)
+    .run(name, username, hashPassword(password), f.get("is_admin") === "on" ? 1 : 0, f.get("see_buyers") === "on" ? 1 : 0);
+  await audit("person_added", me, `${username}${f.get("is_admin") === "on" ? ", admin" : f.get("see_buyers") === "on" ? ", can see buyers' details" : ""}`);
   redirect("/people?ok=1");
 }
 
@@ -707,6 +709,7 @@ export async function changePassword(f: FormData) {
   const problem = passwordProblem(password, target?.username);
   if (problem) redirect(`/people?msg=${encodeURIComponent(problem)}`);
   setPassword(id, hashPassword(password));
+  await audit("password_changed", me, id === me.id ? "" : `For ${target?.username ?? id}`);
   // Reset by an admin: the person picks their own at next login.
   if (id !== me.id) db().prepare(`UPDATE users SET must_change_password = 1 WHERE id = ?`).run(id);
   redirect("/people?ok=1");
@@ -723,6 +726,7 @@ export async function changeOwnPassword(f: FormData) {
   if (problem) back(problem);
   if (checkPassword(password, u.password_hash)) back("Choose a password you have not used before.");
   setPassword(me.id, hashPassword(password));
+  await audit("password_changed", me);
   redirect("/?pw=1");
 }
 
@@ -731,6 +735,17 @@ export async function resetTwoStepAction(f: FormData) {
   const id = Number(f.get("id"));
   if (id === me.id) redirect("/people");
   resetTotp(id);
+  await audit("twostep_reset", me, `For ${secUser(id)?.username ?? id}`);
+  redirect("/people?ok=1");
+}
+
+/** Lets a person see buyers' details, or stops them. Admins always can. */
+export async function setSeeBuyersAction(f: FormData) {
+  const me = await requireAdmin();
+  const id = Number(f.get("id"));
+  const on = f.get("on") === "1";
+  db().prepare(`UPDATE users SET see_buyers = ? WHERE id = ? AND is_admin = 0`).run(on ? 1 : 0, id);
+  await audit("access_changed", me, `${secUser(id)?.username ?? id}: ${on ? "can" : "cannot"} see buyers' details`);
   redirect("/people?ok=1");
 }
 
@@ -738,6 +753,8 @@ export async function deleteUser(f: FormData) {
   const me = await requireAdmin();
   const id = Number(f.get("id"));
   if (id === me.id) redirect("/people");
+  const gone = secUser(id)?.username ?? String(id);
   db().prepare(`DELETE FROM users WHERE id = ?`).run(id);
+  await audit("person_removed", me, gone);
   redirect("/people");
 }

@@ -10,6 +10,9 @@ import { evriApiAccounts, shippingAccountForOrder } from "@/lib/shippingAccounts
 import { sendOrdersToClickDrop } from "@/lib/connectors";
 import { db } from "@/lib/db";
 import { stepUndo, withUndo } from "@/lib/undo";
+import { audit } from "@/lib/audit";
+import { canSeeBuyers } from "@/lib/buyerData";
+import { orderNo } from "@/lib/orderNo";
 
 const UNDO_LABEL: Record<string, string> = {
   postage: "Apply postage", service: "Set shipping service", batch: "Create batch", despatched: "Mark as dispatched",
@@ -144,7 +147,9 @@ export async function saveOrderAction(f: FormData) {
       postcode: s("postcode"), country: s("country"), phone: s("phone"), email: s("email"), total: num(f.get("total")), courier_id: Number(f.get("courier_id")) || null, items,
     },
     user.id,
+    canSeeBuyers(user),
   );
+  await audit("order_edited", user, orderNo(id));
   revalidatePath("/", "layout");
   redirect(`/orders/${id}?msg=${encodeURIComponent("Saved.")}`);
 }

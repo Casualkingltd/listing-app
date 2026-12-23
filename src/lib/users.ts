@@ -22,14 +22,14 @@ export function userCount() {
 }
 
 export function listUsers(): (User & { totp_enabled?: number; password_changed_at?: string | null })[] {
-  return db().prepare(`SELECT id, name, username, is_admin, totp_enabled, password_changed_at FROM users ORDER BY id`).all() as User[];
+  return db().prepare(`SELECT id, name, username, is_admin, see_buyers, totp_enabled, password_changed_at FROM users ORDER BY id`).all() as User[];
 }
 
 export async function currentUser(): Promise<User | null> {
   const id = await verifyToken((await cookies()).get(COOKIE)?.value);
   if (!id) return null;
   return (
-    (db().prepare(`SELECT id, name, username, is_admin FROM users WHERE id = ?`).get(id) as User | undefined) ?? null
+    (db().prepare(`SELECT id, name, username, is_admin, see_buyers FROM users WHERE id = ?`).get(id) as User | undefined) ?? null
   );
 }
 

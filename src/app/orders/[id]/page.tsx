@@ -3,6 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { readBuyer } from "@/lib/secrets";
+import { audit } from "@/lib/audit";
+import { canSeeBuyers, NO_ACCESS } from "@/lib/buyerData";
+import { requireUser } from "@/lib/users";
 import { itemsFor } from "@/lib/shipping";
 import { listCouriers } from "@/lib/couriers";
 import { marketplaceLabel } from "@/lib/channels";
@@ -22,7 +25,12 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
     | Record<string, string | number | null>
     | undefined;
   if (!o) notFound();
-  readBuyer(o);
+  const user = await requireUser();
+  const see = canSeeBuyers(user);
+  if (see) {
+    readBuyer(o);
+    await audit("order_viewed", user, orderNo(Number(o.id)));
+  }
   const items = itemsFor([Number(id)]);
   const lines = db().prepare(`SELECT id FROM order_items WHERE order_id = ? ORDER BY id`).all(Number(id)) as { id: number }[];
   const couriers = listCouriers(true);
@@ -57,7 +65,8 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
         <input type="hidden" name="id" value={String(o.id)} />
         <div className="card stack">
           <h2 style={{ marginTop: 0 }}>Customer and address</h2>
-          <div className="grid2">
+          {!see && <p className="muted">{NO_ACCESS}</p>}
+          {see && <div className="grid2">
             <label>Name<input name="buyer_name" defaultValue={v("buyer_name")} /></label>
             <label>Phone<input name="phone" defaultValue={v("phone")} /></label>
             <label>Address line 1<input name="address1" defaultValue={v("address1")} /></label>
@@ -68,7 +77,7 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
             <label>County<input name="county" defaultValue={v("county")} /></label>
             <label>Postcode<input name="postcode" defaultValue={v("postcode")} /></label>
             <label>Country code<input name="country" defaultValue={v("country") || "GB"} /></label>
-          </div>
+          </div>}
         </div>
 
         <div className="card stack">

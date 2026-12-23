@@ -39,6 +39,7 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
       { href: "/settings/company", title: "Company address", text: "Your trading address, VAT number and contact details", icon: "⌖", color: "#1971c2" },
       { href: "/people", title: "Users", text: "The people who can sign in to ListFlow", icon: "☺", color: "#e8590c" },
       { href: "/settings/data", title: "My data", text: "Download your orders, or erase buyers' details from old orders", icon: "◫", color: "#a07a2c" },
+      { href: "/settings/activity", title: "Activity log", text: "Who signed in, and who opened or downloaded buyers' details (admins only)", icon: "☰", color: "#5c7cfa" },
     ],
   },
 ];

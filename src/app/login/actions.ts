@@ -4,9 +4,10 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
 import { COOKIE, COOKIE_MAX_AGE, makePendingToken, makeToken, PENDING_COOKIE, PENDING_MAX_AGE, verifyPendingToken } from "@/lib/auth";
 import { checkPassword, hashPassword, userCount } from "@/lib/users";
-import { checkTotp, clearFails, isLocked, markTotpUsed, passwordExpired, passwordProblem, recordFail, resetTotp, secUser, storeTotpSecret, userTotpSecret } from "@/lib/security";
+import { checkTotp, clearFails, isLocked, markTotpUsed, passwordExpired, passwordProblem, recordFail, resetTotp, secUser, storeTotpSecret, userTotpSecret, type SecUser } from "@/lib/security";
 
 const enc = encodeURIComponent;
 const secure = process.env.NODE_ENV === "production";
@@ -21,6 +22,13 @@ async function startSession(userId: number) {
   c.set(COOKIE, await makeToken(userId), { httpOnly: true, sameSite: "lax", secure, maxAge: COOKIE_MAX_AGE, path: "/" });
 }
 
+/** Counts a wrong try, and logs it when that locks the login. */
+async function fail(u: SecUser) {
+  recordFail(u.id);
+  const now = secUser(u.id);
+  if (now && isLocked(now)) await audit("locked", u);
+}
+
 export async function pendingUserId() {
   return verifyPendingToken((await cookies()).get(PENDING_COOKIE)?.value);
 }
@@ -30,9 +38,14 @@ export async function login(f: FormData) {
   const password = String(f.get("password") || "");
   const row = db().prepare(`SELECT id FROM users WHERE username = ?`).get(username) as { id: number } | undefined;
   const u = row ? secUser(row.id) : null;
-  if (u && isLocked(u)) redirect("/login?error=locked");
+  if (u && isLocked(u)) {
+    await audit("login_failed", u, "Tried while locked");
+    redirect("/login?error=locked");
+  }
   if (!u || !checkPassword(password, u.password_hash)) {
-    if (u) recordFail(u.id);
+    // An unknown username is not written down: people sometimes type their password there by mistake.
+    await audit("login_failed", u, u ? "" : "Unknown username");
+    if (u) await fail(u);
     redirect("/login?error=1");
   }
   clearFails(u.id);
@@ -71,13 +84,15 @@ export async function verifyCode(f: FormData) {
   if (!secret) redirect("/login/verify");
   const step = checkTotp(secret, String(f.get("code") || ""), u.last_totp_step);
   if (step == null) {
-    recordFail(id);
+    await audit("code_failed", u);
+    await fail(u);
     redirect("/login/verify?error=code");
   }
   markTotpUsed(id, step);
   clearFails(id);
   if (!u.totp_enabled) storeTotpSecret(id, secret, true);
   await startSession(id);
+  await audit("login", u);
   redirect(passwordExpired(u) ? "/change-password" : "/");
 }
 
@@ -97,11 +112,13 @@ export async function recoverTwoStep(f: FormData) {
   const a = crypto.createHash("sha256").update(String(f.get("setup_code") || "").trim()).digest();
   const b = crypto.createHash("sha256").update(real).digest();
   if (!crypto.timingSafeEqual(a, b)) {
-    recordFail(id);
+    await audit("code_failed", u, "Wrong setup code");
+    await fail(u);
     redirect("/login/verify?error=recover");
   }
   clearFails(id);
   resetTotp(id);
+  await audit("twostep_reset", u, "With the setup code");
   console.log(`[security] two-step login reset with the setup code for user ${u.username}`);
   redirect("/login/verify?reset=1");
 }
