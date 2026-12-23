@@ -60,6 +60,11 @@ export async function tick(now = new Date()) {
       const n = eraseBuyers({ months });
       if (n) addAudit("erased", null, `${n} order${n === 1 ? "" : "s"} older than ${months} months (automatic)`);
     }
+    const days = Number(s.temu_erase_days);
+    if (days >= 1) {
+      const n = eraseBuyers({ temuDays: days });
+      if (n) addAudit("erased", null, `${n} Temu order${n === 1 ? "" : "s"} despatched over ${days} days ago (automatic)`);
+    }
   }
 
   if (s.shipping_auto === "1" && s.dispatch_cutoff && s.dispatch_cutoff <= time && !ranToday("shipping", date)) {

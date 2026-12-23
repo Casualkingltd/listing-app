@@ -6,6 +6,7 @@ import { log } from "./connectors/common";
 import { ebayRemove } from "./connectors/ebay";
 import { amazonRemove } from "./connectors/amazon";
 import { tiktokRemove } from "./connectors/tiktok";
+import { temuRemove } from "./connectors/temu";
 import { etsyRemove } from "./connectors/etsy";
 
 /** A product's listing on one selling account that is (or may be) live on the marketplace. */
@@ -39,6 +40,10 @@ async function removeOne(t: TargetRow, sku: string) {
   if (t.channel === "tiktok") {
     if (!t.external_id) throw new Error("No TikTok product number saved for this listing; delete it in TikTok Seller Center.");
     return tiktokRemove(t.account_id, t.external_id);
+  }
+  if (t.channel === "temu") {
+    if (!t.external_id) throw new Error("No Temu product number saved for this listing; delete it in Temu Seller Center.");
+    return temuRemove(t.account_id, t.external_id);
   }
   if (t.channel === "etsy") {
     if (!t.external_id) throw new Error("No Etsy listing number saved; delete it in Etsy Shop Manager.");

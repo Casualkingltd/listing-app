@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
+import { temuSaveKeys } from "@/lib/connectors/temu";
 import { log } from "@/lib/connectors/common";
 import { approveSkus } from "@/lib/skus";
 import { ensureTitleVariants } from "@/lib/titleVariants";
@@ -38,6 +39,22 @@ export async function amazonConnectAction(f: FormData) {
     redirect(`/accounts/${id}?error=${enc(m)}`);
   }
   redirect(`/accounts/${id}?connected=1`);
+}
+
+export async function temuConnectAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const a = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(id) as { channel: string } | undefined;
+  if (a?.channel !== "temu") redirect("/accounts");
+  let note = "";
+  try {
+    note = await temuSaveKeys(id, { app_key: String(f.get("app_key") || ""), app_secret: String(f.get("app_secret") || ""), access_token: String(f.get("access_token") || "") });
+    log(id, "connect", note || "Connected");
+  } catch (e) {
+    log(id, "connect", msgOf(e), false);
+    redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);
+  }
+  redirect(`/accounts/${id}?${note ? `msg=${enc(note)}` : "connected=1"}`);
 }
 
 export async function disconnectAction(f: FormData) {

@@ -37,7 +37,7 @@ const RULES: Rule[] = [
   {
     field: "photos",
     label: "At least one photo",
-    who: ({ picked }) => channelsOf(picked, ["ebay", "amazon", "etsy", "tiktok"]),
+    who: ({ picked }) => channelsOf(picked, ["ebay", "amazon", "etsy", "tiktok", "temu"]),
     filled: ({ fd }) => !!(val(fd, "kept_photos") || val(fd, "room_photos") || hasFiles(fd, "photos") || (fd.get("use_page_images") === "on" && (val(fd, "source_url") || hasFiles(fd, "page_file")))),
   },
   {
@@ -70,13 +70,13 @@ const RULES: Rule[] = [
   {
     field: "weight",
     label: "Item weight",
-    who: ({ picked }) => [LISTFLOW + " postage", ...channelsOf(picked, ["amazon", "tiktok"])],
+    who: ({ picked }) => [LISTFLOW + " postage", ...channelsOf(picked, ["amazon", "tiktok", "temu"])],
     filled: ({ fd }) => positive(val(fd, "b_weight")) || positive(val(fd, "pkg_weight")),
   },
   {
     field: "size",
     label: "Parcel size (L × W × H)",
-    who: ({ picked }) => [LISTFLOW + " postage", ...channelsOf(picked, ["tiktok"])],
+    who: ({ picked }) => [LISTFLOW + " postage", ...channelsOf(picked, ["tiktok", "temu"])],
     filled: ({ fd }) => ["l", "w", "h"].every((x) => positive(val(fd, `b_size_${x}`)) || positive(val(fd, `pkg_${x}`))),
   },
   {

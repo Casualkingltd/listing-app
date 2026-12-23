@@ -13,6 +13,8 @@ export function ChannelMark({ channel, size = 22 }: { channel: string; size?: nu
       return <span className="mark mark-etsy" style={s}>Etsy</span>;
     case "tiktok":
       return <span className="mark mark-tiktok" style={s}><span className="mark-note">♪</span>TikTok <small>Shop</small></span>;
+    case "temu":
+      return <span className="mark" style={{ ...s, color: "#fb7701" }}>Temu</span>;
     case "onbuy":
       return <span className="mark" style={{ ...s, color: "#0070f2" }}>OnBuy</span>;
     case "manual":

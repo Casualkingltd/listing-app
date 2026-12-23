@@ -75,7 +75,7 @@ export function dashboard(days = 14) {
     )
     .get() as { drafts: number; errors: number; live: number };
 
-  const channelProblems = accounts.filter((a) => a.active && (a.sync_error || (["ebay", "etsy", "amazon"].includes(a.channel) && !a.connected)));
+  const channelProblems = accounts.filter((a) => a.active && (a.sync_error || (["ebay", "etsy", "amazon", "temu"].includes(a.channel) && !a.connected)));
 
   return {
     orders: { open: open.length, late, dueToday, labelsWaiting },
