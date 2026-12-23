@@ -8,6 +8,8 @@ import { requireUser } from "@/lib/users";
 import { itemsFor, listOrders, type OrderRow } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel, shapeOf } from "@/lib/channels";
+import { auditOrdersList } from "@/lib/audit";
+import { canSeeBuyers, hideBuyer } from "@/lib/buyerData";
 import { addOrderGroupAction, deleteOrderGroupAction, importOrdersAction } from "@/app/workflow-actions";
 import { groupKeys, orderGroups } from "@/lib/orderGroups";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -121,6 +123,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const sort = sp.sort ?? "paid_desc";
   // The list view searches by the chosen field itself (below); the table view uses the plain search.
   let allOrders = listOrders({ status: status === "all" ? undefined : status, limit: 20000 });
+  if (canSeeBuyers(user)) await auditOrdersList(user);
+  else allOrders.forEach(hideBuyer);
   if (period !== "all") {
     const since = Date.now() - Number(period) * 864e5;
     allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);

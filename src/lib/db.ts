@@ -736,6 +736,18 @@ const MIGRATIONS: string[] = [
      AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);
    DROP TABLE raised;
    INSERT INTO settings (key, value) VALUES ('stock_auto', '1') ON CONFLICT(key) DO UPDATE SET value = '1';`,
+  // Who can see buyers' details (admins always can; everyone already added keeps access), and the activity log.
+  `ALTER TABLE users ADD COLUMN see_buyers INTEGER NOT NULL DEFAULT 1;
+   CREATE TABLE audit_log (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at TEXT NOT NULL DEFAULT (datetime('now')),
+     user_id INTEGER,
+     username TEXT,
+     action TEXT NOT NULL,
+     detail TEXT NOT NULL DEFAULT '',
+     ip TEXT NOT NULL DEFAULT ''
+   );
+   CREATE INDEX audit_log_at ON audit_log(at);`,
 ];
 
 function migrate(db: Database.Database) {
@@ -830,7 +842,7 @@ export type ProductRow = {
   updated_at: string;
 };
 
-export type User = { id: number; name: string; username: string; is_admin: number };
+export type User = { id: number; name: string; username: string; is_admin: number; see_buyers: number };
 
 export type Account = {
   id: number;

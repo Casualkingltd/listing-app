@@ -26,6 +26,7 @@ export const SETTING_KEYS = [
   "auto_amazon_grid", // "0" to stop making the Amazon colour-grid main photo (default on)
   "auto_ebay_banner", // "0" off, "main" (default) or "second": the eBay banner photo
   "ebay_banners", // banner words for the eBay photo, one per line
+  "erase_months", // erase buyers' details from finished orders older than this many months (empty = off)
   "vary_titles", // "0" to give every account the same title (default on: each account gets a slightly different one)
   // Product defaults: filled in on every new product on Add product (each can still be changed there).
   // Country of origin uses customs_origin, so it is typed once for listings and customs.

@@ -1,5 +1,5 @@
 import { listUsers, requireUser } from "@/lib/users";
-import { addUser, changePassword, deleteUser, resetTwoStepAction } from "@/app/actions";
+import { addUser, changePassword, deleteUser, resetTwoStepAction, setSeeBuyersAction } from "@/app/actions";
 import { daysUntilExpiry, PASSWORD_RULE } from "@/lib/security";
 import Link from "next/link";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -20,13 +20,19 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       {msg && <p className="warn">{msg}</p>}
       <p className="muted">Every login needs a password ({PASSWORD_RULE.toLowerCase()}) and a code from an authenticator app. Passwords must be changed every 365 days. <Link href="/change-password">Change my password</Link></p>
       <table style={{ marginBottom: 20 }}>
-        <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Two-step login</th><th>Password expires</th><th>Set a new password</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Buyers&apos; details</th><th>Two-step login</th><th>Password expires</th><th>Set a new password</th><th></th></tr></thead>
         <tbody>
           {users.map((u) => (
             <tr key={u.id}>
               <td>{u.name}{u.id === me.id && " (you)"}</td>
               <td>{u.username}</td>
               <td>{u.is_admin ? "Admin" : "Member"}</td>
+              <td>
+                {u.is_admin ? "Yes" : u.see_buyers ? "Yes" : "Hidden"}
+                {!!me.is_admin && !u.is_admin && (
+                  <form action={setSeeBuyersAction} style={{ marginTop: 6 }}><input type="hidden" name="id" value={u.id} /><input type="hidden" name="on" value={u.see_buyers ? "0" : "1"} /><button className="secondary">{u.see_buyers ? "Hide" : "Allow"}</button></form>
+                )}
+              </td>
               <td>
                 {u.totp_enabled ? <span className="badge listed">On</span> : <span className="badge">Set up at next login</span>}
                 {me.is_admin && u.id !== me.id && !!u.totp_enabled && (
@@ -62,7 +68,10 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
               <label>Temporary password<input type="password" name="password" minLength={12} required /><span className="hint">{PASSWORD_RULE} They choose their own at first login, then set up two-step login.</span></label>
             </div>
             <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
-              <input type="checkbox" name="is_admin" style={{ width: "auto" }} /> Admin (can add and remove people)
+              <input type="checkbox" name="is_admin" style={{ width: "auto" }} /> Admin (can add and remove people, and always sees buyers&apos; details)
+            </label>
+            <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="see_buyers" style={{ width: "auto" }} /> Can see buyers&apos; names and addresses (needed to print labels and despatch notes)
             </label>
             <div><SubmitButton pending="Adding...">Add person</SubmitButton></div>
           </form>

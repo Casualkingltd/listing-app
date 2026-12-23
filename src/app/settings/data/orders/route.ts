@@ -1,10 +1,15 @@
 import { db } from "@/lib/db";
 import { toCsv } from "@/lib/csv";
+import { audit } from "@/lib/audit";
+import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
 
 export const dynamic = "force-dynamic";
 
 /** Every order line as a spreadsheet: one row per item. */
 export async function GET() {
+  const user = await buyerAccess("Download all orders");
+  if (!user) return new Response(NO_ACCESS, { status: 403 });
+  await audit("orders_export", user);
   const rows = db()
     .prepare(
       `SELECT o.order_ref, o.order_date, COALESCE(a.name, o.channel_label) AS account, o.status, dec(o.buyer_name) AS buyer_name, dec(o.postcode) AS postcode, o.country,

@@ -5,6 +5,8 @@ import { createShippingBatch } from "./shipping";
 import { pushStockAll, syncAll } from "./connectors";
 import { applyDefaultLevels, applySpeedLevels, emailAlerts } from "./stockControl";
 import { moveStock } from "./orders";
+import { eraseBuyers } from "./buyerData";
+import { addAudit, trimAudit } from "./audit";
 
 // Runs inside the web server, once a minute. Each job runs at most once per UK day,
 // at or after its cut-off time, and the day it last ran is stored so a restart
@@ -47,6 +49,17 @@ export async function tick(now = new Date()) {
     await emailAlerts();
   } catch (e) {
     console.error("[scheduler] stock alert email failed", e);
+  }
+
+  // Once a day: old buyers' details (if switched on in My data) and activity older than 13 months.
+  if (time >= "03:00" && !ranToday("tidy-personal", date)) {
+    markRan("tidy-personal", date);
+    trimAudit();
+    const months = Number(s.erase_months);
+    if (months >= 1) {
+      const n = eraseBuyers({ months });
+      if (n) addAudit("erased", null, `${n} order${n === 1 ? "" : "s"} older than ${months} months (automatic)`);
+    }
   }
 
   if (s.shipping_auto === "1" && s.dispatch_cutoff && s.dispatch_cutoff <= time && !ranToday("shipping", date)) {
