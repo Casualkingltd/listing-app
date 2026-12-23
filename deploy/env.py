@@ -3,7 +3,7 @@
 Docker takes each line as it is, so the quotes are removed here. Usage: env.py <new address>"""
 import json, re, sys
 
-DROP = {"PORT", "DATA_DIR", "APP_URL", "NODE_ENV", "MOVE_TOKEN", "MOVED_TO", "LISTFLOW_PAUSED", "DISABLE_SCHEDULER", "EBAY_DELETION_ENDPOINT"}
+DROP = {"PORT", "DATA_DIR", "APP_URL", "NODE_ENV", "MOVE_TOKEN", "RESET_CODE", "MOVED_TO", "LISTFLOW_PAUSED", "DISABLE_SCHEDULER", "EBAY_DELETION_ENDPOINT"}
 ESC = {"n": "\n", "r": "\r", "t": "\t"}
 
 

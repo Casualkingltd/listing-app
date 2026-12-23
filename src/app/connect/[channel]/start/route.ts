@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { goTo } from "@/lib/goTo";
 import { currentUser } from "@/lib/users";
 import { getAccount } from "@/lib/connectors/common";
 import { ebayAuthUrl, ebayConfigured } from "@/lib/connectors/ebay";
@@ -12,8 +13,8 @@ export const dynamic = "force-dynamic";
 // Sends the browser to eBay or Etsy to sign in to one selling account.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ channel: string }> }) {
   const { channel } = await params;
-  const back = (msg: string, id?: number) => NextResponse.redirect(new URL(`/accounts${id ? `/${id}` : ""}?error=${encodeURIComponent(msg)}`, req.url));
-  if (!(await currentUser())) return NextResponse.redirect(new URL("/login", req.url));
+  const back = (msg: string, id?: number) => goTo(`/accounts${id ? `/${id}` : ""}?error=${encodeURIComponent(msg)}`);
+  if (!(await currentUser())) return goTo("/login");
   const id = Number(req.nextUrl.searchParams.get("account"));
   const a = getAccount(id);
   if (!a || a.channel !== channel) return back("Account not found.");
@@ -38,6 +39,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     url = tiktokAuthUrl(state);
   } else return back("This marketplace connects from its account page.", id);
   const res = NextResponse.redirect(url);
-  res.cookies.set("connect", JSON.stringify({ state, id, verifier }), { httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", maxAge: 900, path: "/connect" });
+  res.cookies.set("connect", JSON.stringify({ state, id, verifier }), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 900, path: "/connect" });
   return res;
 }

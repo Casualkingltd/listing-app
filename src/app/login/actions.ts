@@ -7,7 +7,8 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { COOKIE, COOKIE_MAX_AGE, makePendingToken, makeToken, PENDING_COOKIE, PENDING_MAX_AGE, verifyPendingToken } from "@/lib/auth";
 import { checkPassword, hashPassword, userCount } from "@/lib/users";
-import { checkTotp, clearFails, isLocked, markTotpUsed, passwordExpired, passwordProblem, recordFail, resetTotp, secUser, storeTotpSecret, userTotpSecret, type SecUser } from "@/lib/security";
+import { markResetCodeUsed, resetCodeMatches } from "@/lib/passwordReset";
+import { checkTotp, clearFails, isLocked, markTotpUsed, passwordExpired, passwordProblem, recordFail, resetTotp, secUser, setPassword, storeTotpSecret, userTotpSecret, type SecUser } from "@/lib/security";
 
 const enc = encodeURIComponent;
 const secure = process.env.NODE_ENV === "production";
@@ -121,6 +122,34 @@ export async function recoverTwoStep(f: FormData) {
   await audit("twostep_reset", u, "With the setup code");
   console.log(`[security] two-step login reset with the setup code for user ${u.username}`);
   redirect("/login/verify?reset=1");
+}
+
+/**
+ * Forgotten password, for an admin: RESET_CODE from the hosting settings sets a new password, once.
+ * It does not sign anyone in and leaves two-step login on, so the authenticator code is still needed.
+ */
+export async function resetPassword(f: FormData) {
+  const back = (m: string): never => redirect(`/login/reset?msg=${enc(m)}`);
+  if (!resetCodeMatches(String(f.get("code") || ""))) {
+    await audit("password_reset_refused", null);
+    back("That reset code is not right. Copy RESET_CODE again from your hosting settings.");
+  }
+  const admins = db().prepare(`SELECT id, username FROM users WHERE is_admin = 1 ORDER BY id`).all() as { id: number; username: string }[];
+  const username = String(f.get("username") || "").trim();
+  const u = admins.find((a) => a.username.toLowerCase() === username.toLowerCase());
+  // The code proves this is the owner, so a forgotten username can be shown too.
+  if (!u) return back(`There is no admin with that username. Admin usernames: ${admins.map((a) => a.username).join(", ")}.`);
+  const password = String(f.get("password") || "");
+  if (password !== String(f.get("password2") || "")) back("The two new passwords are different.");
+  const problem = passwordProblem(password, u.username);
+  if (problem) back(problem);
+  db().transaction(() => {
+    setPassword(u.id, hashPassword(password));
+    clearFails(u.id);
+    markResetCodeUsed();
+  })();
+  await audit("password_reset", u, "With the reset code");
+  redirect("/login?reset=1");
 }
 
 export async function cancelLogin() {
