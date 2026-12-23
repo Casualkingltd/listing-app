@@ -657,6 +657,14 @@ const MIGRATIONS: string[] = [
   // Screenshots and pasted text from Add product box 2: read by the listing AI, never listed as photos.
   `ALTER TABLE products ADD COLUMN ref_images TEXT;
    ALTER TABLE products ADD COLUMN ref_text TEXT;`,
+  // Purchase orders "Done": sent, or ordered another way (phone, in the shop...), nothing left to send.
+  // Ones already sent count as done; website orders only once they are paid and the supplier has been told.
+  `ALTER TABLE purchase_orders ADD COLUMN done_at TEXT;
+   ALTER TABLE purchase_orders ADD COLUMN edited_at TEXT;
+   ALTER TABLE purchase_orders ADD COLUMN deleted_from TEXT;
+   UPDATE purchase_orders SET done_at = COALESCE(whatsapp_sent_at, sent_at, datetime('now'))
+     WHERE (whatsapp_sent_at IS NOT NULL OR email_status = 'sent')
+       AND (supplier_id NOT IN (SELECT id FROM suppliers WHERE send_via = 'webstore') OR (paid_at IS NOT NULL AND whatsapp_sent_at IS NOT NULL));`,
 ];
 
 function migrate(db: Database.Database) {

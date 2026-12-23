@@ -1,17 +1,18 @@
 import Link from "next/link";
-import { allShortfalls, listPOs } from "@/lib/purchasing";
+import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
 import { getSettings, ukNow, ukToUtc } from "@/lib/settings";
 import { listSuppliers } from "@/lib/products";
 import { initials } from "@/lib/skus";
 import { emailConfigured } from "@/lib/email";
-import { createAllPOsAction, createPOAction, saveCutoffsAction } from "@/app/workflow-actions";
+import { createAllPOsAction, createPOAction, deletePOAction, doneOrderingAction, restorePOAction, saveCutoffsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Queues } from "./Queues";
 
 export const dynamic = "force-dynamic";
 
-export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; d?: string; t?: string }> }) {
-  const { msg, d, t } = await searchParams;
+export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; d?: string; t?: string; deleted?: string }> }) {
+  const { msg, d, t, deleted } = await searchParams;
+  const gone = deleted ? getPO(Number(deleted)) : null;
   const now = ukNow();
   const upTo = d && t ? ukToUtc(d, t) : null;
   const groups = allShortfalls(upTo);
@@ -19,6 +20,8 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const code = (x: { short_code: string | null; name: string }) => (x.short_code?.trim() || initials(x.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
   const upToText = upTo ? `${d!.split("-").reverse().join("/")} ${t}` : "";
   const needed = groups.filter((g) => g.lines.length);
+  const seen = (lines: { product_id: number; need: number }[]) => lines.map((l) => `${l.product_id}:${l.need}`).join(",");
+  const doneText = upTo ? `Done up to ${upToText}` : "Done till now";
   const pos = listPOs();
   const s = getSettings();
   return (
@@ -27,7 +30,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         <h1>Purchase orders</h1>
         <Link className="button secondary" href="/print?type=shortfall&group=supplier">Print what to order</Link>
       </div>
-      {msg && <p className="warn">{msg}</p>}
+      {msg && <p className="warn" id="notice">{msg}</p>}
       <p className="muted">
         {s.po_auto_send === "1"
           ? "Automatic: at each supplier's cut-off time, the app creates the purchase order for what you have sold beyond your stock and emails it."
@@ -77,12 +80,20 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         <p className="muted">Nothing to order{upTo ? ` for orders up to ${upToText}` : ""}. Every sold item is covered by stock or an open purchase order.</p>
       ) : (
         <>
+          <p className="hint">Already ordered these yourself, by phone or in the shop? Press <strong>{doneText}</strong>. Nothing is sent to the supplier, the list is cleared, and orders that come in afterwards start a new list. For an earlier cut-off, choose the date and time above first.</p>
           {needed.map(({ supplier, lines }) => (
             <div className="card" key={supplier.id}>
               <div className="spread">
                 <h3 style={{ margin: 0 }}>
                   {supplier.name} <span className="muted">cut-off {supplier.cutoff_time || "not set"}</span>
                 </h3>
+                <div className="row">
+                <form action={doneOrderingAction}>
+                  <input type="hidden" name="supplier_id" value={supplier.id} />
+                  <input type="hidden" name="seen" value={seen(lines)} />
+                  {upTo && <input type="hidden" name="upto" value={upTo} />}
+                  <SubmitButton className="secondary" pending="Saving...">{doneText}</SubmitButton>
+                </form>
                 <form action={createPOAction} className="row">
                   <input type="hidden" name="supplier_id" value={supplier.id} />
                   {upTo && <input type="hidden" name="upto" value={upTo} />}
@@ -90,6 +101,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                   <SubmitButton pending="Sending...">{supplier.send_via === "whatsapp" || supplier.send_via === "webstore" ? "Create and get ready" : "Create and send"}</SubmitButton>
                   <input type="hidden" name="send" value="1" />
                 </form>
+                </div>
               </div>
               <table style={{ marginTop: 8 }}>
                 <thead><tr><th>SKU</th><th>Supplier code</th><th>Title</th><th>Row</th><th>In hand</th><th>On order</th><th>To order</th></tr></thead>
@@ -104,18 +116,32 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
               </table>
             </div>
           ))}
+          <div className="row">
+          <form action={doneOrderingAction}>
+            <input type="hidden" name="seen" value={seen(needed.flatMap((g) => g.lines))} />
+            {upTo && <input type="hidden" name="upto" value={upTo} />}
+            <SubmitButton className="secondary" pending="Saving...">{`${doneText}, all suppliers`}</SubmitButton>
+          </form>
           <form action={createAllPOsAction} className="row">
             <input type="hidden" name="send" value="1" />
             {upTo && <input type="hidden" name="upto" value={upTo} />}
             <SubmitButton pending="Creating and sending...">Create all (email ones are sent)</SubmitButton>
           </form>
+          </div>
         </>
       )}
 
-      <h2>Recent purchase orders</h2>
+      <h2 id="recent">Recent purchase orders</h2>
+      {gone?.status === "deleted" && (
+        <form action={restorePOAction} className="warn row">
+          <input type="hidden" name="id" value={gone.id} />
+          <span>{gone.po_number} deleted. Anything not received is back under To order now.</span>
+          <button className="secondary">Undo</button>
+        </form>
+      )}
       {pos.length === 0 ? <p className="muted">None yet.</p> : (
         <table>
-          <thead><tr><th>PO</th><th>Supplier</th><th>Created</th><th>Lines</th><th>Units</th><th>Collect / deliver</th><th>Sent</th><th>Status</th></tr></thead>
+          <thead><tr><th>PO</th><th>Supplier</th><th>Created</th><th>Lines</th><th>Units</th><th>Collect / deliver</th><th>Sent</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {pos.map((p) => (
               <tr key={p.id}>
@@ -126,11 +152,18 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 <td>{p.units}</td>
                 <td>{p.fulfilment === "delivery" ? "Delivery" : "Collection"}</td>
                 <td>
-                  {p.email_status === "sent" && <span className="badge listed">email</span>} {p.whatsapp_sent_at && <span className="badge listed">WhatsApp</span>} {p.paid_at && <span className="badge listed">paid online</span>}
-                  {p.email_status === "failed" && <span className="badge error">email failed</span>}
-                  {p.email_status !== "sent" && !p.whatsapp_sent_at && !p.paid_at && p.email_status !== "failed" && <span className="badge">not yet</span>}
+                  {p.email_status === "sent" && <span className="badge listed">email</span>} {p.whatsapp_sent_at && <span className="badge listed">WhatsApp</span>} {p.paid_at && <span className="badge listed">paid online</span>} {p.done_at && <span className="badge listed">done</span>}
+                  {p.email_status === "failed" && !p.done_at && <span className="badge error">email failed</span>}
+                  {p.email_status !== "sent" && !p.whatsapp_sent_at && !p.paid_at && !p.done_at && p.email_status !== "failed" && <span className="badge">not yet</span>}
                 </td>
                 <td>{p.status}</td>
+                <td>
+                  <form action={deletePOAction} className="row" style={{ flexWrap: "nowrap" }}>
+                    <input type="hidden" name="id" value={p.id} />
+                    {p.status === "open" && <Link className="button secondary" href={`/purchasing/${p.id}?edit=1#edit`}>Edit</Link>}
+                    <button className="secondary">Delete</button>
+                  </form>
+                </td>
               </tr>
             ))}
           </tbody>

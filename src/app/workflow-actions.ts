@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/users";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { autoSend, cancelPO, createPurchaseOrder, emailPurchaseOrder, markPO, receivePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
+import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -72,6 +72,18 @@ export async function createPOAction(f: FormData) {
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
   if (f.get("send") === "1") await autoSend(id);
   redirect(`/purchasing/${id}`);
+}
+
+/** "Done": what the page shows is already ordered. It is saved as a purchase order that is not sent,
+ *  so only orders that come in afterwards are collected for the next one. */
+export async function doneOrderingAction(f: FormData) {
+  await requireUser();
+  const upTo = String(f.get("upto") ?? "") || null;
+  const only = Number(f.get("supplier_id")) || null;
+  const seen = new Map(String(f.get("seen") ?? "").split(",").filter(Boolean).map((x) => x.split(":").map(Number) as [number, number]));
+  const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
+  const made = suppliers.filter((id) => createPurchaseOrder(id, upTo, seen)).length;
+  redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods arrive, open the purchase order below and book them in." : "Nothing left to mark as done." }) + "#notice");
 }
 
 export async function createAllPOsAction(f: FormData) {
@@ -144,6 +156,34 @@ export async function cancelPOAction(f: FormData) {
   const id = Number(f.get("id"));
   cancelPO(id);
   revalidatePath(`/purchasing/${id}`);
+}
+
+export async function editPOAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const qty: Record<number, number> = {};
+  for (const [k, v] of f.entries()) {
+    const m = k.match(/^qty_(\d+)$/);
+    const n = parseInt(String(v), 10);
+    if (m && Number.isFinite(n)) qty[Number(m[1])] = Math.max(0, n);
+  }
+  const sku = String(f.get("add_sku") ?? "").trim();
+  const problem = editPO(id, qty, sku ? { sku, qty: parseInt(String(f.get("add_qty")), 10) || 1 } : null);
+  redirect(`/purchasing/${id}` + q(problem ? { edit: "1", msg: problem } : { msg: "Changes saved." }));
+}
+
+export async function deletePOAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  deletePO(id);
+  redirect("/purchasing" + q({ deleted: String(id) }) + "#recent");
+}
+
+export async function restorePOAction(f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  restorePO(id);
+  redirect(`/purchasing/${id}`);
 }
 
 export async function createBatchAction() {
@@ -382,7 +422,7 @@ export async function saveTargetOverridesAction(f: FormData) {
 export async function markPOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  const what = String(f.get("what")) as "whatsapp" | "paid" | "unpaid" | "fulfilment";
+  const what = String(f.get("what")) as "whatsapp" | "paid" | "unpaid" | "done" | "undone" | "fulfilment";
   markPO(id, what, String(f.get("value") || ""));
   const back = String(f.get("back") || "");
   redirect(back.startsWith("/") ? back : `/purchasing/${id}`);
