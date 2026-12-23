@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
 import { db, DATA_DIR } from "../db";
+import { encryptBytes, readBuyer } from "../secrets";
 import { getSettings } from "../settings";
 import { shippingCreds, type ShippingAccount } from "../shippingAccounts";
 
@@ -91,7 +92,7 @@ export async function evriTest(a: ShippingAccount) {
  * The order stays "In shipping file" until you mark it as despatched (the tracking then goes to the marketplace).
  */
 export async function evriLabel(a: ShippingAccount, orderId: number) {
-  const o = db().prepare(`SELECT * FROM orders WHERE id = ?`).get(orderId) as Record<string, string | number | null> & { id: number };
+  const o = readBuyer(db().prepare(`SELECT * FROM orders WHERE id = ?`).get(orderId) as Record<string, string | number | null> & { id: number });
   const items = db()
     .prepare(`SELECT oi.title, oi.sku, oi.qty, oi.price, p.weight_g, p.package, pp.package AS parent_package FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN products pp ON pp.id = p.parent_id WHERE oi.order_id = ?`)
     .all(orderId) as { title: string | null; sku: string | null; qty: number; price: number | null; weight_g: number | null; package: string | null; parent_package: string | null }[];
@@ -121,7 +122,7 @@ export async function evriLabel(a: ShippingAccount, orderId: number) {
     if (img) {
       fs.mkdirSync(LABEL_DIR, { recursive: true });
       file = `evri-${orderId}-${barcode}.pdf`;
-      fs.writeFileSync(path.join(LABEL_DIR, file), Buffer.from(img, "base64"));
+      fs.writeFileSync(path.join(LABEL_DIR, file), encryptBytes(Buffer.from(img, "base64")));
     }
     db()
       .prepare(`UPDATE orders SET tracking_number = ?, carrier = 'Evri', shipping_account_id = ?, label_file = ?, label_error = NULL, status = CASE WHEN status = 'new' THEN 'labelling' ELSE status END WHERE id = ?`)

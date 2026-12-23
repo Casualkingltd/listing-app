@@ -131,7 +131,7 @@ export function updateOrder(id: number, e: OrderEdit, userId?: number) {
   const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
   d.transaction(() => {
     d.prepare(
-      `UPDATE orders SET buyer_name = ?, address1 = ?, address2 = ?, address3 = ?, city = ?, county = ?, postcode = ?, country = ?, phone = ?, email = ?, total = ?,
+      `UPDATE orders SET buyer_name = enc(?), address1 = enc(?), address2 = enc(?), address3 = enc(?), city = enc(?), county = enc(?), postcode = enc(?), country = ?, phone = enc(?), email = enc(?), total = ?,
          courier_id = CASE WHEN ? THEN ? ELSE courier_id END,
          carrier = CASE WHEN ? AND ? IS NOT NULL THEN (SELECT name FROM couriers WHERE id = ?) ELSE carrier END
        WHERE id = ?`,

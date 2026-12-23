@@ -125,7 +125,7 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
   const findOrder = d.prepare(`SELECT id FROM orders WHERE order_ref = ? AND account_id IS ?`);
   const insOrder = d.prepare(
     `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), ?, enc(?), enc(?), ?, ?)`,
   );
   const insItem = d.prepare(`INSERT INTO order_items (order_id, product_id, sku, title, qty, price, item_ref, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);
@@ -210,7 +210,7 @@ export type TrackingResult = { updated: number; notFound: string[]; missing: str
 /** Orders waiting to ship with their "units x SKU" reference, for matching courier tracking files. */
 function openUnits() {
   const d = db();
-  const orders = d.prepare(`SELECT id, order_ref, postcode FROM orders WHERE status IN ('new','labelling')`).all() as { id: number; order_ref: string; postcode: string | null }[];
+  const orders = d.prepare(`SELECT id, order_ref, dec(postcode) AS postcode FROM orders WHERE status IN ('new','labelling')`).all() as { id: number; order_ref: string; postcode: string | null }[];
   const items = d.prepare(`SELECT order_id, qty, sku FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('new','labelling')) ORDER BY id`).all() as { order_id: number; qty: number; sku: string | null }[];
   return orders.map((o) => ({
     order_ref: o.order_ref,
@@ -302,7 +302,7 @@ export function insertOrder(o: NormalOrder, accountId: number | null): { added: 
     const r = d
       .prepare(
         `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), ?, enc(?), enc(?), ?, ?)`,
       )
       .run(
         accountId, o.order_ref, parseDate(o.order_date), o.buyer_name ?? null, o.address1 ?? null, o.address2 ?? null, o.address3 ?? null,

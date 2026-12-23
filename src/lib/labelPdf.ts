@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { db } from "./db";
+import { readBuyer } from "./secrets";
 import { itemsFor, type OrderRow } from "./shipping";
 import { orderNo } from "./orderNo";
 import { getSettings } from "./settings";
@@ -48,9 +49,9 @@ function box(p: PDFPage, x: number, y: number, w: number, h: number, thick = 1.2
 
 export async function listflowLabels(orderIds: number[]): Promise<Uint8Array | null> {
   if (!orderIds.length) return null;
-  const orders = db()
+  const orders = (db()
     .prepare(`SELECT o.*, c.name AS service_name FROM orders o LEFT JOIN couriers c ON c.id = o.courier_id WHERE o.id IN (${orderIds.map(() => "?").join(",")})`)
-    .all(...orderIds) as (OrderRow & { service_name: string | null })[];
+    .all(...orderIds) as (OrderRow & { service_name: string | null })[]).map(readBuyer);
   if (!orders.length) return null;
   const byId = new Map(orders.map((o) => [o.id, o]));
   const items = itemsFor(orderIds);

@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { BUYER_COLS, decryptText, encryptBytes, encryptText, hasKey, isEncryptedFile } from "./secrets";
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || "./data");
 export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
@@ -12,8 +13,43 @@ function open(): Database.Database {
   const db = new Database(path.join(DATA_DIR, "app.db"));
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // Buyers' details are encrypted in the orders table: write them with enc(?), search them with dec(column).
+  db.function("enc", { deterministic: false }, encryptText);
+  db.function("dec", { deterministic: true }, decryptText);
   migrate(db);
+  encryptSaved(db);
   return db;
+}
+
+/** Encrypts buyers' details and courier labels saved before encryption was added. Finds nothing to do after the first start. */
+function encryptSaved(db: Database.Database) {
+  if (!hasKey()) return;
+  const plain = (c: string) => `(${c} != '' AND ${c} != 'Erased' AND ${c} NOT LIKE 'enc1:%')`;
+  const where = BUYER_COLS.map(plain).join(" OR ");
+  if (db.prepare(`SELECT 1 FROM orders WHERE ${where} LIMIT 1`).get()) {
+    const n = db.prepare(`UPDATE orders SET ${BUYER_COLS.map((c) => `${c} = enc(${c})`).join(", ")} WHERE ${where}`).run().changes;
+    console.log(`Encrypted the buyer's details on ${n} orders.`);
+    // Rewrite the file so the old readable text is not left behind in it.
+    try {
+      db.exec("VACUUM");
+      db.pragma("wal_checkpoint(TRUNCATE)");
+    } catch (e) {
+      console.error("Could not tidy the database after encrypting:", e);
+    }
+  }
+  const dir = path.join(DATA_DIR, "labels");
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!f.endsWith(".pdf")) continue;
+    try {
+      const file = path.join(dir, f);
+      const b = fs.readFileSync(file);
+      if (isEncryptedFile(b)) continue;
+      fs.writeFileSync(`${file}.tmp`, encryptBytes(b));
+      fs.renameSync(`${file}.tmp`, file);
+    } catch (e) {
+      console.error(`Could not encrypt the label ${f}:`, e);
+    }
+  }
 }
 
 // Each entry runs once, in order. Add new entries at the end; never edit old ones.

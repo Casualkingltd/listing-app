@@ -2,6 +2,7 @@ import { targetPriceFor } from "../profit";
 import { repricedPrice } from "../competitors";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
+import { readBuyer } from "../secrets";
 import { getListings, getProduct, imagesForChannel } from "../products";
 import { listingKeyFor } from "../channels";
 import { channelImage } from "../imagePresets";
@@ -440,6 +441,7 @@ export async function sendOrdersToClickDrop(orderIds: number[]) {
         .prepare(`SELECT * FROM orders WHERE id IN (${orderIds.map(() => "?").join(",")}) AND clickdrop_id IS NULL AND status IN ('new','labelling')`)
         .all(...orderIds)
     : []) as (Record<string, string | number | null> & { id: number })[];
+  orders.forEach(readBuyer);
   if (!orders.length) return { sent: 0, failed: [] as string[] };
   const payload: CdOrder[] = orders.map((o) => {
     const items = db()
