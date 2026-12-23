@@ -82,6 +82,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         Every product and variation in one place. <strong>Keep listed at</strong>: channels never show less than this, and every sale goes on the supplier&apos;s
         next purchase order to bring it back (with more in hand, nothing is ordered until it drops below). <strong>Supplier out of stock</strong>: channels show the
         number you choose (0 or a few you still have), it counts down as it sells, and nothing is ordered.{" "}
+        Every SKU is kept at {defaultQty(s)} until you change it; empty the box to turn it off.{" "}
         {auto ? <>Levels follow sales speed once a day. </> : null}
         <Link href="/settings/misc#stock-control">Stock control settings</Link>
       </p>
@@ -106,7 +107,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 
       {offCount > 0 && (
         <form action={keepAllAction} className="card row">
-          <span>{offCount} SKU(s) are not topped up yet.</span>
+          <span>{offCount} SKU(s) are not topped up (turned off).</span>
           <label className="row" style={{ flexDirection: "row" }}>Keep them all listed at<input name="level" inputMode="numeric" defaultValue={defaultQty(s)} style={{ width: 70 }} /></label>
           <button className="secondary">Turn on</button>
           <span className="hint">Counts the level as stock already there, so only sales from now on are ordered.</span>

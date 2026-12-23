@@ -3,7 +3,7 @@ import { getSettings, ukNow } from "./settings";
 import { autoSend, createPurchaseOrder } from "./purchasing";
 import { createShippingBatch } from "./shipping";
 import { pushStockAll, syncAll } from "./connectors";
-import { applySpeedLevels, emailAlerts } from "./stockControl";
+import { applyDefaultLevels, applySpeedLevels, emailAlerts } from "./stockControl";
 import { moveStock } from "./orders";
 
 // Runs inside the web server, once a minute. Each job runs at most once per UK day,
@@ -21,6 +21,10 @@ function markRan(key: string, today: string) {
 export async function tick(now = new Date()) {
   const { date, time } = ukNow(now);
   const s = getSettings();
+
+  // SKUs without a "Keep listed at" level get the default one, before any purchase order is made.
+  const filled = applyDefaultLevels(moveStock);
+  if (filled) console.log(`[scheduler] ${filled} SKU(s) now kept at the default stock level`);
 
   if (s.po_auto_send === "1") {
     const suppliers = db().prepare(`SELECT * FROM suppliers WHERE order_mode != 'instant' AND cutoff_time IS NOT NULL AND cutoff_time != ''`).all() as Supplier[];

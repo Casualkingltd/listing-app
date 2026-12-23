@@ -9,6 +9,7 @@ import { emailConfigured, sendEmail } from "./email";
 //   purchase order. With more than keep_qty in hand nothing is ordered until it drops below it.
 // supplier_oos: the supplier is out of stock. Channels show manual_qty (0 or a small number you
 //   still have), which counts down as it sells; no top-up and nothing goes on purchase orders.
+// A level nobody has set (keep_qty NULL) is filled in with the default, 10 unless changed; 0 means turned off by hand.
 // Settings live on each SKU that sells: a variation, or a product without variations.
 
 export type StockFields = { stock_qty: number; keep_qty?: number | null; supplier_oos?: number | null; manual_qty?: number | null };
@@ -43,7 +44,7 @@ export function resendStock(productId: number) {
 type Mover = (id: number, change: number, reason: string, ref: string | null, userId: number | null) => void;
 
 /**
- * Sets "Keep listed at" on a product (all its variations) or one variation. null turns it off.
+ * Sets "Keep listed at" on a product (all its variations) or one variation. null or 0 turns it off (kept as 0, so the default is not filled in again).
  * Turning it on counts the level as stock already there, so only units sold from now on are ordered:
  * 0 in hand becomes 10, 4 becomes 10, 15 stays 15, -2 (2 sold, not yet bought) becomes 8.
  * Changing the level moves the count by the same amount while it is below the old level, so sales
@@ -65,12 +66,29 @@ export function setKeepQty(productId: number, level: number | null, move: Mover,
         // (Stock you really hold: set the count on the Stock page.)
         shift = -r.keep_qty;
       }
-      d.prepare(`UPDATE products SET keep_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(lv || null, id);
+      d.prepare(`UPDATE products SET keep_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(lv ?? 0, id);
       if (shift) move(id, shift, lv ? "keep listed at " + lv : "top-up turned off", null, userId);
       resendStock(id);
     }
-    if (!sellingIds(productId).includes(productId)) d.prepare(`UPDATE products SET keep_qty = ? WHERE id = ?`).run(lv || null, productId);
+    if (!sellingIds(productId).includes(productId)) d.prepare(`UPDATE products SET keep_qty = ? WHERE id = ?`).run(lv ?? 0, productId);
   })();
+}
+
+/** Gives every SKU whose level was never set the default one (10 unless changed in Settings). Levels set or
+ *  turned off by hand are left alone. Returns how many SKUs it filled in. */
+export function applyDefaultLevels(move: Mover): number {
+  const level = defaultQty();
+  if (level <= 0) return 0;
+  const d = db();
+  const ids = (d
+    .prepare(`SELECT id FROM products p WHERE p.keep_qty IS NULL AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`)
+    .all() as { id: number }[]).map((r) => r.id);
+  d.transaction(() => {
+    for (const id of ids) setKeepQty(id, level, move, null);
+    // Parents show the level of their variations.
+    d.prepare(`UPDATE products SET keep_qty = ? WHERE keep_qty IS NULL AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)`).run(level);
+  })();
+  return ids.length;
 }
 
 /** Supplier out of stock on (channels show `show`, counting down as it sells) or off (top-ups start again). */

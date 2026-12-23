@@ -535,7 +535,7 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now')),
      PRIMARY KEY (account_id, product_id)
    );`,
-  // Stock control. keep_qty: channels never show less than this and each sale is reordered to bring it back (NULL = off).
+  // Stock control. keep_qty: channels never show less than this and each sale is reordered to bring it back (0 = off, NULL = not set yet: the default is filled in).
   // supplier_oos: the supplier is out of stock, so top-ups stop, it is left off purchase orders and channels show manual_qty,
   // which counts down as it sells. Stored on each SKU that sells (a variation, or a product without variations).
   `ALTER TABLE products ADD COLUMN keep_qty INTEGER;
@@ -665,6 +665,13 @@ const MIGRATIONS: string[] = [
    UPDATE purchase_orders SET done_at = COALESCE(whatsapp_sent_at, sent_at, datetime('now'))
      WHERE (whatsapp_sent_at IS NOT NULL OR email_status = 'sent')
        AND (supplier_id NOT IN (SELECT id FROM suppliers WHERE send_via = 'webstore') OR (paid_at IS NOT NULL AND whatsapp_sent_at IS NOT NULL));`,
+  // A stock level nobody has set (NULL) is now filled in with the default, so a level turned off by hand becomes 0:
+  // SKUs whose last level change was turning it off, and products whose variations are all off.
+  `UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL AND 'top-up turned off' =
+     (SELECT m.reason FROM stock_moves m WHERE m.product_id = products.id AND (m.reason = 'top-up turned off' OR m.reason LIKE 'keep listed at %') ORDER BY m.id DESC LIMIT 1);
+   UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL
+     AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)
+     AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);`,
 ];
 
 function migrate(db: Database.Database) {
