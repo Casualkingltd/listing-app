@@ -15,15 +15,16 @@ conf() { # shellcheck disable=SC1090
 
 build() { say "Building ListFlow. This takes a few minutes..."; docker build -q -t listflow:new "$APP" >/dev/null || die "the build failed. The version already running was not touched."; }
 
-run_app() { # image, extra docker options...
-  local image=$1; shift
+run_app() { # image, network, extra docker options...
+  local image=$1 net=$2; shift 2
   docker rm -f listflow >/dev/null 2>&1 || true
-  docker run -d --name listflow --network listflow --restart unless-stopped --env-file "$ENVF" "$@" \
+  docker run -d --name listflow --network "$net" --restart unless-stopped --env-file "$ENVF" "$@" \
     -v "$DATA:/data" --log-opt max-size=20m --log-opt max-file=5 "$image" >/dev/null
 }
 healthy() { local i; for i in $(seq 60); do docker exec listflow node -e 'fetch("http://127.0.0.1:"+(process.env.PORT||3000)+"/login").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
-# Until "switch", this server only shows the copy: it does not sync with the marketplaces.
-start() { if [ -f "$ROOT/live" ]; then run_app "$1"; else run_app "$1" -e DISABLE_SCHEDULER=1; fi; healthy; }
+# Until "switch", this server only shows the copy. It runs on a network with no way out to the internet, so it cannot
+# reach a marketplace, renew a login (which would sign the old server out), or send an email, whatever is pressed.
+start() { if [ -f "$ROOT/live" ]; then run_app "$1" listflow; else run_app "$1" listflow-closed -e DISABLE_SCHEDULER=1 -e LISTFLOW_LOOK_ONLY=1; fi; healthy; }
 
 start_new() { # swaps to the new build, and back if it does not start
   docker image inspect listflow:live >/dev/null 2>&1 && docker tag listflow:live listflow:previous
@@ -41,6 +42,7 @@ start_web() {
   docker rm -f listflow-web >/dev/null 2>&1 || true
   docker run -d --name listflow-web --network listflow --restart unless-stopped -p 80:80 -p 443:443 \
     -v "$ROOT/caddy:/etc/caddy:ro" -v listflow-certs:/data --log-opt max-size=10m --log-opt max-file=3 caddy:2 >/dev/null
+  docker network connect listflow-closed listflow-web
 }
 
 fetch_data() {
@@ -93,11 +95,12 @@ cmd_setup() {
   conf
   install -m 755 "$APP/deploy/listflow" /usr/local/bin/listflow
   docker network inspect listflow >/dev/null 2>&1 || docker network create listflow >/dev/null
+  docker network inspect listflow-closed >/dev/null 2>&1 || docker network create --internal listflow-closed >/dev/null
   build; docker tag listflow:new listflow:live
   fetch_data
   start listflow:live || { docker logs --tail 40 listflow >&2; die "ListFlow did not start."; }
   start_web
-  say "Done. Open https://$DOMAIN and check your orders, products and photos. This is only a copy for looking at: do not change or publish anything on it yet. Railway is still the real one."
+  say "Done. Open https://$DOMAIN and check your orders, products and photos. This copy is for looking only: it cannot change anything or reach your shops. Railway is still the real one."
 }
 
 cmd_copy() { conf; [ ! -f "$ROOT/live" ] || die "this server is already live, so copying again would lose new orders."; lock; fetch_data; start listflow:live || die "ListFlow did not start."; say "Fresh copy is running."; }

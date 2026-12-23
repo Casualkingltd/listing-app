@@ -5,7 +5,7 @@
 1. **Before:** on Railway add a variable `MOVE_TOKEN` (32+ random letters and numbers). It lets the new server copy the data from `/move/export`.
 2. **Set up a test copy** on the new server:
    `curl -fsSL https://raw.githubusercontent.com/casualkingltd/listing-app/main/deploy/listflow -o listflow && sudo bash listflow setup`
-   It asks for the old address, the new address, and everything from Railway's Raw Editor. The test copy does not sync with any marketplace.
+   It asks for the old address, the new address, and everything from Railway's Raw Editor. The test copy has no way out to the internet and nothing can be saved on it, so it cannot reach a marketplace or renew a login.
 3. **Go live:** on Railway set `LISTFLOW_PAUSED=1`. When it has deployed, run `sudo listflow switch`. It takes the last copy, checks it, and starts syncing.
 4. **After:** on Railway add `MOVED_TO=https://NEW-ADDRESS`, remove `LISTFLOW_PAUSED` and `MOVE_TOKEN`. The old address then sends every visit, photos included, to the new one.
 5. Change the callback addresses at eBay, Etsy, Amazon and TikTok, and eBay's account-deletion address.
