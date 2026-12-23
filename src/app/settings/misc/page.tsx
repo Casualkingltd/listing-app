@@ -103,7 +103,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
             <label>
               Quantity for new listings
               <input name="pd_quantity" inputMode="numeric" defaultValue={s.pd_quantity || "10"} placeholder="10" />
-              <span className="hint">Every new product and variation starts at this and is kept topped up to it (Stock control below).</span>
+              <span className="hint">Every product and variation without its own level is kept topped up to this (Stock control below). Changing it does not change levels already set.</span>
             </label>
           </div>
         </div>
