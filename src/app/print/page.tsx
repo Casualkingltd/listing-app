@@ -1,3 +1,4 @@
+import { inHand } from "@/lib/stockControl";
 import { orderNo } from "@/lib/orderNo";
 
 const units = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
@@ -123,9 +124,10 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
   } else if (type === "stock") {
     title = "Stock list";
     const rows = db()
-      .prepare(`SELECT p.sku, p.title, p.stock_location, p.stock_qty, s.name AS supplier FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id`)
-      .all() as { sku: string; title: string | null; stock_location: string | null; stock_qty: number; supplier: string | null }[];
-    body = <Grouped lines={rows.map((r) => ({ sku: r.sku, title: r.title ?? "", row: r.stock_location ?? "", supplier: r.supplier ?? "", qty: r.stock_qty, extra: "Count: ____" }))} group={group} qtyLabel="In hand" />;
+      .prepare(`SELECT p.sku, p.title, p.stock_location, p.stock_qty, p.keep_qty, p.supplier_oos, p.manual_qty, s.name AS supplier FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+        WHERE NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`)
+      .all() as { sku: string; title: string | null; stock_location: string | null; stock_qty: number; keep_qty: number | null; supplier_oos: number; manual_qty: number | null; supplier: string | null }[];
+    body = <Grouped lines={rows.map((r) => ({ sku: r.sku, title: r.title ?? "", row: r.stock_location ?? "", supplier: r.supplier ?? "", qty: inHand(r), extra: "Count: ____" }))} group={group} qtyLabel="In hand" />;
   } else if (type === "collection") {
     // One section per supplier: everything to pick up, so nothing is missed on the collection run.
     title = "Collection run";

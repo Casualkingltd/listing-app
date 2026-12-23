@@ -6,7 +6,7 @@ import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
 import { StockModeFields } from "@/components/StockModeFields";
-import { defaultQty } from "@/lib/stockControl";
+import { defaultQty, inHand } from "@/lib/stockControl";
 import { saveStockRowAction, setPhotoModeAction } from "@/app/workflow-actions";
 import { ForgetChange, RememberMade } from "@/app/products/new/StartNewProduct";
 import Link from "next/link";
@@ -289,7 +289,7 @@ export default async function ProductPage({
             approved
             hasVariants={variants.length > 0}
             main={{ id: p.id, sku: p.sku, ean: p.ean ?? "" }}
-            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(v.stock_qty), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options, weight: v.weight_g != null ? String(v.weight_g) : "", supplier_sku: v.supplier_sku ?? "", cost: v.cost_price != null ? String(v.cost_price) : "", row: v.stock_location ?? "" }))}
+            rows={(variants.length ? variants : [{ ...p, options: {} as Record<string, string> }]).map((v) => ({ id: v.id, sku: v.sku, ean: v.ean ?? "", image: v.image ?? "", qty: String(inHand(v)), price: v.sell_price != null ? v.sell_price.toFixed(2) : "", options: v.options, weight: v.weight_g != null ? String(v.weight_g) : "", supplier_sku: v.supplier_sku ?? "", cost: v.cost_price != null ? String(v.cost_price) : "", row: v.stock_location ?? "" }))}
             optionNames={[...new Set(variants.flatMap((v) => Object.keys(v.options)))]}
             images={p.images}
             aiSku={aiSku}
@@ -519,7 +519,8 @@ export default async function ProductPage({
           <label>Supplier's code<input name="supplier_sku" defaultValue={p.supplier_sku ?? ""} /></label>
           <label>Cost price (£)<input name="cost_price" defaultValue={p.cost_price ?? ""} /></label>
           <label>Selling price (£)<input name="sell_price" defaultValue={p.sell_price ?? ""} /></label>
-          <label>Stock in hand<input name="stock_qty" defaultValue={p.stock_qty} /></label>
+          <label>Stock in hand<input name="stock_qty" defaultValue={variants.length ? p.stock_qty : inHand(p)} /></label>
+          <input type="hidden" name="stock_was" value={variants.length ? p.stock_qty : inHand(p)} />
           <label>Stockroom row<input name="stock_location" defaultValue={p.stock_location ?? ""} placeholder="e.g. Row 4" /></label>
           <label>Weight with packaging (g)<input name="weight_g" defaultValue={p.weight_g ?? ""} /></label>
           <label>Shipping cost (£) <span className="hint">optional: leave empty to use the Evri band for its weight</span><input name="ship_cost" defaultValue={p.ship_cost ?? ""} /></label>
