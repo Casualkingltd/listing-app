@@ -237,8 +237,13 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       warnings.push(`Variations: ${e instanceof Error ? e.message : e}`);
     }
   }
-  // Quantity for new listings (Settings → Product defaults, 10 unless changed): each SKU starts at it and is kept topped up to it.
-  {
+  // "I have stock": the quantities typed are exact counts.
+  if (f.get("stock_mode") === "own") {
+    const typed = num(f, "stock_qty");
+    if (sellingIds(id).includes(id) && typed != null && typed > 0) moveStock(id, Math.round(typed), "stock count", null, user.id);
+    db().prepare(`UPDATE products SET keep_qty = 0 WHERE id = ? OR parent_id = ?`).run(id, id);
+  } else {
+    // Picked up from the supplier: each SKU starts at the quantity (Settings → Product defaults, 10 unless changed) and is kept topped up to it.
     const dq = defaultQty();
     const typed = num(f, "stock_qty");
     const ids = sellingIds(id);
@@ -247,7 +252,7 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       const level = sid === id ? (typed != null && typed >= 0 ? Math.round(typed) : dq) : r.stock_qty > 0 ? r.stock_qty : dq;
       if (level > 0) setKeepQty(sid, level, moveStock, user.id);
     }
-    if (!ids.includes(id)) db().prepare(`UPDATE products SET keep_qty = ? WHERE id = ?`).run(dq || null, id);
+    if (!ids.includes(id)) db().prepare(`UPDATE products SET keep_qty = ?, keep_min = ? WHERE id = ?`).run(dq || null, dq || null, id);
   }
   const choice = readPromptChoice(f);
   if (choice) db().prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);
@@ -415,6 +420,8 @@ async function saveIntoProduct(id: number, f: FormData, userId: number): Promise
     return String(v ?? "").trim() && Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
   };
   const updKid = d.prepare(`UPDATE products SET sku = ?, variant = ?, supplier_sku = ?, cost_price = COALESCE(?, cost_price), sell_price = COALESCE(?, sell_price), weight_g = COALESCE(?, weight_g), updated_at = datetime('now') WHERE id = ? AND parent_id = ?`);
+  // SKUs you hold yourself have an exact count that sales change, so it is only changed on the Stock page.
+  const ownStock = (pid: number) => (d.prepare(`SELECT keep_qty FROM products WHERE id = ?`).get(pid) as { keep_qty: number | null }).keep_qty === 0;
   const fresh: VarRow[] = [];
   for (const r of varRows) {
     if (!r.id || !kids.has(r.id)) {
@@ -428,19 +435,24 @@ async function saveIntoProduct(id: number, f: FormData, userId: number): Promise
     updKid.run(sku, JSON.stringify(opts), r.supplier_sku.trim() || null, money(r.cost), money(r.price), Number.isFinite(w) && w > 0 ? Math.round(w) : null, r.id, id);
     if (sku !== cur) linkUnmatchedItems(r.id, sku);
     const q = Number(r.qty);
-    if (r.qty.trim() && Number.isInteger(q) && q >= 0) setKeepQty(r.id, q, moveStock, userId);
+    if (r.qty.trim() && Number.isInteger(q) && q >= 0 && !ownStock(r.id)) setKeepQty(r.id, q, moveStock, userId);
   }
   if (fresh.length) {
     try {
       createVariantRows(id, fresh, moveStock, userId);
-      for (const k of listVariants(id)) if (!kids.has(k.id)) setKeepQty(k.id, k.stock_qty > 0 ? k.stock_qty : defaultQty(), moveStock, userId);
+      const own = ownStock(id);
+      for (const k of listVariants(id)) {
+        if (kids.has(k.id)) continue;
+        if (own) d.prepare(`UPDATE products SET keep_qty = 0 WHERE id = ?`).run(k.id);
+        else setKeepQty(k.id, k.stock_qty > 0 ? k.stock_qty : defaultQty(), moveStock, userId);
+      }
     } catch (e) {
       warnings.push(`Variations: ${e instanceof Error ? e.message : e}`);
     }
   }
   if (!varRows.length && !listVariants(id).length) {
     const q = num(f, "stock_qty");
-    if (q != null && q >= 0) setKeepQty(id, Math.round(q), moveStock, userId);
+    if (q != null && q >= 0 && !ownStock(id)) setKeepQty(id, Math.round(q), moveStock, userId);
   }
   const choice = readPromptChoice(f);
   if (choice) d.prepare(`UPDATE products SET prompt_choice = ? WHERE id = ?`).run(JSON.stringify(choice), id);

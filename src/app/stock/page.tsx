@@ -4,13 +4,14 @@ import { listAccounts } from "@/lib/products";
 import { marketplaceLabel } from "@/lib/channels";
 import { getSettings } from "@/lib/settings";
 import { defaultQty, listedQty, openAlerts, soldInDays, speedLevel } from "@/lib/stockControl";
-import { dismissAlertAction, keepAllAction, saveStockRowAction } from "@/app/workflow-actions";
+import { StockModeFields } from "@/components/StockModeFields";
+import { dismissAlertAction, saveStockRowAction } from "@/app/workflow-actions";
 
 export const dynamic = "force-dynamic";
 
 type Row = {
   id: number; sku: string; title: string | null; variant: string | null; parent_id: number | null; parent_title: string | null; parent_sku: string | null;
-  stock_qty: number; keep_qty: number | null; keep_fixed: number; supplier_oos: number; manual_qty: number | null;
+  stock_qty: number; keep_qty: number | null; keep_min: number | null; keep_fixed: number; supplier_oos: number; manual_qty: number | null;
   stock_location: string | null; supplier_name: string | null; on_order: number;
 };
 
@@ -19,7 +20,8 @@ const SHOW = [
   ["order", "To order"],
   ["oos", "Supplier out of stock"],
   ["fast", "Selling fast"],
-  ["off", "Not topped up"],
+  ["own", "I have stock"],
+  ["pickup", "Pick up from supplier"],
 ] as const;
 
 /** Inventory: every SKU that sells (products and each variation) in one table. */
@@ -30,7 +32,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
     sort === "sku" ? "COALESCE(pp.sku, p.sku), p.sku" : sort === "supplier" ? "s.name, p.sku" : sort === "stock" ? "p.stock_qty, p.sku" : sort === "row" ? "COALESCE(p.stock_location, 'zzz'), p.sku" : "COALESCE(pp.sku, p.sku), p.id";
   const rows = db()
     .prepare(
-      `SELECT p.id, p.sku, p.title, p.variant, p.parent_id, pp.title AS parent_title, pp.sku AS parent_sku, p.stock_qty, p.keep_qty, p.keep_fixed, p.supplier_oos, p.manual_qty,
+      `SELECT p.id, p.sku, p.title, p.variant, p.parent_id, pp.title AS parent_title, pp.sku AS parent_sku, p.stock_qty, p.keep_qty, p.keep_min, p.keep_fixed, p.supplier_oos, p.manual_qty,
          p.stock_location, s.name AS supplier_name,
          COALESCE((SELECT SUM(l.qty - l.received_qty) FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.product_id = p.id AND po.status = 'open'), 0) AS on_order
        FROM products p LEFT JOIN products pp ON pp.id = p.parent_id LEFT JOIN suppliers s ON s.id = p.supplier_id
@@ -46,11 +48,10 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const toOrder = (r: Row) => (r.supplier_oos ? 0 : Math.max(0, level(r) - r.stock_qty - r.on_order));
   const fast = (r: Row) => level(r) > 0 && (sold7.get(r.id) ?? 0) >= Math.max(3, Math.ceil(level(r) / 2));
   const shown = rows.filter((r) =>
-    show === "order" ? toOrder(r) > 0 : show === "oos" ? !!r.supplier_oos : show === "fast" ? fast(r) : show === "off" ? !level(r) && !r.supplier_oos : true,
+    show === "order" ? toOrder(r) > 0 : show === "oos" ? !!r.supplier_oos : show === "fast" ? fast(r) : show === "own" ? !level(r) : show === "pickup" ? level(r) > 0 : true,
   );
   const alerts = openAlerts(30);
   const accounts = listAccounts(true);
-  const offCount = rows.filter((r) => !level(r) && !r.supplier_oos).length;
   const auto = s.stock_auto === "1";
   const here = `/stock?${new URLSearchParams({ ...(q ? { q } : {}), ...(sort ? { sort } : {}), ...(show !== "all" ? { show } : {}) })}`;
   const name = (r: Row) => {
@@ -79,11 +80,10 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       </div>
       {msg && <p className="ok">{msg}</p>}
       <p className="muted" style={{ marginTop: 0 }}>
-        Every product and variation in one place. <strong>Keep listed at</strong>: channels never show less than this, and every sale goes on the supplier&apos;s
-        next purchase order to bring it back (with more in hand, nothing is ordered until it drops below). <strong>Supplier out of stock</strong>: channels show the
-        number you choose (0 or a few you still have), it counts down as it sells, and nothing is ordered.{" "}
-        Every SKU is kept at {defaultQty(s)} until you change it; empty the box to turn it off.{" "}
-        {auto ? <>Levels follow sales speed once a day. </> : null}
+        Each SKU has its own setting. <strong>I have stock</strong>: channels show your exact count, going down as it sells.{" "}
+        <strong>Pick up from supplier</strong>: channels never show less than the minimum ({defaultQty(s)} unless you change it){auto ? ", more when it sells fast," : ""} and
+        every sale goes on the supplier&apos;s next purchase order. <strong>Supplier out of stock</strong>: tick it and channels show the number you choose
+        (0 or a few you still have), it counts down as it sells, and nothing is ordered.{" "}
         <Link href="/settings/misc#stock-control">Stock control settings</Link>
       </p>
 
@@ -105,28 +105,19 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         </div>
       )}
 
-      {offCount > 0 && (
-        <form action={keepAllAction} className="card row">
-          <span>{offCount} SKU(s) are not topped up (turned off).</span>
-          <label className="row" style={{ flexDirection: "row" }}>Keep them all listed at<input name="level" inputMode="numeric" defaultValue={defaultQty(s)} style={{ width: 70 }} /></label>
-          <button className="secondary">Turn on</button>
-          <span className="hint">Counts the level as stock already there, so only sales from now on are ordered.</span>
-        </form>
-      )}
-
       <div className="table-scroll">
         <table className="stock-table">
           <thead>
             <tr>
               <th>SKU</th><th>Product</th><th>Supplier</th><th>In hand</th><th>On channels</th><th>Sold 7 days</th><th>On order</th><th>To order</th>
-              <th>Keep listed at</th><th>Supplier out of stock</th><th>Row, count or adjust</th><th></th>
+              <th>Stock setting</th><th>Supplier out of stock</th><th>Row, count or adjust</th><th></th>
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => {
               const f = `s${r.id}`;
               const sold = sold7.get(r.id) ?? 0;
-              const suggest = auto ? speedLevel(sold14.get(r.id) ?? 0, s) : null;
+              const suggest = auto ? speedLevel(sold14.get(r.id) ?? 0, s, r.keep_min) : null;
               return (
                 <tr key={r.id} className={r.supplier_oos ? "muted-row" : ""}>
                   <td style={{ whiteSpace: "nowrap" }}><Link href={`/products/${r.parent_id ?? r.id}`}>{r.sku}</Link></td>
@@ -135,20 +126,20 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                   <td className={r.stock_qty < 0 ? "error" : ""}><strong>{r.stock_qty}</strong></td>
                   <td>
                     <strong>{listedQty(r)}</strong>
-                    {r.supplier_oos ? <span className="badge error" style={{ marginLeft: 4 }}>paused</span> : level(r) ? null : <span className="badge draft" style={{ marginLeft: 4 }}>not topped up</span>}
+                    {r.supplier_oos ? <span className="badge error" style={{ marginLeft: 4 }}>paused</span> : null}
                   </td>
                   <td>{sold || ""}{fast(r) && <span className="badge listed" style={{ marginLeft: 4 }}>fast</span>}</td>
                   <td>{r.on_order || ""}</td>
                   <td>{toOrder(r) ? <strong>{toOrder(r)}</strong> : ""}</td>
                   <td>
-                    <input form={f} name="keep_qty" inputMode="numeric" defaultValue={level(r) || ""} placeholder="off" style={{ width: 60 }} />
+                    <StockModeFields key={`${level(r)}-${r.keep_min}-${r.stock_qty}`} form={f} pickup={level(r) > 0} count={r.stock_qty} min={r.keep_min || level(r)} level={level(r)} defaultMin={defaultQty(s) || 10} />
                     <input form={f} type="hidden" name="has_fixed" value="1" />
-                    {auto && (
+                    {auto && level(r) > 0 && (
                       <label className="hint" style={{ display: "block", fontWeight: 400 }} title={suggest != null ? `Sales speed suggests ${suggest}` : undefined}>
-                        <input form={f} type="checkbox" name="keep_fixed" defaultChecked={!!r.keep_fixed} style={{ width: "auto" }} /> fixed
+                        <input form={f} type="checkbox" name="keep_fixed" defaultChecked={!!r.keep_fixed} style={{ width: "auto" }} /> do not raise
                       </label>
                     )}
-                    {!auto && r.keep_fixed ? <input form={f} type="hidden" name="keep_fixed" value="on" /> : null}
+                    {!(auto && level(r) > 0) && r.keep_fixed ? <input form={f} type="hidden" name="keep_fixed" value="on" /> : null}
                   </td>
                   <td>
                     <input form={f} type="hidden" name="has_oos" value="1" />

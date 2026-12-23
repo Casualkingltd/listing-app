@@ -22,7 +22,7 @@ export async function tick(now = new Date()) {
   const { date, time } = ukNow(now);
   const s = getSettings();
 
-  // SKUs without a "Keep listed at" level get the default one, before any purchase order is made.
+  // SKUs without a stock level get the default one, before any purchase order is made.
   const filled = applyDefaultLevels(moveStock);
   if (filled) console.log(`[scheduler] ${filled} SKU(s) now kept at the default stock level`);
 

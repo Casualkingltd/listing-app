@@ -15,7 +15,7 @@ export type ShortfallLine = {
   stock_location: string | null;
   stock_qty: number;
   on_order: number;
-  /** "Keep listed at" level (0 = order only what was sold beyond stock) */
+  /** stock level (0 = order only what was sold beyond stock) */
   level: number;
   need: number;
   cost_price: number | null;
@@ -23,7 +23,7 @@ export type ShortfallLine = {
 
 /**
  * What to order from a supplier: for each of its SKUs, enough to bring stock back up to its
- * "Keep listed at" level (or to zero when it has none: units sold beyond stock in hand),
+ * stock level (or to zero when it has none: units sold beyond stock in hand),
  * minus anything already on an open PO. Stock above the level absorbs sales, so nothing is
  * ordered until it drops below it. SKUs whose supplier is out of stock are left off.
  */

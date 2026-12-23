@@ -585,14 +585,14 @@ export async function saveCutoffsAction(f: FormData) {
 
 // ---------- Stock control ----------
 
-/** One row of the Stock page (or the whole product, from its page): row, count, keep-at level, supplier out of stock. */
+/** One row of the Stock page (or the whole product, from its page): row, count, how it is stocked (exact count, or picked up with a minimum), supplier out of stock. */
 export async function saveStockRowAction(f: FormData) {
   const user = await requireUser();
   const id = Number(f.get("id"));
   if (!id) return;
   const d = db();
-  const cur = d.prepare(`SELECT stock_qty, keep_qty, keep_fixed, supplier_oos, manual_qty FROM products WHERE id = ?`).get(id) as
-    | { stock_qty: number; keep_qty: number | null; keep_fixed: number; supplier_oos: number; manual_qty: number | null }
+  const cur = d.prepare(`SELECT stock_qty, keep_qty, keep_min, keep_fixed, supplier_oos, manual_qty FROM products WHERE id = ?`).get(id) as
+    | { stock_qty: number; keep_qty: number | null; keep_min: number | null; keep_fixed: number; supplier_oos: number; manual_qty: number | null }
     | undefined;
   if (!cur) return;
   const location = f.get("stock_location");
@@ -604,11 +604,19 @@ export async function saveStockRowAction(f: FormData) {
       if (n !== cur.stock_qty) moveStock(id, n - cur.stock_qty, "stock count", null, user.id);
     } else if (n !== 0) moveStock(id, n, String(f.get("reason") || "adjustment"), null, user.id);
   }
-  if (f.has("keep_qty")) {
-    const k = String(f.get("keep_qty") ?? "").trim();
-    const level = k === "" ? null : parseInt(k, 10);
-    if (level === null || Number.isFinite(level)) {
-      if ((level || null) !== (cur.keep_qty || null)) setKeepQty(id, level, moveStock, user.id);
+  const mode = f.get("stock_mode");
+  if (mode === "pickup") {
+    const min = parseInt(String(f.get("keep_min") ?? ""), 10);
+    // Only when changed: saving a product with variations keeps the minimum each one was given.
+    if (Number.isFinite(min) && min > 0 && !(cur.keep_qty && min === (cur.keep_min || cur.keep_qty))) setKeepQty(id, min, moveStock, user.id);
+  } else if (mode === "own") {
+    if (cur.keep_qty !== 0) setKeepQty(id, 0, moveStock, user.id);
+    const typed = String(f.get("own_count") ?? "").trim();
+    const count = parseInt(typed, 10);
+    // Only a count that was changed is saved, so sales made while the page was open are not undone.
+    if (Number.isFinite(count) && typed !== String(f.get("own_was") ?? "")) {
+      const now = (d.prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(id) as { stock_qty: number }).stock_qty;
+      if (count !== now) moveStock(id, count - now, "stock count", null, user.id);
     }
   }
   if (f.has("has_fixed")) {
@@ -625,21 +633,6 @@ export async function saveStockRowAction(f: FormData) {
   revalidatePath(`/products/${id}`);
   const back = String(f.get("back") || "");
   if (back.startsWith("/")) redirect(back);
-}
-
-/** Stock page: give every SKU without a level the "Keep listed at" level. */
-export async function keepAllAction(f: FormData) {
-  const user = await requireUser();
-  const level = parseInt(String(f.get("level") ?? ""), 10);
-  if (!Number.isFinite(level) || level <= 0) return;
-  const ids = (db()
-    .prepare(`SELECT id FROM products p WHERE (p.keep_qty IS NULL OR p.keep_qty <= 0) AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`)
-    .all() as { id: number }[]).map((r) => r.id);
-  for (const id of ids) setKeepQty(id, level, moveStock, user.id);
-  // Parents show the level of their variations.
-  db().prepare(`UPDATE products SET keep_qty = ? WHERE (keep_qty IS NULL OR keep_qty <= 0) AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)`).run(level);
-  revalidatePath("/stock");
-  redirect(`/stock?msg=${encodeURIComponent(`${ids.length} SKU(s) are now kept topped up at ${level}.`)}`);
 }
 
 export async function dismissAlertAction(f: FormData) {

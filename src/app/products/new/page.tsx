@@ -36,7 +36,7 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
       notes: ep.notes ?? "",
       b_cost: ep.cost_price != null ? String(ep.cost_price) : "",
       b_price: ep.sell_price != null ? ep.sell_price.toFixed(2) : "",
-      stock_qty: String(ep.keep_qty ?? ep.stock_qty ?? ""),
+      stock_qty: String(ep.keep_qty ? ep.keep_min ?? ep.keep_qty : ep.stock_qty ?? ""),
       b_condition: b.condition ?? "",
       b_handling_days: b.handling_days ?? "",
       b_material: b.material ?? "",
@@ -61,12 +61,13 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
     return {
       id: ep.id,
       sku: ep.sku,
+      ownStock: ep.keep_qty === 0,
       values,
       accounts: Object.keys(targets).map(Number),
       prices,
       photos: ep.images.length,
       images: ep.images.slice(0, 12),
-      rows: kids.map((k) => ({ id: k.id, options: k.options, supplier_sku: k.supplier_sku ?? "", sku: k.sku, cost: k.cost_price != null ? String(k.cost_price) : "", price: k.sell_price != null ? k.sell_price.toFixed(2) : "", qty: String(k.keep_qty ?? k.stock_qty ?? ""), weight: k.weight_g != null ? String(k.weight_g) : "", image: k.image ?? "" })),
+      rows: kids.map((k) => ({ id: k.id, options: k.options, supplier_sku: k.supplier_sku ?? "", sku: k.sku, cost: k.cost_price != null ? String(k.cost_price) : "", price: k.sell_price != null ? k.sell_price.toFixed(2) : "", qty: String(k.keep_qty ? k.keep_min ?? k.keep_qty : k.stock_qty ?? ""), weight: k.weight_g != null ? String(k.weight_g) : "", image: k.image ?? "" })),
     };
   })() : null;
   const choice = ep?.prompt_choice ? (JSON.parse(ep.prompt_choice) as PromptChoice) : null;

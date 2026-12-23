@@ -672,6 +672,34 @@ const MIGRATIONS: string[] = [
    UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL
      AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)
      AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);`,
+  // Two ways to stock a SKU: keep_qty 0 = "I have stock" (exact count), above 0 = "Pick up from supplier".
+  // keep_min: the lowest level typed for a picked-up SKU; keep_qty rises above it when it sells fast (on from now).
+  // SKUs never given a level: with stock in hand they keep their exact count, the rest are filled in with the default.
+  `ALTER TABLE products ADD COLUMN keep_min INTEGER;
+   UPDATE products SET keep_min = keep_qty WHERE keep_qty > 0
+     AND (keep_fixed = 1 OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'stock_auto' AND value = '1'));
+   UPDATE products SET keep_min = MIN(keep_qty, COALESCE(NULLIF(CAST((SELECT value FROM settings WHERE key = 'pd_quantity') AS INTEGER), 0), 10))
+     WHERE keep_qty > 0 AND keep_min IS NULL;
+   UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL AND stock_qty > 0
+     AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id);
+   UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL
+     AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)
+     AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);
+   -- On 23 Dec 2026 every SKU without a level was raised to the default, ones with stock in hand too. Those get their
+   -- count back and become "I have stock", unless their level or count was changed by hand since.
+   CREATE TEMP TABLE raised AS SELECT m.id AS move_id, m.product_id, m.change FROM stock_moves m JOIN products p ON p.id = m.product_id
+     WHERE m.user_id IS NULL AND m.reason LIKE 'keep listed at %' AND m.created_at >= '2026-12-23 13:05:00' AND m.created_at < '2026-12-24 03:00:00'
+       AND m.reason = 'keep listed at ' || p.keep_qty
+       AND NOT EXISTS (SELECT 1 FROM stock_moves x WHERE x.product_id = m.product_id AND x.id != m.id AND (x.reason LIKE 'keep listed at %' OR x.reason = 'top-up turned off'))
+       AND NOT EXISTS (SELECT 1 FROM stock_moves x WHERE x.product_id = m.product_id AND x.id > m.id AND x.reason = 'stock count')
+       AND p.stock_qty - (SELECT SUM(x.change) FROM stock_moves x WHERE x.product_id = m.product_id AND x.id >= m.id) > 0;
+   UPDATE products SET keep_qty = 0, keep_min = NULL, stock_qty = stock_qty - (SELECT r.change FROM raised r WHERE r.product_id = products.id)
+     WHERE id IN (SELECT product_id FROM raised);
+   INSERT INTO stock_moves (product_id, change, reason) SELECT product_id, -change, 'exact count put back' FROM raised;
+   UPDATE products SET keep_qty = 0, keep_min = NULL WHERE EXISTS (SELECT 1 FROM raised r JOIN products c ON c.id = r.product_id WHERE c.parent_id = products.id)
+     AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);
+   DROP TABLE raised;
+   INSERT INTO settings (key, value) VALUES ('stock_auto', '1') ON CONFLICT(key) DO UPDATE SET value = '1';`,
 ];
 
 function migrate(db: Database.Database) {
@@ -736,6 +764,7 @@ export type ProductRow = {
   ref_text?: string | null;
   stock_qty: number;
   keep_qty?: number | null;
+  keep_min?: number | null;
   supplier_oos?: number;
   manual_qty?: number | null;
   keep_fixed?: number;

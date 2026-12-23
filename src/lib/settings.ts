@@ -41,9 +41,9 @@ export const SETTING_KEYS = [
   "pd_weight",
   "pd_weight_unit",
   "pd_photo_mode", // "original" or "auto": photos choice new products start with (the last one chosen)
-  "pd_quantity", // quantity for new listings, also the "Keep listed at" level (empty = 10)
+  "pd_quantity", // quantity for new listings, also the stock level (empty = 10)
   // Stock control
-  "stock_auto", // "1": each "Keep listed at" level follows sales speed once a day (fast sellers keep more)
+  "stock_auto", // "1": each stock level follows sales speed once a day (fast sellers keep more)
   "stock_cover_days", // days of sales to keep listed (default 7)
   "stock_min", // lowest level when it follows sales speed (default 5)
   "stock_max", // highest level (default 50)

@@ -5,6 +5,8 @@ import { approveAllListingsAction, approveAndPublishAction, checkAmazonAction, p
 import { accountOptions } from "@/lib/pickers";
 import { AccountPicker } from "@/components/AccountPicker";
 import { addPhotos, deleteProduct, regenerate, removePhoto, setTargets, updateProduct } from "@/app/actions";
+import { StockModeFields } from "@/components/StockModeFields";
+import { defaultQty } from "@/lib/stockControl";
 import { saveStockRowAction, setPhotoModeAction } from "@/app/workflow-actions";
 import { ForgetChange, RememberMade } from "@/app/products/new/StartNewProduct";
 import Link from "next/link";
@@ -303,17 +305,22 @@ export default async function ProductPage({
             <input type="hidden" name="id" value={p.id} />
             <input type="hidden" name="back" value={`/products/${p.id}#skus`} />
             <input type="hidden" name="has_oos" value="1" />
-            <label className="row" style={{ flexDirection: "row" }}>
-              Keep listed at
-              <input name="keep_qty" inputMode="numeric" defaultValue={p.keep_qty && p.keep_qty > 0 ? p.keep_qty : ""} placeholder="off" style={{ width: 70 }} />
-            </label>
+            <StockModeFields
+              key={`${p.keep_qty}-${p.keep_min}-${p.stock_qty}`}
+              pickup={p.keep_qty !== 0}
+              count={p.stock_qty}
+              min={p.keep_min || p.keep_qty || defaultQty(settings) || 10}
+              level={variants.length ? 0 : p.keep_qty ?? 0}
+              defaultMin={defaultQty(settings) || 10}
+              askCount={!variants.length}
+            />
             <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
               <input type="checkbox" name="supplier_oos" defaultChecked={!!p.supplier_oos} style={{ width: "auto" }} /> Supplier out of stock, show
               <input name="show_qty" inputMode="numeric" defaultValue={p.manual_qty ?? 0} style={{ width: 60 }} />
             </label>
             <button className="secondary">Save stock control</button>
             <span className="hint">
-              {variants.length ? "For every variation. " : ""}Channels never show less than the level and each sale is reordered.
+              {variants.length ? "For every variation. " : ""}I have stock: channels show the exact count. Pick up from supplier: never less than the minimum, more when it sells fast, and each sale is reordered.
               Supplier out of stock: channels show your number, nothing is ordered. <Link href={`/stock?q=${encodeURIComponent(p.sku)}`}>Each SKU on the Stock page</Link>
             </span>
           </form>
