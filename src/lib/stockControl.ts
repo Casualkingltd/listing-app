@@ -2,14 +2,17 @@ import { db } from "./db";
 import { getSettings } from "./settings";
 import { emailConfigured, sendEmail } from "./email";
 
-// Stock control: keep every listing topped up.
+// Stock control. Each SKU is stocked one of two ways:
+//   "I have stock" (keep_qty 0): channels show the exact count in hand.
+//   "Pick up from supplier" (keep_qty above 0): kept topped up to a level, never below keep_min, higher when it sells fast.
+// and either can be marked supplier out of stock.
 //
-// keep_qty ("Keep listed at", e.g. 10): channels never show less than this while the supplier has stock.
+// keep_qty (the level, e.g. 10): channels never show less than this while the supplier has stock.
 //   stock_qty below keep_qty is what was sold and not yet bought back, so it goes on the supplier's
 //   purchase order. With more than keep_qty in hand nothing is ordered until it drops below it.
 // supplier_oos: the supplier is out of stock. Channels show manual_qty (0 or a small number you
 //   still have), which counts down as it sells; no top-up and nothing goes on purchase orders.
-// A level nobody has set (keep_qty NULL) is filled in with the default, 10 unless changed; 0 means turned off by hand.
+// A level nobody has set (keep_qty NULL) is filled in with the default, 10 unless changed; 0 is the exact count.
 // Settings live on each SKU that sells: a variation, or a product without variations.
 
 export type StockFields = { stock_qty: number; keep_qty?: number | null; supplier_oos?: number | null; manual_qty?: number | null };
@@ -44,33 +47,37 @@ export function resendStock(productId: number) {
 type Mover = (id: number, change: number, reason: string, ref: string | null, userId: number | null) => void;
 
 /**
- * Sets "Keep listed at" on a product (all its variations) or one variation. null or 0 turns it off (kept as 0, so the default is not filled in again).
+ * Sets the stock level on a product (all its variations) or one variation. null or 0 turns it off (kept as 0, so the default is not filled in again).
  * Turning it on counts the level as stock already there, so only units sold from now on are ordered:
  * 0 in hand becomes 10, 4 becomes 10, 15 stays 15, -2 (2 sold, not yet bought) becomes 8.
- * Changing the level moves the count by the same amount while it is below the old level, so sales
- * waiting to be ordered stay on the purchase order and nothing extra is ordered.
+ * Changing the level keeps the same number of sales waiting to be ordered: nothing extra is ordered because
+ * the level went up. The level typed is also the lowest one (keep_min); bySpeed changes leave that alone.
  * Turning it off takes the level away again (sales still to be ordered stay below zero).
  */
-export function setKeepQty(productId: number, level: number | null, move: Mover, userId: number | null) {
+export function setKeepQty(productId: number, level: number | null, move: Mover, userId: number | null, bySpeed = false) {
   const d = db();
   const lv = level == null || !Number.isFinite(level) ? null : Math.max(0, Math.round(level));
   d.transaction(() => {
     for (const id of sellingIds(productId)) {
-      const r = d.prepare(`SELECT stock_qty, keep_qty FROM products WHERE id = ?`).get(id) as { stock_qty: number; keep_qty: number | null };
+      const r = d.prepare(`SELECT stock_qty, keep_qty, keep_min FROM products WHERE id = ?`).get(id) as { stock_qty: number; keep_qty: number | null; keep_min: number | null };
+      // Saved again with the same minimum while selling fast: the higher level stays.
+      if (!bySpeed && lv && lv === r.keep_min && (r.keep_qty ?? 0) > lv) continue;
       let shift = 0;
       if (lv != null && lv > 0) {
         if (r.keep_qty == null || r.keep_qty <= 0) shift = Math.max(0, lv - Math.max(0, r.stock_qty));
-        else if (r.stock_qty < r.keep_qty) shift = lv - r.keep_qty;
+        else if (r.stock_qty <= r.keep_qty) shift = lv - r.keep_qty;
+        else shift = Math.max(0, lv - r.stock_qty);
       } else if (r.keep_qty != null && r.keep_qty > 0 && r.stock_qty <= r.keep_qty) {
         // Turning it off: the level is taken away again, so sales still to be ordered stay below zero.
         // (Stock you really hold: set the count on the Stock page.)
         shift = -r.keep_qty;
       }
       d.prepare(`UPDATE products SET keep_qty = ?, updated_at = datetime('now') WHERE id = ?`).run(lv ?? 0, id);
+      if (!bySpeed) d.prepare(`UPDATE products SET keep_min = ? WHERE id = ?`).run(lv || null, id);
       if (shift) move(id, shift, lv ? "keep listed at " + lv : "top-up turned off", null, userId);
       resendStock(id);
     }
-    if (!sellingIds(productId).includes(productId)) d.prepare(`UPDATE products SET keep_qty = ? WHERE id = ?`).run(lv ?? 0, productId);
+    if (!sellingIds(productId).includes(productId)) d.prepare(`UPDATE products SET keep_qty = ?, keep_min = ? WHERE id = ?`).run(lv ?? 0, lv || null, productId);
   })();
 }
 
@@ -86,7 +93,7 @@ export function applyDefaultLevels(move: Mover): number {
   d.transaction(() => {
     for (const id of ids) setKeepQty(id, level, move, null);
     // Parents show the level of their variations.
-    d.prepare(`UPDATE products SET keep_qty = ? WHERE keep_qty IS NULL AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)`).run(level);
+    d.prepare(`UPDATE products SET keep_qty = ?, keep_min = ? WHERE keep_qty IS NULL AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)`).run(level, level);
   })();
   return ids.length;
 }
@@ -181,10 +188,10 @@ export async function emailAlerts() {
 
 const intOr = (v: string, d: number) => (/^\d+$/.test(String(v ?? "").trim()) ? parseInt(v, 10) : d);
 
-/** The level sales speed suggests: sales of the last 14 days per day × days to keep, between the lowest and highest. */
-export function speedLevel(sold14: number, s = getSettings()) {
+/** The level sales speed suggests: sales of the last 14 days per day × days to keep, never under the SKU's own minimum. */
+export function speedLevel(sold14: number, s = getSettings(), keepMin?: number | null) {
   const cover = Math.max(1, intOr(s.stock_cover_days, 7));
-  const min = intOr(s.stock_min, defaultQty(s));
+  const min = keepMin && keepMin > 0 ? keepMin : intOr(s.stock_min, defaultQty(s));
   const max = Math.max(min, intOr(s.stock_max, 50));
   return Math.min(max, Math.max(min, Math.ceil((sold14 / 14) * cover)));
 }
@@ -196,15 +203,15 @@ export function applySpeedLevels(move: Mover): number {
   const sold = soldInDays(14);
   const rows = db()
     .prepare(
-      `SELECT p.id, p.sku, p.keep_qty FROM products p WHERE p.keep_qty > 0 AND p.keep_fixed = 0 AND p.supplier_oos = 0
+      `SELECT p.id, p.sku, p.keep_qty, p.keep_min FROM products p WHERE p.keep_qty > 0 AND p.keep_fixed = 0 AND p.supplier_oos = 0
        AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`,
     )
-    .all() as { id: number; sku: string; keep_qty: number }[];
+    .all() as { id: number; sku: string; keep_qty: number; keep_min: number | null }[];
   let n = 0;
   for (const r of rows) {
-    const lv = speedLevel(sold.get(r.id) ?? 0, s);
+    const lv = speedLevel(sold.get(r.id) ?? 0, s, r.keep_min);
     if (lv === r.keep_qty) continue;
-    setKeepQty(r.id, lv, move, null);
+    setKeepQty(r.id, lv, move, null, true);
     if (lv > r.keep_qty) addAlert(r.id, "level", `${r.sku} is selling fast (${sold.get(r.id) ?? 0} in 14 days): now kept at ${lv} (was ${r.keep_qty}).`);
     n++;
   }

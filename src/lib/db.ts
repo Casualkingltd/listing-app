@@ -672,6 +672,18 @@ const MIGRATIONS: string[] = [
    UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL
      AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)
      AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);`,
+  // Two ways to stock a SKU: keep_qty 0 = "I have stock" (exact count), above 0 = "Pick up from supplier".
+  // keep_min: the lowest level typed for a picked-up SKU; keep_qty rises above it when it sells fast (on from now).
+  // SKUs never given a level: with stock in hand they keep their exact count, the rest are filled in with the default.
+  `ALTER TABLE products ADD COLUMN keep_min INTEGER;
+   UPDATE products SET keep_min = keep_qty WHERE keep_qty > 0
+     AND (keep_fixed = 1 OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'stock_auto' AND value = '1'));
+   UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL AND stock_qty > 0
+     AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id);
+   UPDATE products SET keep_qty = 0 WHERE keep_qty IS NULL
+     AND EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id)
+     AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = products.id AND c.keep_qty IS NOT 0);
+   INSERT INTO settings (key, value) VALUES ('stock_auto', '1') ON CONFLICT(key) DO UPDATE SET value = '1';`,
 ];
 
 function migrate(db: Database.Database) {
@@ -736,6 +748,7 @@ export type ProductRow = {
   ref_text?: string | null;
   stock_qty: number;
   keep_qty?: number | null;
+  keep_min?: number | null;
   supplier_oos?: number;
   manual_qty?: number | null;
   keep_fixed?: number;

@@ -13,7 +13,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - CSV export per channel or per account.
 - Orders: import CSV from Click & Drop, eBay, Amazon, Etsy or any channel (column names are recognised automatically; re-imports are skipped). Each sale reduces stock.
 - Stock: one count per SKU, adjustments and stock counts, stock files per account.
-- Stock control: each SKU is kept listed at a level (10 by default, filled in by itself on every SKU until you change it or turn it off). Channels never show less, each sale goes on the supplier's purchase order to bring it back, and stock above the level is used up first. A supplier out of stock switch shows a number you choose (counting down) and stops ordering. Levels can follow sales speed once a day, and alerts (oversold, supplier out of stock, fast sellers) show on the Stock page and can be emailed.
+- Stock control: each SKU is set to **I have stock** (channels show the exact count) or **Pick up from supplier** (channels never show less than its minimum, 10 by default, each sale goes on the supplier's purchase order, and the level rises once a day when it sells fast). A supplier out of stock tick shows a number you choose (counting down) and stops ordering. Alerts (oversold, supplier out of stock, fast sellers) show on the Stock page and can be emailed.
 - Purchase orders: at each supplier's cut-off the shortfall (sold beyond stock, minus open POs) becomes a PO and is emailed. Book goods in to add stock.
 - Shipping: at the dispatch cut-off, new orders go into a Click & Drop CSV. Upload the tracking file back; download tracking files per account.
 - Printing: pick lists, packing slips, POs, stock lists grouped by SKU, supplier, item or stockroom row.

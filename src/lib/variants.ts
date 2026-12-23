@@ -34,11 +34,12 @@ export function createVariants(parentId: number, options: { name: string; values
   for (const o of opts) combos = combos.flatMap((c) => o.values.map((v) => ({ ...c, [o.name]: v })));
   if (combos.length > 100) throw new Error("That makes more than 100 variations. Use fewer values.");
   const existing = new Set(listVariants(parentId).map((v) => JSON.stringify(v.options)));
-  // New variations of a product kept topped up start at its level, like the others (0 = turned off).
+  // New variations of a product kept topped up start at its level, like the others (0 = exact count, starting at none).
   const keep = parent.keep_qty != null ? Math.max(0, Math.round(parent.keep_qty)) : null;
+  const keepMin = keep ? Math.round(parent.keep_min ?? keep) : null;
   const ins = db().prepare(
-    `INSERT INTO products (sku, title, parent_id, variant, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, keep_qty, stock_location, weight_g, images, status, created_by, photo_mode)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${keep ?? 0}, ${keep ?? "NULL"}, ?, ?, '[]', 'variant', ?, ?)`,
+    `INSERT INTO products (sku, title, parent_id, variant, supplier_id, supplier_sku, cost_price, sell_price, stock_qty, keep_qty, keep_min, stock_location, weight_g, images, status, created_by, photo_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${keep ?? 0}, ${keep ?? "NULL"}, ${keepMin ?? "NULL"}, ?, ?, '[]', 'variant', ?, ?)`,
   );
   let made = 0;
   db().transaction(() => {

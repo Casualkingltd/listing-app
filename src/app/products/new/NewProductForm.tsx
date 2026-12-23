@@ -69,6 +69,8 @@ function Weight({ name, wt, onChange }: { name: string; wt: Wt; onChange: (w: Wt
 export type Editing = {
   id: number;
   sku: string;
+  /** Kept as an exact count ("I have stock"). */
+  ownStock?: boolean;
   values: Record<string, string>;
   accounts: number[];
   prices: Record<number, { pct: string; gbp: string; price: string; last: "pct" | "gbp" | "price" }>;
@@ -98,7 +100,9 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
     if (!el) return;
     const fd = new FormData(el);
     const keep = ["stock_qty", "b_condition", "b_material", "b_target", "b_care", "b_origin", "b_handling_days", "b_size_l", "b_size_w", "b_size_h", "b_size_unit", "b_weight", "b_weight_unit"];
-    const d = Object.fromEntries(keep.map((k) => [k, String(fd.get(k) ?? "")]));
+    // An exact count belongs to this product, so it is not saved as the quantity for new listings.
+    const isCount = fd.get("stock_mode") === "own" || editing?.ownStock;
+    const d = Object.fromEntries(keep.filter((k) => !(k === "stock_qty" && isCount)).map((k) => [k, String(fd.get(k) ?? "")]));
     setSavedMsg("Saving...");
     try {
       await saveProductDefaultsAction(d);
@@ -385,8 +389,19 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
             <label>
               Quantity
               <input name="stock_qty" inputMode="numeric" defaultValue={defaults.quantity} />
-              <span className="hint">Kept topped up: each sale goes on the supplier&apos;s purchase order.</span>
+              <span className="hint">
+                {editing?.ownStock ? "You hold this stock: change its exact count on the Stock page, not here." : "I have stock: your exact count. Pick up from supplier: the minimum channels show, more when it sells fast."}
+              </span>
             </label>
+            {!editing && (
+              <label>
+                How you stock it
+                <select name="stock_mode" defaultValue="pickup">
+                  <option value="pickup">Pick up from supplier</option>
+                  <option value="own">I have stock</option>
+                </select>
+              </label>
+            )}
             <label data-field="size">
               Parcel size (L × W × H)
               <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
