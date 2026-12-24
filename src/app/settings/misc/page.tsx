@@ -3,7 +3,7 @@ import { emailConfigured } from "@/lib/email";
 import { saveSettingsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { SettingsShell } from "@/components/SettingsShell";
-import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
+import { CONDITIONS, HANDLING_DAYS, PARCEL_TYPES } from "@/lib/basics";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +82,14 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
             </label>
             <label>Target customer<input name="pd_target" defaultValue={s.pd_target} placeholder="e.g. Boys aged 5 to 13" /></label>
             <label>Washing and care<textarea name="pd_care" rows={3} defaultValue={s.pd_care} placeholder="e.g. Machine wash at 30°C. Do not tumble dry." /></label>
+            <label>
+              Parcel type
+              <select name="pd_parcel_type" defaultValue={s.pd_parcel_type}>
+                <option value="">My own size, Evri price</option>
+                {PARCEL_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+              </select>
+              <span className="hint">Royal Mail types use Royal Mail Tracked 48 postage in the profit.</span>
+            </label>
             <label>
               Parcel size (L × W × H)
               <div className="dims">

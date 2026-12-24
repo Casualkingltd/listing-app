@@ -530,7 +530,7 @@ export default async function ProductPage({
           <input type="hidden" name="stock_was" value={variants.length ? p.stock_qty : inHand(p)} />
           <label>Stockroom row<input name="stock_location" defaultValue={p.stock_location ?? ""} placeholder="e.g. Row 4" /></label>
           <label>Weight with packaging (g)<input name="weight_g" defaultValue={p.weight_g ?? ""} /></label>
-          <label>Shipping cost (£) <span className="hint">optional: leave empty to use the Evri band for its weight</span><input name="ship_cost" defaultValue={p.ship_cost ?? ""} /></label>
+          <label>Shipping cost (£) <span className="hint">optional: leave empty to use the price for its weight and parcel type</span><input name="ship_cost" defaultValue={p.ship_cost ?? ""} /></label>
         </div>
         <div><SubmitButton className="secondary" pending="Saving...">Save details</SubmitButton></div>
       </form>

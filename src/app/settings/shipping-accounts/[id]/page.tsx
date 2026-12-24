@@ -203,11 +203,11 @@ export default async function CourierPage({ params, searchParams }: { params: Pr
         </form>
       )}
 
-      {tab === "costs" && (a.courier === "evri" ? (
+      {tab === "costs" && (a.courier === "evri" || a.courier === "royalmail" ? (
         <PostageForm back={`${base}?tab=costs`} />
       ) : (
         <div className="card">
-          <p style={{ marginTop: 0 }}>Profit on every channel is worked out with Evri&apos;s price bands for now, so postage costs are set on your Evri courier page.</p>
+          <p style={{ marginTop: 0 }}>Profit on every channel is worked out with Evri and Royal Mail prices for now, so postage costs are set on your Evri or Royal Mail courier page.</p>
           <p className="hint" style={{ marginBottom: 0 }}>Tell me if you want {info.label} prices used for orders sent with it, and I&apos;ll add them here.</p>
         </div>
       ))}

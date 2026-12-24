@@ -279,6 +279,8 @@ fieldset.box { border: 1px solid var(--line); border-radius: 12px; padding: 12px
 fieldset.box legend { font-weight: 700; padding: 0 6px; }
 .dims { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr) 76px; gap: 8px; align-items: center; }
 .dims span { color: var(--muted); }
+.dims input { padding-left: 8px; padding-right: 4px; }
+.dims { gap: 6px; }
 .wt { display: grid; grid-template-columns: minmax(0,1fr) 76px; gap: 8px; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .checks label { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }

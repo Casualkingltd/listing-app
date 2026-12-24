@@ -2,10 +2,11 @@ import { db, type Account } from "./db";
 import { applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
 import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
-import { bandFor, calcProfit, priceForTarget, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
-export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS } from "./profitCalc";
-import { FEE_KEYS, PARCEL_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type ParcelKey, type PostageKey, type PostageTable } from "./profitCalc";
-export type { Fees, FeeKey, PostageKey, ParcelKey, PostageTable } from "./profitCalc";
+import { parcelType, parseJson, type Package } from "./basics";
+import { bandFor, biggestType, calcProfit, priceForTarget, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
+export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS, ROYAL_MAIL_KEYS } from "./profitCalc";
+import { FEE_KEYS, PARCEL_KEYS, POSTAGE_KEYS, ROYAL_MAIL_KEYS, type Fees, type FeeKey, type ParcelKey, type PostageKey, type PostageTable, type RoyalMailKey } from "./profitCalc";
+export type { Fees, FeeKey, PostageKey, ParcelKey, PostageTable, RoyalMailKey } from "./profitCalc";
 export { PARCEL_KEYS } from "./profitCalc";
 export type { ProfitLine } from "./profitCalc";
 
@@ -37,18 +38,32 @@ const POSTAGE_DEFAULTS: Record<PostageKey, number> = {
   packaging_cost: 0.15,
 };
 
+// Royal Mail Tracked 48, public online prices from 5 October 2026 (inc. VAT): royalmail.com/sending/uk/tracked-48.
+// Tracked 48 has no Letter price, so a Letter goes at the Large Letter one. A business account's own prices are typed over them.
+const ROYAL_MAIL_DEFAULTS: Record<RoyalMailKey, number> = {
+  rm_letter: 2.9,
+  rm_large_letter: 2.9,
+  rm_small_parcel: 3.75,
+  rm_medium_2kg: 5.7,
+  rm_medium_10kg: 7.55,
+  rm_medium_20kg: 12.25,
+};
+
 export function postageCosts(): PostageTable {
-  const keys = [...POSTAGE_KEYS.map(([k]) => k), "postage_band_1kg", "evri_postable_max", "evri_small_max"];
+  const keys = [...POSTAGE_KEYS.map(([k]) => k), ...ROYAL_MAIL_KEYS.map(([k]) => k), "postage_band_1kg", "evri_postable_max", "evri_small_max"];
   const rows = db().prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).all(...keys) as { key: string; value: string }[];
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  const prices = Object.fromEntries(POSTAGE_KEYS.map(([k]) => [k, m[k] != null && m[k] !== "" ? Number(m[k]) : POSTAGE_DEFAULTS[k]])) as Record<PostageKey, number>;
+  const defaults = { ...POSTAGE_DEFAULTS, ...ROYAL_MAIL_DEFAULTS };
+  const prices = Object.fromEntries(
+    [...POSTAGE_KEYS, ...ROYAL_MAIL_KEYS].map(([k]) => [k, m[k] != null && m[k] !== "" ? Number(m[k]) : defaults[k]]),
+  ) as Record<PostageKey | RoyalMailKey, number>;
   const band = PARCEL_KEYS.some(([k]) => k === m.postage_band_1kg) ? (m.postage_band_1kg as ParcelKey) : "evri_1kg_standard";
   return { ...prices, band1kg: band, postableMax: parseMax(m.evri_postable_max, POSTABLE_MAX), smallMax: parseMax(m.evri_small_max, SMALL_MAX) };
 }
 
-export function savePostageCosts(v: Partial<Record<PostageKey | "postage_band_1kg" | "evri_postable_max" | "evri_small_max", string>>) {
+export function savePostageCosts(v: Partial<Record<PostageKey | RoyalMailKey | "postage_band_1kg" | "evri_postable_max" | "evri_small_max", string>>) {
   const st = db().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
-  for (const [k] of POSTAGE_KEYS) if (v[k] != null) st.run(k, String(v[k]).replace(/[^0-9.]/g, ""));
+  for (const [k] of [...POSTAGE_KEYS, ...ROYAL_MAIL_KEYS]) if (v[k] != null) st.run(k, String(v[k]).replace(/[^0-9.]/g, ""));
   for (const k of ["evri_postable_max", "evri_small_max"] as const) if (v[k]) st.run(k, parseMax(v[k], k === "evri_small_max" ? SMALL_MAX : POSTABLE_MAX).join("x"));
   if (v.postage_band_1kg && ["evri_postable", "evri_1kg_small", "evri_1kg_standard"].includes(v.postage_band_1kg)) st.run("postage_band_1kg", v.postage_band_1kg);
 }
@@ -82,6 +97,11 @@ function packageCm(pkg: string | null | undefined): number[] | null {
   }
 }
 
+/** The Royal Mail parcel type picked for a product, if any. */
+export function packageType(pkg: string | null | undefined): string | null {
+  return parcelType(parseJson<Package>(pkg)?.type)?.key ?? null;
+}
+
 export function activeAccounts() {
   return db().prepare(`SELECT * FROM accounts ORDER BY active DESC, channel, name COLLATE NOCASE`).all() as Account[];
 }
@@ -98,7 +118,7 @@ export function productProfit(p: ProductLite, accounts = activeAccounts()) {
     const markup = applyPrice(p.sell_price, getAccountSettings(a.id));
     const price = targetPriceFor(p.id, a, p) ?? (over.price ? Number(over.price) : markup);
     // Everything calcProfit needs besides the price, so the browser can work out profit as a price is typed.
-    const calc = { postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null, parcel: bandFor(p.weight_g ?? defW, packageCm(p.package), postage).key };
+    const calc = { postageCharged: f.postage_charge, cost: p.cost_price, weightG: p.weight_g ?? defW, fees: f, postage, postageCost: p.ship_cost ?? null, parcel: bandFor(p.weight_g ?? defW, packageCm(p.package), postage, packageType(p.package)).key };
     return {
       account: a,
       label: `${marketplaceLabel(a.channel)}: ${a.name}`,
@@ -155,11 +175,11 @@ export function profitReport(opts: { period: Period; from: string; to: string; a
     ? (d
         .prepare(
           `SELECT oi.order_id, oi.qty, oi.price, oi.sku, oi.title, oi.product_id,
-             COALESCE(oi.unit_cost, p.cost_price, pp.cost_price) AS cost, COALESCE(p.weight_g, pp.weight_g) AS weight_g, COALESCE(p.ship_cost, pp.ship_cost) AS ship_cost
+             COALESCE(oi.unit_cost, p.cost_price, pp.cost_price) AS cost, COALESCE(p.weight_g, pp.weight_g) AS weight_g, COALESCE(p.ship_cost, pp.ship_cost) AS ship_cost, COALESCE(p.package, pp.package) AS package
            FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN products pp ON pp.id = p.parent_id
            WHERE oi.order_id IN (${orders.map(() => "?").join(",")})`,
         )
-        .all(...orders.map((o) => o.id)) as { order_id: number; qty: number; price: number | null; sku: string | null; title: string | null; product_id: number | null; cost: number | null; weight_g: number | null; ship_cost: number | null }[])
+        .all(...orders.map((o) => o.id)) as { order_id: number; qty: number; price: number | null; sku: string | null; title: string | null; product_id: number | null; cost: number | null; weight_g: number | null; ship_cost: number | null; package: string | null }[])
     : [];
   const byOrder = new Map<number, typeof items>();
   for (const i of items) (byOrder.get(i.order_id) ?? byOrder.set(i.order_id, []).get(i.order_id)!).push(i);
@@ -194,7 +214,10 @@ export function profitReport(opts: { period: Period; from: string; to: string; a
     }
     // A product's own shipping cost (typed by hand) wins for one-product orders; otherwise the band by weight.
     const own = its.length === 1 && its[0].qty === 1 ? its[0].ship_cost : null;
-    const post = (own ?? postage[parcelFor(weight, postage.band1kg).key]) + postage.packaging_cost;
+    // Every item has a Royal Mail parcel type: the biggest one's price for the whole weight. Otherwise Evri's band.
+    const rm = biggestType(its.map((i) => packageType(i.package)));
+    const one = its.length === 1 && its[0].qty === 1 ? packageCm(its[0].package) : null;
+    const post = (own ?? postage[rm ? bandFor(weight, one, postage, rm).key : parcelFor(weight, postage.band1kg).key]) + postage.packaging_cost;
     const v = { orders: 1, units: its.reduce((t, i) => t + i.qty, 0), sales, vat, fees: fee, cost, postage: post, profit: sales - vat - fee - cost - post, missingCost: miss };
     const pk = periodKey(day, opts.period);
     add(rows, pk, periodLabel(pk, opts.period), v);
@@ -240,7 +263,7 @@ export function priceForProfit(account: { id: number; channel: string }, sku: { 
   if (sku.cost_price == null) return null;
   const postage = postageCosts();
   const w = sku.weight_g ?? (Number(getSettings().default_weight_g) || 100);
-  const post = sku.ship_cost ?? postage[bandFor(w, packageCm(sku.package), postage).key];
+  const post = sku.ship_cost ?? postage[bandFor(w, packageCm(sku.package), postage, packageType(sku.package)).key];
   return priceForTarget(target, feesFor(account), sku.cost_price, post + postage.packaging_cost);
 }
 

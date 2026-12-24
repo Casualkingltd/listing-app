@@ -5,7 +5,7 @@ import { priceResearchAction, type PriceResult } from "@/app/suggest-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { wasFormSent } from "@/components/FormMemory";
 import { keepJson, readJson } from "@/lib/keepDraft";
-import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
+import { bandFor, calcProfit, isRoyalMail, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
 
 export type SummaryAccount = { id: number; channel: string; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
 
@@ -85,7 +85,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
     set?.call(el, base.toFixed(2));
     el.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  const [v, setV] = useState({ price: null as number | null, cost: null as number | null, weight: null as number | null, dims: null as number[] | null });
+  const [v, setV] = useState({ price: null as number | null, cost: null as number | null, weight: null as number | null, dims: null as number[] | null, type: "" });
   useEffect(() => {
     const form = document.querySelector("form.add-product") as HTMLFormElement | null;
     if (!form) return;
@@ -98,7 +98,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
         const d = ["l", "w", "h"].map((x) => num(f.get(`${p}_${x}`)));
         return d.every((x) => x != null && x > 0) ? d.map((x) => toCm(x!, u)) : null;
       };
-      setV({ price: num(f.get("b_price")), cost: num(f.get("b_cost")), weight: pw ?? iw, dims: dim("pkg") ?? dim("b_size") });
+      setV({ price: num(f.get("b_price")), cost: num(f.get("b_cost")), weight: pw ?? iw, dims: dim("pkg") ?? dim("b_size"), type: String(f.get("pkg_type") || "") });
     };
     read();
     // Read after React has handled the event: re-rendering inside it would undo typing in controlled boxes.
@@ -116,7 +116,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
     };
   }, []);
 
-  const band = bandFor(v.weight ?? 0, v.dims, postage);
+  const band = bandFor(v.weight ?? 0, v.dims, postage, v.type);
   const post = postage[band.key];
   const pack = postage.packaging_cost;
   const empty: Target = { pct: "", gbp: "", last: "pct" };
@@ -234,7 +234,7 @@ export function ProfitSummary({ accounts, postage, inputs, onPriceInUse, initial
       {inputs}
       {v.price == null && <p className="hint" style={{ margin: 0 }}>Type the selling price, or a target margin: the price fills in by itself. Weight and size set the postage band.</p>}
       <div className="hint">
-        Postage: <strong>Evri {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
+        Postage: <strong>{isRoyalMail(band.key) ? "Royal Mail Tracked 48" : "Evri"} {band.label} £{postage[band.key].toFixed(2)}</strong> + packaging £{postage.packaging_cost.toFixed(2)} ({v.weight ? band.why : "add the weight for the right band"}). <a href="/settings/shipping/costs">Postage costs</a>
       </div>
       <div className="row ai-price-bar">
         <button type="button" className="secondary" onClick={findPrices} disabled={ai.busy}>{ai.busy ? "Looking up prices on each marketplace... about a minute" : ai.res?.ok ? "Look up the AI prices again" : "Find AI suggested prices"}</button>

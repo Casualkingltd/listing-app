@@ -31,6 +31,11 @@ export const PARCEL_TYPES = [
   { key: "small_parcel", label: "Small Parcel", cm: [45, 35, 16], maxG: 2000 },
   { key: "medium_parcel", label: "Medium Parcel", cm: [61, 46, 46], maxG: 20000 },
 ] as const;
+export type ParcelType = (typeof PARCEL_TYPES)[number];
+export type ParcelTypeKey = ParcelType["key"];
+export const parcelType = (key: string | null | undefined): ParcelType | null => PARCEL_TYPES.find((t) => t.key === key) ?? null;
+/** Whether a parcel (cm, any order) is within a type's largest size. */
+export const fitsParcelType = (t: ParcelType, cm: number[]) => [...cm].sort((a, b) => b - a).every((x, i) => x <= t.cm[i] + 1e-9);
 
 /** The parcel type whose size is exactly this one, or null for any other size. */
 export function parcelTypeOf(size: { l: string; w: string; h: string; unit: string }) {
@@ -50,7 +55,7 @@ export type Basics = {
   origin?: string;
   handling_days?: string;
 };
-export type Package = { l: string; w: string; h: string; unit: string; weight: string; weight_unit: string };
+export type Package = { l: string; w: string; h: string; unit: string; weight: string; weight_unit: string; /** Royal Mail parcel type picked: its postage is Royal Mail's, not Evri's. */ type?: ParcelTypeKey };
 export type PhotoDrafts = { count: number; include: DraftKind[] };
 
 const str = (f: FormData, k: string) => {
@@ -66,16 +71,17 @@ export function readBasics(f: FormData): Basics {
   }
   const [l, w, h] = ["l", "w", "h"].map((x) => str(f, `b_size_${x}`));
   const size = { l, w, h, unit: str(f, "b_size_unit") || "cm" };
-  // A picked parcel type is the packet's largest size, not the product's: it is kept for shipping (readPackage) only,
+  // With a parcel type picked the size is the packet's, not the product's: it is kept for shipping (readPackage) only,
   // so listings and pictures never give it as the product's measurements.
-  if ((l || w || h) && !parcelTypeOf(size)) b.size = size;
+  if ((l || w || h) && !parcelType(str(f, "pkg_type")) && !parcelTypeOf(size)) b.size = size;
   const iw = str(f, "b_weight");
   if (iw) b.item_weight = { value: iw, unit: str(f, "b_weight_unit") || "g" };
   return b;
 }
 
 export function readPackage(f: FormData): Package | null {
-  const p = { l: str(f, "pkg_l"), w: str(f, "pkg_w"), h: str(f, "pkg_h"), unit: str(f, "pkg_unit") || "cm", weight: str(f, "pkg_weight"), weight_unit: str(f, "pkg_weight_unit") || "g" };
+  const type = parcelType(str(f, "pkg_type"))?.key;
+  const p = { l: str(f, "pkg_l"), w: str(f, "pkg_w"), h: str(f, "pkg_h"), unit: str(f, "pkg_unit") || "cm", weight: str(f, "pkg_weight"), weight_unit: str(f, "pkg_weight_unit") || "g", ...(type ? { type } : {}) };
   return p.l || p.w || p.h || p.weight ? p : null;
 }
 

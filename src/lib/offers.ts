@@ -1,6 +1,6 @@
 import { db, type Account } from "./db";
 import { accountSku, applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
-import { feesFor, postageCosts, targetPriceFor } from "./profit";
+import { feesFor, packageType, postageCosts, targetPriceFor } from "./profit";
 import { bandFor, calcProfit } from "./profitCalc";
 import { getSettings, ukNow } from "./settings";
 import { marketplaceLabel } from "./channels";
@@ -158,7 +158,7 @@ export function marginsFor(a: Account, cfg = getOffers()): MarginRow[] {
         weightG: t.qty * w,
         fees: f,
         postage,
-        parcel: bandFor(t.qty * w, null, postage).key,
+        parcel: bandFor(t.qty * w, null, postage, packageType(p.package)).key,
       });
       return { ...t, margin: line.margin, profit: line.profit };
     });
