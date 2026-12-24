@@ -412,10 +412,13 @@ export async function saveAccountSettingsAction(f: FormData) {
 
 export async function saveTargetOverridesAction(f: FormData) {
   await requireUser();
-  const { readSettingsForm } = await import("@/lib/accountSettings");
+  const { getTargetOverrides, readSettingsForm } = await import("@/lib/accountSettings");
   const pid = Number(f.get("product_id"));
   const aid = Number(f.get("account_id"));
-  const o = JSON.stringify(readSettingsForm(f, ["price", "title"]));
+  const form = readSettingsForm(f, ["price", "title"]);
+  // Each variation's kept price stays unless the price is changed here.
+  const old = getTargetOverrides(pid, aid) as { price?: string; sku_prices?: Record<string, string> };
+  const o = JSON.stringify(old.sku_prices && old.price === form.price ? { ...form, sku_prices: old.sku_prices } : form);
   db()
     .prepare(`INSERT INTO listing_targets (product_id, account_id, overrides) VALUES (?, ?, ?) ON CONFLICT(product_id, account_id) DO UPDATE SET overrides = excluded.overrides`)
     .run(pid, aid, o);

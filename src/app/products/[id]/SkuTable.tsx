@@ -5,32 +5,13 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { SaveChanges } from "@/components/SaveChanges";
 import { SKU_MAX, sizeKey, stepWeights, variantSku } from "@/lib/skuParts";
 import { useRef } from "react";
+import { applyPriceFormula, isPriceFormula } from "@/lib/priceFormula";
 
 // One table for SKU, EAN, photo, stock and price: the numbers here go to every channel
 // (each account's own price markup is added on top when it is listed).
 
 export type SkuTableRow = { id: number; sku: string; ean: string; image: string; qty: string; price: string; options: Record<string, string>; /** Shipping weight in grams (postage only, never in the listing). */ weight?: string; /** Variations only. */ supplier_sku?: string; cost?: string; row?: string };
 
-
-/** "19.99" sets the price, "+10%" or "-5%" changes it by a percentage, "+2" or "-1.50" adds or takes off pounds, "x1.2" multiplies. */
-export function applyPriceFormula(current: string, formula: string): string | null {
-  const f = formula.replace(/[£\s]/g, "");
-  const cur = Number(current);
-  let m: RegExpMatchArray | null;
-  let out: number;
-  if ((m = f.match(/^([+-])(\d+(?:\.\d+)?)%$/))) {
-    if (!Number.isFinite(cur) || current === "") return null;
-    out = cur * (1 + (m[1] === "-" ? -1 : 1) * Number(m[2]) / 100);
-  } else if ((m = f.match(/^([+-])(\d+(?:\.\d+)?)$/))) {
-    if (!Number.isFinite(cur) || current === "") return null;
-    out = cur + (m[1] === "-" ? -1 : 1) * Number(m[2]);
-  } else if ((m = f.match(/^[x*](\d+(?:\.\d+)?)$/i))) {
-    if (!Number.isFinite(cur) || current === "") return null;
-    out = cur * Number(m[1]);
-  } else if (/^\d+(\.\d+)?$/.test(f)) out = Number(f);
-  else return null;
-  return Math.max(0, Math.round(out * 100) / 100).toFixed(2);
-}
 
 export function SkuTable({
   productId,
@@ -103,7 +84,7 @@ export function SkuTable({
     const t = new Set(targets().map((r) => r.id));
     const v = value.trim();
     if (dialog === "price") {
-      if (!/^([+-]\d+(\.\d+)?%?|[x*]\d+(\.\d+)?|\d+(\.\d+)?)$/i.test(v.replace(/[£\s]/g, ""))) return setNote("Type a price like 19.99, or a change like +10%, -5%, +2 or x1.2.");
+      if (!isPriceFormula(v)) return setNote("Type a price like 19.99, or a change like +10%, -5%, +2 or x1.2.");
       let bad = 0;
       const next = rows.map((r) => {
         if (!t.has(r.id)) return r;

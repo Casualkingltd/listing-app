@@ -275,6 +275,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       if (!aid || !targets.includes(aid) || !(t.price && t.price > 0)) continue;
       const old = (cur.get(id, aid) as { overrides: string | null } | undefined)?.overrides;
       const o = { ...(old ? JSON.parse(old) : {}), price: t.price.toFixed(2), ...(t.pct ? { target_pct: String(t.pct) } : {}), ...(t.gbp ? { target_gbp: String(t.gbp) } : {}) };
+      // Prices kept for each variation go with the price they were kept with.
+      if (t.pct || t.gbp || (old && Number(JSON.parse(old).price) !== Number(o.price))) delete o.sku_prices;
       upd.run(id, aid, JSON.stringify(o));
     }
   } catch {
@@ -481,6 +483,8 @@ async function saveIntoProduct(id: number, f: FormData, userId: number): Promise
       if (!aid || !targets.includes(aid) || !(t.price && t.price > 0)) continue;
       const old = (cur.get(id, aid) as { overrides: string | null } | undefined)?.overrides;
       const o = { ...(old ? JSON.parse(old) : {}), price: t.price.toFixed(2), ...(t.pct ? { target_pct: String(t.pct) } : {}), ...(t.gbp ? { target_gbp: String(t.gbp) } : {}) };
+      // Prices kept for each variation go with the price they were kept with.
+      if (t.pct || t.gbp || (old && Number(JSON.parse(old).price) !== Number(o.price))) delete o.sku_prices;
       upd.run(JSON.stringify(o), id, aid);
     }
   } catch {
