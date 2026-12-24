@@ -37,7 +37,7 @@ const RULES: Rule[] = [
   {
     field: "photos",
     label: "At least one photo",
-    who: ({ picked }) => channelsOf(picked, ["ebay", "amazon", "etsy", "tiktok", "temu"]),
+    who: ({ picked }) => channelsOf(picked, ["ebay", "amazon", "etsy", "tiktok", "temu", "onbuy"]),
     filled: ({ fd }) => !!(val(fd, "kept_photos") || val(fd, "room_photos") || hasFiles(fd, "photos") || (fd.get("use_page_images") === "on" && (val(fd, "source_url") || hasFiles(fd, "page_file")))),
   },
   {

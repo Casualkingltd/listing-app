@@ -13,7 +13,7 @@ export type OrderView = {
   ref: string;
   trading: string;
   channel: string; // "eBay", "Amazon", ...
-  channelKey: string; // ebay, amazon, etsy, tiktok, temu, other
+  channelKey: string; // ebay, amazon, etsy, tiktok, temu, onbuy, other
   country: string;
   value: number | null;
   tags: string[];
@@ -98,6 +98,7 @@ const CHANNEL_STYLE: Record<string, { color: string; text: string }> = {
   etsy: { color: "#f1641e", text: "Etsy" },
   tiktok: { color: "#111", text: "TikTok Shop" },
   temu: { color: "#fb7701", text: "Temu" },
+  onbuy: { color: "#0070f2", text: "OnBuy" },
 };
 function flag(cc: string) {
   const c = (cc || "GB").toUpperCase();

@@ -22,6 +22,7 @@ export const FEE_DEFAULTS: Record<string, Fees & { note: string }> = {
   etsy: { fee_pct: 6.5, fee_fixed: 0.36, payment_pct: 4, ads_pct: 0, postage_charge: 0, note: "Etsy transaction fee 6.5% + payment processing 4% + 20p, plus the 16p listing fee." },
   tiktok: { fee_pct: 9, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "TikTok Shop UK commission. Add affiliate commission under advertising if you use creators." },
   temu: { fee_pct: 0, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "The price here is what Temu pays you for the item (its \"base price\"), not what the buyer sees, so there is no commission to take off. Check your first payout and correct this if Temu takes anything." },
+  onbuy: { fee_pct: 13.5, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "OnBuy commission for clothing, shoes and accessories (at least 25p an item). Electronics are 7%, DIY 12%. OnBuy adds VAT to its fees: if you cannot claim that back, use 16.2%." },
   other: { fee_pct: 0, fee_fixed: 0, payment_pct: 0, ads_pct: 0, postage_charge: 0, note: "Set this marketplace's fees." },
 };
 
