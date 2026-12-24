@@ -1,29 +1,65 @@
 import crypto from "node:crypto";
-import { api, appUrl, carrierFor, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { db } from "../db";
+import { api, ApiError, appUrl, carrierFor, getAccount, readCreds, saveCreds, type Creds, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 
-// Etsy Open API v3. App keys from hosting settings: ETSY_API_KEY (keystring) and
-// ETSY_SHARED_SECRET. Each Etsy shop signs in once (OAuth with PKCE).
+// Etsy Open API v3. An Etsy seller app only opens its owner's own shop, so each shop has its own
+// app keys (keystring and shared secret), typed on the account's page and stored encrypted.
+// ETSY_API_KEY and ETSY_SHARED_SECRET in the hosting settings are used for a shop without its own.
+// Each Etsy shop then signs in once (OAuth with PKCE).
 
 const API = "https://api.etsy.com/v3/application";
 const SCOPES = "listings_r listings_w transactions_r transactions_w shops_r shops_w";
 
-export function etsyConfigured() {
-  return !!process.env.ETSY_API_KEY;
+/** The app keys used for one shop: its own, else the ones in the hosting settings. */
+function etsyKeys(accountId: number) {
+  const c = readCreds(accountId);
+  if (c.api_key) return { key: String(c.api_key), secret: String(c.api_secret ?? "") };
+  return { key: (process.env.ETSY_API_KEY ?? "").trim(), secret: (process.env.ETSY_SHARED_SECRET ?? "").trim() };
+}
+
+export const etsyConfigured = (accountId: number) => !!etsyKeys(accountId).key;
+
+function keystring(accountId: number) {
+  const { key } = etsyKeys(accountId);
+  if (!key) throw new Error("This Etsy shop has no app keys. Enter its keystring and shared secret on the account's page.");
+  return key;
 }
 
 // Etsy asks for "keystring:shared_secret" in x-api-key; older apps send the keystring alone.
-const apiKey = () => (process.env.ETSY_SHARED_SECRET ? `${process.env.ETSY_API_KEY}:${process.env.ETSY_SHARED_SECRET}` : process.env.ETSY_API_KEY!);
+const apiKey = (accountId: number) => {
+  const { key, secret } = etsyKeys(accountId);
+  return secret ? `${key}:${secret}` : key;
+};
 const redirect = () => `${appUrl()}/connect/etsy/callback`;
 
-export function etsyAuthStart(state: string) {
+/** Saves one shop's app keys. An empty box keeps what is saved. A sign-in belongs to its app, so a new keystring needs a new Connect. */
+export async function etsySaveKeys(accountId: number, next: { api_key: string; api_secret: string }) {
+  const c = readCreds(accountId);
+  const key = next.api_key.trim() || String(c.api_key ?? "");
+  const secret = next.api_secret.trim() || (key === c.api_key ? String(c.api_secret ?? "") : "");
+  if (!key || !secret) throw new Error("Enter both the keystring and the shared secret from your Etsy app.");
+  const sameApp = key === etsyKeys(accountId).key;
+  const keep: Creds = sameApp ? c : {};
+  saveCreds(accountId, { ...keep, api_key: key, api_secret: secret }, sameApp && !!getAccount(accountId).connected);
+  try {
+    await api(`${API}/openapi-ping`, { headers: { "x-api-key": `${key}:${secret}` } });
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      throw new Error(`Saved, but Etsy did not accept these keys (${e.message}). Copy both again from Your Apps on Etsy, and check that the app is approved.`);
+    }
+    throw new Error("Saved, but Etsy could not be reached to check the keys. You can still press Connect.");
+  }
+}
+
+export function etsyAuthStart(accountId: number, state: string) {
   const verifier = crypto.randomBytes(32).toString("base64url");
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
   const q = new URLSearchParams({
     response_type: "code",
     redirect_uri: redirect(),
     scope: SCOPES,
-    client_id: process.env.ETSY_API_KEY!,
+    client_id: keystring(accountId),
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -35,13 +71,23 @@ export async function etsyFinishAuth(accountId: number, code: string, verifier: 
   const t = await api<{ access_token: string; refresh_token: string; expires_in: number }>("https://api.etsy.com/v3/public/oauth/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "authorization_code", client_id: process.env.ETSY_API_KEY!, redirect_uri: redirect(), code, code_verifier: verifier }).toString(),
+    body: new URLSearchParams({ grant_type: "authorization_code", client_id: keystring(accountId), redirect_uri: redirect(), code, code_verifier: verifier }).toString(),
   });
   const userId = t.access_token.split(".")[0];
-  const creds = { access_token: t.access_token, refresh_token: t.refresh_token, access_expires: Date.now() + (t.expires_in - 120) * 1000, user_id: userId };
-  saveCreds(accountId, creds);
-  const shop = await call<{ shop_id: number }>(accountId, `/users/${userId}/shops`);
-  saveCreds(accountId, { ...creds, shop_id: shop.shop_id });
+  const old = readCreds(accountId);
+  const creds: Creds = { ...(old.api_key ? { api_key: old.api_key, api_secret: old.api_secret } : {}), access_token: t.access_token, refresh_token: t.refresh_token, access_expires: Date.now() + (t.expires_in - 120) * 1000, user_id: userId };
+  // Connected only once its shop is found, so nothing syncs before that.
+  saveCreds(accountId, creds, false);
+  const shop = await call<{ shop_id?: number; shop_name?: string }>(accountId, `/users/${userId}/shops`);
+  if (!shop?.shop_id) throw new Error("This Etsy login has no shop. Sign in to Etsy as the shop's owner and press Connect again.");
+  // Etsy charges for every new listing, so connecting a shop for the first time sends nothing by itself:
+  // automatic publishing goes off, and products ticked while it was not connected go on waiting under
+  // "Listings waiting for this account", where they are published when asked.
+  if (!old.shop_id) {
+    db().prepare(`UPDATE listing_targets SET queued = 0 WHERE account_id = ? AND queued = 1`).run(accountId);
+    db().prepare(`UPDATE accounts SET defaults = json_remove(defaults, '$.auto_backlog') WHERE id = ? AND json_valid(defaults)`).run(accountId);
+  }
+  saveCreds(accountId, { ...creds, shop_id: shop.shop_id, shop_name: shop.shop_name });
 }
 
 async function token(accountId: number) {
@@ -51,7 +97,7 @@ async function token(accountId: number) {
   const t = await api<{ access_token: string; refresh_token: string; expires_in: number }>("https://api.etsy.com/v3/public/oauth/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "refresh_token", client_id: process.env.ETSY_API_KEY!, refresh_token: String(c.refresh_token) }).toString(),
+    body: new URLSearchParams({ grant_type: "refresh_token", client_id: keystring(accountId), refresh_token: String(c.refresh_token) }).toString(),
   });
   saveCreds(accountId, { ...c, access_token: t.access_token, refresh_token: t.refresh_token, access_expires: Date.now() + (t.expires_in - 120) * 1000 });
   return t.access_token;
@@ -60,7 +106,7 @@ async function token(accountId: number) {
 async function call<T>(accountId: number, path: string, init: RequestInit & { json?: unknown } = {}) {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${await token(accountId)}`);
-  headers.set("x-api-key", apiKey());
+  headers.set("x-api-key", apiKey(accountId));
   return api<T>(`${API}${path}`, { ...init, headers });
 }
 

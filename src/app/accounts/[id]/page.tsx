@@ -3,7 +3,8 @@ import { db, type Account } from "@/lib/db";
 import { marketplaceLabel } from "@/lib/channels";
 import { getAccountSettings } from "@/lib/accountSettings";
 import { saveAccountSettingsAction } from "@/app/workflow-actions";
-import { amazonConnectAction, disconnectAction, onbuyConnectAction, syncNowAction, temuConnectAction } from "@/app/connector-actions";
+import { amazonConnectAction, disconnectAction, etsyKeysAction, onbuyConnectAction, syncNowAction, temuConnectAction } from "@/app/connector-actions";
+import { etsyConfigured } from "@/lib/connectors/etsy";
 import { appKeysReady, isConnectable, syncLog } from "@/lib/connectors";
 import { AMAZON_MARKETS, amazonConfigured, amazonOAuthReady } from "@/lib/connectors/amazon";
 import { AccountSettingsFields } from "@/components/AccountSettingsFields";
@@ -20,7 +21,6 @@ export const dynamic = "force-dynamic";
 
 const KEY_NAMES: Record<string, string> = {
   ebay: "the eBay keys (Settings → Channels and integration → eBay keys)",
-  etsy: "ETSY_API_KEY and ETSY_SHARED_SECRET",
   amazon: "AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET and AMAZON_APP_ID",
   tiktok: "TIKTOK_APP_KEY, TIKTOK_APP_SECRET and TIKTOK_SERVICE_ID",
 };
@@ -69,7 +69,7 @@ export default async function AccountSettingsPage({
               <span className="muted"> · {listed} product(s) listed through the app</span>
             </p>
             {a.sync_error && <p className="error">Last problem: {a.sync_error}</p>}
-            {a.channel !== "amazon" && a.channel !== "temu" && a.channel !== "onbuy" && (
+            {a.channel !== "amazon" && a.channel !== "temu" && a.channel !== "onbuy" && (a.channel !== "etsy" || etsyConfigured(a.id)) && (
               <div className="row">
                 <a className="button" href={`/connect/${a.channel}/start?account=${a.id}`}>{a.connected ? "Connect again" : `Connect to ${marketplaceLabel(a.channel)}`}</a>
                 <span className="hint">Sign in with the {marketplaceLabel(a.channel)} login for this account ({a.name}).</span>
@@ -121,6 +121,21 @@ export default async function AccountSettingsPage({
                     <label className={a.connected ? "" : "required"}>Access token<input name="access_token" type="password" autoComplete="off" required={!a.connected} /></label>
                   </div>
                   <div><SubmitButton pending="Checking...">{a.connected ? "Save and test" : "Connect and test"}</SubmitButton></div>
+                </form>
+              </details>
+            )}
+            {a.channel === "etsy" && (
+              <details open={!etsyConfigured(a.id)}>
+                <summary className="hint" style={{ cursor: "pointer" }}>{etsyConfigured(a.id) ? "Callback address, or enter new Etsy app keys" : "First, enter this shop's Etsy app keys"}</summary>
+                <form action={etsyKeysAction} className="stack" style={{ marginTop: 10 }}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <p className="hint">Sign in to Etsy as this shop&apos;s owner and open <a href="https://www.etsy.com/developers/your-apps" target="_blank" rel="noreferrer">Your Apps</a> (no app yet: <a href="https://www.etsy.com/developers/register-seller-app" target="_blank" rel="noreferrer">create a seller app</a>). A seller app opens only its own shop, so each Etsy shop needs its own keys. They are stored encrypted and never shown again.{etsyConfigured(a.id) ? " Leave a box empty to keep what is saved." : ""}</p>
+                  <label>Callback URL: add this to the Etsy app, exactly as it is<input readOnly value={`${(process.env.APP_URL ?? "").replace(/\/$/, "")}/connect/etsy/callback`} /></label>
+                  <div className="grid2">
+                    <label className={etsyConfigured(a.id) ? "" : "required"}>Keystring<input name="api_key" autoComplete="off" required={!etsyConfigured(a.id)} /></label>
+                    <label className={etsyConfigured(a.id) ? "" : "required"}>Shared secret<input name="api_secret" type="password" autoComplete="off" required={!etsyConfigured(a.id)} /></label>
+                  </div>
+                  <div><SubmitButton pending="Checking...">Save and check keys</SubmitButton></div>
                 </form>
               </details>
             )}
