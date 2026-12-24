@@ -29,6 +29,8 @@ export const AUDIT_LABEL: Record<string, string> = {
   labels: "Opened labels",
   notes: "Opened despatch notes or a packing list",
   courier_file: "Downloaded a courier file",
+  orders_print: "Opened an orders list to print",
+  orders_csv: "Downloaded orders (CSV)",
   orders_export: "Downloaded all orders",
   buyer_search: "Looked up one buyer's orders",
   buyer_export: "Downloaded one buyer's details",

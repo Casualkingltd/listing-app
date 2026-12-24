@@ -10,8 +10,9 @@ const when = (s: string) => new Date(s.replace(" ", "T") + "Z").toLocaleString("
 const PAGES: [RegExp, string][] = [
   [/^\/orders$/, "Orders"],
   [/^\/orders\/labels$/, "Orders, print labels"],
+  [/^\/orders\/csv$/, "Orders, CSV file"],
   [/^\/orders\/\d+$/, "Order details"],
-  [/^\/print$/, "Despatch notes and packing lists"],
+  [/^\/print$/, "Printing: despatch notes, packing and orders lists"],
   [/^\/shipping(\/batch\/\d+)?$/, "Despatch"],
   [/^\/settings\/data(\/|$)/, "Settings, My data"],
   [/^\/accounts/, "Selling accounts"],

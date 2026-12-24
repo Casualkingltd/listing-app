@@ -900,3 +900,12 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
   .pack .pk-buyer { width: 120px; }
   .pack-newpage .pack-sec + .pack-sec { break-before: page; }
 }
+
+/* Orders list (A4 landscape): the packing list's table, with more columns */
+.orders-print .pack-orders td.pk-price { text-align: right; white-space: nowrap; }
+.orders-print .pack-orders td { overflow-wrap: anywhere; }
+.orders-print .pk-price { width: 84px; }
+.orders-print .pk-order { width: 160px; }
+.orders-print .pk-buyer { width: 180px; }
+.orders-print .pk-ship { width: 170px; }
+@media print { .orders-print .pk-order { width: 150px; } .orders-print .pk-buyer { width: 170px; } .orders-print .pk-ship { width: 155px; } .orders-print .pk-price { width: 70px; } }
