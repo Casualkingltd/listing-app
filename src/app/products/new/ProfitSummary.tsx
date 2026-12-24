@@ -5,9 +5,9 @@ import { priceResearchAction, type PriceResult } from "@/app/suggest-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
 import { wasFormSent } from "@/components/FormMemory";
 import { keepJson, readJson } from "@/lib/keepDraft";
-import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, type Fees, type PostageTable } from "@/lib/profitCalc";
+import { bandFor, calcProfit, markupPrice, priceForTarget, toCm, withGap, type Fees, type PostageTable } from "@/lib/profitCalc";
 
-export type SummaryAccount = { id: number; channel: string; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number } };
+export type SummaryAccount = { id: number; channel: string; label: string; fees: Fees & { vat: number }; markup: { pct?: number; add?: number; ending?: string; addVat?: number; gap?: number } };
 
 const num = (v: FormDataEntryValue | null) => {
   const n = Number(String(v ?? "").replace(/[£,\s]/g, ""));
@@ -30,11 +30,14 @@ const tidy = (raw: unknown): Record<number, Target> => {
   return out;
 };
 
-const priceFor = (target: { pct?: number; gbp?: number }, a: SummaryAccount, cost: number, post: number, pack: number) => priceForTarget(target, a.fees, cost, post + pack);
+const priceFor = (target: { pct?: number; gbp?: number }, a: SummaryAccount, cost: number, post: number, pack: number) => {
+  const p = priceForTarget(target, a.fees, cost, post + pack);
+  return p == null ? null : withGap(p, a.markup.gap || 0);
+};
 
 /** The base selling price that, after this account's markup, gives at least `want`. */
 function baseFor(want: number, m: SummaryAccount["markup"]) {
-  let b = want;
+  let b = want - (m.gap || 0);
   if (m.addVat) b /= 1 + m.addVat / 100;
   b = (b - (m.add || 0)) / (1 + (m.pct || 0) / 100);
   b = Math.ceil(b * 100) / 100;

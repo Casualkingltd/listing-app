@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { db } from "./db";
 import { get } from "./watch";
-import { applyPrice as withAccountSettings, getAccountSettings, getTargetOverrides } from "./accountSettings";
+import { applyPrice as withAccountSettings, getAccountSettings, getTargetOverrides, priceGap } from "./accountSettings";
 import { feesFor, priceForProfit, targetPriceFor } from "./profit";
 import { getSettings } from "./settings";
 import { marketplaceLabel } from "./channels";
@@ -50,6 +50,10 @@ export type AccountPrice = {
   base_price: number | null;
   /** The price that leaves your minimum profit (Price check settings, £2 by default) after every cost on this account. */
   profit_floor: number | null;
+  /** This account's price difference from your other shops, in £. */
+  gap: number;
+  /** How far above the lowest price it stops, so your shops on one marketplace stay apart there too. */
+  lift: number;
 };
 export type Watched = Rule & {
   sku: string;
@@ -124,11 +128,16 @@ export function listAccountPrices(productId: number): AccountPrice[] {
        WHERE t.product_id = ? AND a.active = 1
        ORDER BY a.channel, a.name COLLATE NOCASE`,
     )
-    .all(productId) as Omit<AccountPrice, "base_price">[];
+    .all(productId) as Omit<AccountPrice, "base_price" | "profit_floor" | "gap" | "lift">[];
   const basis = costBasis(productId);
   const { minProfit } = repriceSettings();
+  const gaps = new Map(rows.map((r) => [r.account_id, priceGap(getAccountSettings(r.account_id))]));
+  // The cheapest of your shops on each marketplace may go down to the lowest price; the others stop above it.
+  const least = (channel: string) => Math.min(...rows.filter((x) => x.channel === channel && x.enabled).map((x) => gaps.get(x.account_id)!));
   return rows.map((r) => ({
     ...r,
+    gap: gaps.get(r.account_id)!,
+    lift: r.enabled ? r2(gaps.get(r.account_id)! - least(r.channel)) : 0,
     base_price: basePrice(p, { id: r.account_id, channel: r.channel }),
     profit_floor: basis ? priceForProfit({ id: r.account_id, channel: r.channel }, basis, { gbp: minProfit }) : null,
   }));
@@ -419,18 +428,21 @@ export function cheapestFor(w: TargetInput, channel: string): Cheapest | null {
   return list.reduce((a, b) => (b.total < a.total ? b : a));
 }
 
-export function targetFor(w: TargetInput, acc: Pick<AccountPrice, "channel" | "floor_price" | "ceiling_price" | "profit_floor">, ourPostage = 0): { price: number | null; cheapest: Cheapest | null; note: string; floor: number | null; ceiling: number | null } {
+export function targetFor(w: TargetInput, acc: Pick<AccountPrice, "channel" | "floor_price" | "ceiling_price" | "profit_floor" | "gap" | "lift">, ourPostage = 0): { price: number | null; cheapest: Cheapest | null; note: string; floor: number | null; ceiling: number | null } {
   const floor = acc.floor_price ?? w.floor_price ?? acc.profit_floor ?? null;
   const ceiling = acc.ceiling_price ?? w.ceiling_price;
   const cheapest = cheapestFor(w, acc.channel);
   if (!cheapest) return { price: null, cheapest: null, note: `No competitor prices for ${marketplaceLabel(acc.channel)} yet.`, floor, ceiling };
   let p = cheapest.total - (w.match_postage ? ourPostage : 0);
   p = w.beat_unit === "pct" ? p * (1 - w.beat_by / 100) : p - w.beat_by;
-  p = r2(p);
+  if (acc.gap && ceiling != null && p > ceiling) p = ceiling;
+  p = r2(p + acc.gap);
   let note = `Cheapest is ${cheapest.label} at £${cheapest.total.toFixed(2)}.`;
-  if (floor != null && p < floor) {
-    p = floor;
-    note += ` Held at your lowest price £${floor.toFixed(2)}${acc.floor_price == null && w.floor_price == null ? ` (£${repriceSettings().minProfit.toFixed(2)} profit after every cost)` : ""}.`;
+  if (acc.gap) note += ` This shop is ${acc.gap < 0 ? "-" : "+"}£${Math.abs(acc.gap).toFixed(2)} from your normal price.`;
+  if (floor != null && p < r2(floor + acc.lift)) {
+    p = r2(floor + acc.lift);
+    if (acc.lift) note += ` Held £${acc.lift.toFixed(2)} above your lowest price £${floor.toFixed(2)}, so your shops stay apart.`;
+    else note += ` Held at your lowest price £${floor.toFixed(2)}${acc.floor_price == null && w.floor_price == null ? ` (£${repriceSettings().minProfit.toFixed(2)} profit after every cost)` : ""}.`;
   }
   if (ceiling != null && p > ceiling) {
     p = ceiling;

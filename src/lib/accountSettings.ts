@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { isWeightName, listingKeyFor } from "./channels";
+import { withGap } from "./profitCalc";
 import { storedTitle, titleMax } from "./titleVariants";
 
 // Default settings for each selling account, applied to every product listed
@@ -12,6 +13,7 @@ export const ACCOUNT_FIELDS = [
   { key: "price_markup_pct", label: "Price markup (%)", hint: "Added to your selling price, e.g. 10 for fees on this account", type: "number" },
   { key: "price_add", label: "Add to price (£)", hint: "Fixed amount added after the markup", type: "number" },
   { key: "price_ending", label: "Price ending", type: "select", options: ["", ".99", ".95", ".49", ".00"], hint: "Round the price up to this ending" },
+  { key: "price_gap", label: "Price difference from your other shops (£)", hint: "The last step, after the price ending, target margin or price check. -0.05 sells 5p cheaper here. A price you pick or type for one product here stays as it is until the price check changes it", type: "number" },
   { key: "condition", label: "Condition", hint: "Used when Add product is left on Account default" },
   { key: "handling_days", label: "Handling time (working days)", type: "number", hint: "Used when Add product is left on Account default" },
   { key: "postage_policy", label: "Postage policy or service", hint: "Name of the policy on that marketplace, e.g. Free 48h" },
@@ -34,7 +36,7 @@ export const ACCOUNT_FIELDS = [
 /** The settings shown in the "Default settings for each account" table on Selling accounts. */
 export const TABLE_KEYS = [
   "brand", "manufacturer", "condition", "handling_days", "postage_policy", "returns_policy", "payment_policy", "item_location",
-  "vat_rate", "vat_inclusive", "sku_prefix", "price_markup_pct", "price_add", "stock_buffer", "amazon_fulfilment", "ebay_best_offer", "description_footer",
+  "vat_rate", "vat_inclusive", "sku_prefix", "price_markup_pct", "price_add", "price_gap", "stock_buffer", "amazon_fulfilment", "ebay_best_offer", "description_footer",
 ] as const;
 
 export function fieldFor(key: string) {
@@ -91,6 +93,12 @@ export function readSettingsForm(f: FormData, extra: string[] = []): Record<stri
   return out;
 }
 
+/** The account's fixed difference from the other shops, in £ (0 when not set). */
+export function priceGap(s: AccountSettings): number {
+  const n = Number(s.price_gap);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function applyPrice(base: number | null, s: AccountSettings): number | null {
   if (base == null) return null;
   let p = base * (1 + (Number(s.price_markup_pct) || 0) / 100) + (Number(s.price_add) || 0);
@@ -102,7 +110,7 @@ export function applyPrice(base: number | null, s: AccountSettings): number | nu
     const whole = Math.floor(p);
     p = whole + cents >= p - 1e-9 ? whole + cents : whole + 1 + cents;
   }
-  return Math.round(p * 100) / 100;
+  return withGap(Math.round(p * 100) / 100, priceGap(s));
 }
 
 type Listing = Record<string, unknown>;

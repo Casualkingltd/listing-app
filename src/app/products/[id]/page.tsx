@@ -38,7 +38,7 @@ import { saveProductPricesAction } from "@/app/profit-actions";
 import { aplusNextStep } from "@/lib/productTabs";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
-import { getAccountSettings } from "@/lib/accountSettings";
+import { getAccountSettings, priceGap } from "@/lib/accountSettings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
 import { VariationPhotos } from "./VariationPhotos";
@@ -56,7 +56,7 @@ export const dynamic = "force-dynamic";
 /** An account's markup as the browser needs it to work out a price as it is typed. */
 function markupRule(accountId: number) {
   const s = getAccountSettings(accountId);
-  return { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 };
+  return { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, gap: priceGap(s), ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 };
 }
 
 export default async function ProductPage({

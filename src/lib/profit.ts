@@ -1,8 +1,8 @@
 import { db, type Account } from "./db";
-import { applyPrice, getAccountSettings, getTargetOverrides } from "./accountSettings";
+import { applyPrice, getAccountSettings, getTargetOverrides, priceGap } from "./accountSettings";
 import { marketplaceLabel, shapeOf } from "./channels";
 import { getSettings } from "./settings";
-import { bandFor, calcProfit, priceForTarget, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
+import { bandFor, calcProfit, priceForTarget, withGap, parcelFor, parseMax, POSTABLE_MAX, SMALL_MAX, toCm } from "./profitCalc";
 export { calcProfit, parcelFor, FEE_KEYS, POSTAGE_KEYS } from "./profitCalc";
 import { FEE_KEYS, PARCEL_KEYS, POSTAGE_KEYS, type Fees, type FeeKey, type ParcelKey, type PostageKey, type PostageTable } from "./profitCalc";
 export type { Fees, FeeKey, PostageKey, ParcelKey, PostageTable } from "./profitCalc";
@@ -232,7 +232,8 @@ export function targetPriceFor(productId: number, account: { id: number; channel
   const pct = o.target_pct ? Number(o.target_pct) : null;
   const gbp = o.target_gbp ? Number(o.target_gbp) : null;
   if (pct == null && gbp == null) return null;
-  return priceForProfit(account, sku, pct != null ? { pct } : { gbp });
+  const price = priceForProfit(account, sku, pct != null ? { pct } : { gbp });
+  return price == null ? null : withGap(price, priceGap(getAccountSettings(account.id)));
 }
 
 /** The price on one account that leaves this profit after cost, fees, VAT, postage and packaging. Null without a cost price. */
