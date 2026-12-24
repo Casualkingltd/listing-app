@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import { stampSent } from "@/lib/keepDraft";
 import { LAST_MADE } from "./StartNewProduct";
 import { useEffect } from "react";
-import { CONDITIONS, HANDLING_DAYS, PARCEL_TYPES, parcelTypeOf, toGrams } from "@/lib/basics";
+import { CONDITIONS, HANDLING_DAYS, fitsParcelType, PARCEL_TYPES, parcelType, toGrams } from "@/lib/basics";
 import type { ProductDefaults } from "@/lib/settings";
 import { saveProductDefaultsAction } from "@/app/workflow-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
@@ -26,7 +26,7 @@ import { AudienceCheck } from "./AudienceCheck";
 import { AiReadAll } from "./AiReadAll";
 import { ReviewBeforeCreate, REVIEW_APPLY, type ReviewData, type ReviewResult } from "./ReviewBeforeCreate";
 import { ProfitSummary, type SummaryAccount } from "./ProfitSummary";
-import type { PostageTable } from "@/lib/profitCalc";
+import { toCm, type PostageTable } from "@/lib/profitCalc";
 import { StudioKinds } from "@/components/StudioKinds";
 import type { StudioKind } from "@/lib/studioKinds";
 
@@ -53,23 +53,24 @@ function Dims({ prefix, units, size, onChange }: { prefix: string; units: string
   );
 }
 
-/** Picks a parcel type and fills the size boxes with it. Typing any other size shows "My own size". */
-function ParcelType({ size, onChange }: { size: Size; onChange: (s: Size) => void }) {
-  const type = parcelTypeOf(size);
+/** Picks a Royal Mail parcel type and fills the size boxes with it. It stays picked when a smaller real size is typed. */
+function ParcelTypePicker({ type, onType, size, onChange }: { type: string; onType: (t: string) => void; size: Size; onChange: (s: Size) => void }) {
   // The size typed before a type was picked, put back by "My own size".
   const own = useRef<Size | null>(null);
   return (
     <select
+      name="pkg_type"
       aria-label="Parcel type"
-      value={type?.key ?? ""}
+      value={type}
       onChange={(e) => {
-        const t = PARCEL_TYPES.find((x) => x.key === e.target.value);
+        const t = parcelType(e.target.value);
+        onType(t?.key ?? "");
         if (!type) own.current = size;
         if (t) onChange({ l: String(t.cm[0]), w: String(t.cm[1]), h: String(t.cm[2]), unit: "cm" });
         else onChange(own.current ?? { l: "", w: "", h: "", unit: "cm" });
       }}
     >
-      <option value="">My own size (type it below)</option>
+      <option value="">My own size, Evri price</option>
       {PARCEL_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label} · {t.cm.join(" × ")} cm, {t.maxG < 1000 ? `${t.maxG}g` : `${t.maxG / 1000}kg`}</option>)}
     </select>
   );
@@ -115,15 +116,19 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
   // New products start with the saved Product defaults (Settings → Defaults and cut-offs); a half-typed product restores over them.
   const [size, setSize] = useState<Size>(defaults.size);
   const [wt, setWt] = useState<Wt>(defaults.weight);
-  const parcelType = parcelTypeOf(size);
-  const tooHeavy = !!parcelType && (toGrams(wt.value, wt.unit) ?? 0) > parcelType.maxG;
+  const [pkgType, setPkgType] = useState<string>(defaults.parcel_type);
+  const pType = parcelType(pkgType);
+  const tooHeavy = !!pType && (toGrams(wt.value, wt.unit) ?? 0) > pType.maxG;
+  const bigger = pType?.key === "medium_parcel" ? "Royal Mail has no bigger type here: pick My own size." : "Pick a bigger parcel type.";
+  const cm = [size.l, size.w, size.h].map((x) => toCm(Number(x), size.unit));
+  const tooLarge = !!pType && cm.every((x) => x > 0) && !fitsParcelType(pType, cm);
   const [savedMsg, setSavedMsg] = useState("");
   const [tooBig, setTooBig] = useState("");
   const saveDefaults = async () => {
     const el = document.querySelector("form.add-product") as HTMLFormElement | null;
     if (!el) return;
     const fd = new FormData(el);
-    const keep = ["stock_qty", "b_condition", "b_material", "b_target", "b_care", "b_origin", "b_handling_days", "b_size_l", "b_size_w", "b_size_h", "b_size_unit", "b_weight", "b_weight_unit"];
+    const keep = ["stock_qty", "b_condition", "b_material", "b_target", "b_care", "b_origin", "b_handling_days", "pkg_type", "b_size_l", "b_size_w", "b_size_h", "b_size_unit", "b_weight", "b_weight_unit"];
     // An exact count belongs to this product, so it is not saved as the quantity for new listings.
     const isCount = fd.get("stock_mode") === "own" || editing?.ownStock;
     const d = Object.fromEntries(keep.filter((k) => !(k === "stock_qty" && isCount)).map((k) => [k, String(fd.get(k) ?? "")]));
@@ -428,15 +433,16 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
             )}
             <label data-field="size">
               Parcel size (L × W × H)
-              <ParcelType size={size} onChange={setSize} />
+              <ParcelTypePicker type={pkgType} onType={setPkgType} size={size} onChange={setSize} />
               <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
-              {parcelType && <span className="hint">The largest a {parcelType.label} can be. If yours is smaller, type its real size.</span>}
+              {pType && !tooLarge && <span className="hint">Royal Mail&apos;s largest size is filled in. If yours is smaller, type its real size: it stays a {pType.label}.</span>}
+              {pType && tooLarge && <span className="warn" style={{ fontWeight: 400 }}>Too big for a {pType.label} (up to {pType.cm.join(" × ")} cm). {bigger}</span>}
             </label>
             <label data-field="weight">
               Weight
               <Weight name="b_weight" wt={wt} onChange={setWt} />
-              <span className="hint">Size and weight set the postage (Evri band).</span>
-              {parcelType && tooHeavy && <span className="warn" style={{ fontWeight: 400 }}>Too heavy for a {parcelType.label}: Royal Mail takes up to {parcelType.maxG < 1000 ? `${parcelType.maxG}g` : `${parcelType.maxG / 1000}kg`}. Pick a bigger parcel type.</span>}
+              <span className="hint">{pType ? "Parcel type and weight set the Royal Mail postage." : "Size and weight set the postage (Evri band)."}</span>
+              {pType && tooHeavy && <span className="warn" style={{ fontWeight: 400 }}>Too heavy for a {pType.label}: Royal Mail takes up to {pType.maxG < 1000 ? `${pType.maxG}g` : `${pType.maxG / 1000}kg`}. {bigger}</span>}
             </label>
           </div>
           {/* The parcel for shipping is the same size and weight. */}

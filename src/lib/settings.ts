@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { parcelType } from "./basics";
 
 export const SETTING_KEYS = [
   "business_name",
@@ -37,6 +38,7 @@ export const SETTING_KEYS = [
   "pd_target",
   "pd_care",
   "pd_handling_days",
+  "pd_parcel_type", // Royal Mail parcel type new products start with (empty: own size, Evri price)
   "pd_size_l",
   "pd_size_w",
   "pd_size_h",
@@ -66,15 +68,21 @@ export function getSettings(): Record<SettingKey, string> {
 /** The general details every new product starts with on Add product. */
 export type ProductDefaults = {
   condition: string; material: string; target: string; care: string; origin: string; handling_days: string;
+  parcel_type: string;
   size: { l: string; w: string; h: string; unit: string };
   weight: { value: string; unit: string };
   quantity: string;
   photo_mode: "auto" | "original";
 };
 export function productDefaults(s = getSettings()): ProductDefaults {
+  const type = parcelType(s.pd_parcel_type);
+  const typed = { l: s.pd_size_l, w: s.pd_size_w, h: s.pd_size_h, unit: s.pd_size_unit || "cm" };
+  // A parcel type saved without a size starts with that type's largest size.
+  const size = type && ![typed.l, typed.w, typed.h].every((x) => Number(x) > 0) ? { l: String(type.cm[0]), w: String(type.cm[1]), h: String(type.cm[2]), unit: "cm" } : typed;
   return {
     condition: s.pd_condition, material: s.pd_material, target: s.pd_target, care: s.pd_care, origin: s.customs_origin, handling_days: s.pd_handling_days,
-    size: { l: s.pd_size_l, w: s.pd_size_w, h: s.pd_size_h, unit: s.pd_size_unit || "cm" },
+    parcel_type: type?.key ?? "",
+    size,
     weight: { value: s.pd_weight, unit: s.pd_weight_unit || "g" },
     quantity: /^\d+$/.test(s.pd_quantity.trim()) ? s.pd_quantity.trim() : "10",
     photo_mode: s.pd_photo_mode === "original" ? "original" : "auto",

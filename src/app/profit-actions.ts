@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
-import { FEE_KEYS, POSTAGE_KEYS, savePostageCosts, type PostageKey } from "@/lib/profit";
+import { FEE_KEYS, POSTAGE_KEYS, ROYAL_MAIL_KEYS, savePostageCosts, type PostageKey, type RoyalMailKey } from "@/lib/profit";
 import { markBacklogUploaded, prepareBacklog, publishBacklog, setAccountCategories, skipBacklog, unskipBacklog } from "@/lib/backlog";
 import { isConnectable } from "@/lib/connectors";
 
@@ -65,8 +65,8 @@ export async function saveFeesAction(f: FormData) {
 
 export async function savePostageAction(f: FormData) {
   await requireUser();
-  const v: Partial<Record<PostageKey | "postage_band_1kg" | "evri_postable_max" | "evri_small_max", string>> = {};
-  for (const k of [...POSTAGE_KEYS.map(([x]) => x), "postage_band_1kg" as const, "evri_postable_max" as const, "evri_small_max" as const]) {
+  const v: Partial<Record<PostageKey | RoyalMailKey | "postage_band_1kg" | "evri_postable_max" | "evri_small_max", string>> = {};
+  for (const k of [...POSTAGE_KEYS.map(([x]) => x), ...ROYAL_MAIL_KEYS.map(([x]) => x), "postage_band_1kg" as const, "evri_postable_max" as const, "evri_small_max" as const]) {
     const x = f.get(k);
     if (typeof x === "string") v[k] = x;
   }

@@ -43,6 +43,7 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
       b_origin: b.origin ?? "",
       b_care: b.care ?? "",
       ref_text: ep.ref_text ?? "",
+      pkg_type: pkg?.type ?? "",
       b_size_unit: b.size?.unit ?? pkg?.unit ?? "",
       b_size_l: b.size?.l ?? pkg?.l ?? "",
       b_size_w: b.size?.w ?? pkg?.w ?? "",

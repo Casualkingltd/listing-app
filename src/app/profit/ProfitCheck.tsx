@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CATEGORIES, calcProfit, PARCEL_KEYS, type Fees, type ParcelKey, type PostageTable } from "@/lib/profitCalc";
+import { CATEGORIES, calcProfit, PARCEL_KEYS, ROYAL_MAIL_KEYS, type Fees, type ParcelKey, type PostageTable } from "@/lib/profitCalc";
 
 type Acc = { id: number; label: string; channel: string; active: boolean; fees: Fees & { vat: number } };
 
@@ -87,9 +87,10 @@ export function ProfitCheck({ accounts, postage }: { accounts: Acc[]; postage: P
           <label>Packaging per order (£)<input value={pack} onChange={(e) => setPack(e.target.value)} inputMode="decimal" placeholder={postage.packaging_cost.toFixed(2)} /></label>
           <label>Selling price (£)<input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder="what buyers pay" /></label>
           <label>
-            Parcel size (Evri)
+            Parcel size
             <select value={parcel} onChange={(e) => setParcel(e.target.value as ParcelKey)} disabled={shipManual.trim() !== ""}>
-              {PARCEL_KEYS.map(([k, l]) => <option key={k} value={k}>{l} · {gbp(postage[k])}</option>)}
+              <optgroup label="Evri">{PARCEL_KEYS.map(([k, l]) => <option key={k} value={k}>{l} · {gbp(postage[k])}</option>)}</optgroup>
+              <optgroup label="Royal Mail Tracked 48">{ROYAL_MAIL_KEYS.map(([k, l]) => <option key={k} value={k}>{l} · {gbp(postage[k])}</option>)}</optgroup>
             </select>
           </label>
           <label>Or shipping cost by hand (£)<input value={shipManual} onChange={(e) => setShipManual(e.target.value)} inputMode="decimal" placeholder="e.g. Royal Mail price" /></label>

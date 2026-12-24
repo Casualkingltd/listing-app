@@ -1,4 +1,5 @@
 // Pure profit maths, shared by the server pages and the Profit check calculator in the browser.
+import { fitsParcelType, PARCEL_TYPES } from "./basics";
 
 export const FEE_KEYS = ["fee_pct", "fee_fixed", "payment_pct", "ads_pct", "postage_charge"] as const;
 export type FeeKey = (typeof FEE_KEYS)[number];
@@ -15,10 +16,21 @@ export const POSTAGE_KEYS = [
   ["packaging_cost", "Packaging per order (bag, label, tape)"],
 ] as const;
 export type PostageKey = (typeof POSTAGE_KEYS)[number][0];
-export type ParcelKey = Exclude<PostageKey, "packaging_cost">;
+// Royal Mail prices, used for products with a parcel type picked on Add product.
+export const ROYAL_MAIL_KEYS = [
+  ["rm_letter", "Letter, up to 100g"],
+  ["rm_large_letter", "Large Letter, up to 750g"],
+  ["rm_small_parcel", "Small Parcel, up to 2kg"],
+  ["rm_medium_2kg", "Medium Parcel, up to 2kg"],
+  ["rm_medium_10kg", "Medium Parcel, 2–10kg"],
+  ["rm_medium_20kg", "Medium Parcel, 10–20kg"],
+] as const;
+export type RoyalMailKey = (typeof ROYAL_MAIL_KEYS)[number][0];
+export type ParcelKey = Exclude<PostageKey, "packaging_cost"> | RoyalMailKey;
 export const PARCEL_KEYS = POSTAGE_KEYS.filter(([k]) => k !== "packaging_cost") as unknown as [ParcelKey, string][];
+export const isRoyalMail = (k: ParcelKey) => ROYAL_MAIL_KEYS.some(([x]) => x === k);
 /** Postage prices, plus which band to use for parcels up to 1kg (they share a weight, so size decides). */
-export type PostageTable = Record<PostageKey, number> & { band1kg: ParcelKey; postableMax?: number[]; smallMax?: number[] };
+export type PostageTable = Record<PostageKey | RoyalMailKey, number> & { band1kg: ParcelKey; postableMax?: number[]; smallMax?: number[] };
 
 /** "35x23x3" → [35, 23, 3] (cm, largest first). */
 export const parseMax = (s: string | null | undefined, def: number[]) => {
@@ -31,11 +43,34 @@ export const SMALL_MAX = [45, 35, 16];
 /** Size in cm from a value and unit (cm, mm or in). */
 export const toCm = (v: number, unit: string) => (unit === "mm" ? v / 10 : unit === "in" ? v * 2.54 : v);
 
+/** Royal Mail's price for a picked parcel type. Too big or too heavy for it: the next type that takes the parcel. Null when none does. */
+function royalMailBand(weightG: number, dimsCm: number[] | null, type: string): RoyalMailKey | null {
+  const from = PARCEL_TYPES.findIndex((t) => t.key === type);
+  if (from < 0) return null;
+  const sized = dimsCm && dimsCm.length === 3 && dimsCm.every((x) => x > 0) ? dimsCm : null;
+  const t = PARCEL_TYPES.slice(from).find((x) => weightG <= x.maxG && (!sized || fitsParcelType(x, sized)));
+  if (!t) return null;
+  if (t.key === "medium_parcel") return weightG <= 2000 ? "rm_medium_2kg" : weightG <= 10000 ? "rm_medium_10kg" : "rm_medium_20kg";
+  return `rm_${t.key}`;
+}
+
+/** The bigger of the parcel types of the items in one order, or null when any item has none. */
+export function biggestType(types: (string | null | undefined)[]): string | null {
+  const at = types.map((x) => PARCEL_TYPES.findIndex((t) => t.key === x));
+  return at.length && at.every((i) => i >= 0) ? PARCEL_TYPES[Math.max(...at)].key : null;
+}
+
 /**
- * The Evri band from weight and parcel size: fits a letterbox → Postable; fits the small
+ * The postage band. With a Royal Mail parcel type picked, Royal Mail's price for it. Otherwise
+ * the Evri band from weight and parcel size: fits a letterbox → Postable; fits the small
  * parcel size → Small; otherwise Standard by weight. Without a size, the weight alone decides.
  */
-export function bandFor(weightG: number, dimsCm: number[] | null, t: PostageTable): { key: ParcelKey; label: string; why: string } {
+export function bandFor(weightG: number, dimsCm: number[] | null, t: PostageTable, type?: string | null): { key: ParcelKey; label: string; why: string } {
+  const rm = type ? royalMailBand(weightG, dimsCm, type) : null;
+  if (rm) {
+    const size = dimsCm?.length === 3 ? `, ${dimsCm.map((x) => Math.round(x * 10) / 10).join(" × ")} cm` : "";
+    return { key: rm, label: ROYAL_MAIL_KEYS.find(([x]) => x === rm)![1], why: `${Math.round(weightG)}g${size}` };
+  }
   const lab = (k: ParcelKey) => PARCEL_KEYS.find(([x]) => x === k)?.[1] ?? k;
   if (!dimsCm || dimsCm.filter((x) => x > 0).length < 3) {
     const p = parcelFor(weightG, t.band1kg);

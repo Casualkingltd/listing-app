@@ -232,7 +232,7 @@ export async function saveProductDefaultsAction(d: Record<string, string>) {
   await requireUser();
   const keys: Record<string, SettingKey> = {
     b_condition: "pd_condition", b_material: "pd_material", b_target: "pd_target", b_care: "pd_care", b_origin: "customs_origin", b_handling_days: "pd_handling_days",
-    b_size_l: "pd_size_l", b_size_w: "pd_size_w", b_size_h: "pd_size_h", b_size_unit: "pd_size_unit", b_weight: "pd_weight", b_weight_unit: "pd_weight_unit",
+    pkg_type: "pd_parcel_type", b_size_l: "pd_size_l", b_size_w: "pd_size_w", b_size_h: "pd_size_h", b_size_unit: "pd_size_unit", b_weight: "pd_weight", b_weight_unit: "pd_weight_unit",
     stock_qty: "pd_quantity",
   };
   for (const [field, key] of Object.entries(keys)) {
