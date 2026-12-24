@@ -8,6 +8,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 - Add a product from photos, a supplier link, a saved webpage and your notes. Claude writes a master product record plus listings for eBay, Amazon, Etsy, TikTok Shop and other marketplaces.
 - Parcel size on Add product: pick Letter, Large Letter, Small Parcel or Medium Parcel (Royal Mail's largest sizes) and the boxes fill in, or type your own. A weight over the type's limit is flagged, and a picked type is used for shipping only, never as the product's measurements.
 - Edit each channel's listing with length checks, then approve it.
+- Product list for a supplier (Products → Print): choose a supplier or tick products, then tick the columns to show (picture, title, sizes, supplier code, SKU, price now, an empty New price to write in, notes). Selling price, stock and stockroom row start hidden every time.
 - Suppliers with order email and daily cut-off time; each SKU links to a supplier.
 - Stock in hand and stockroom row for each SKU.
 - Selling accounts: any number per marketplace, each with an owner. Choose which accounts each product goes to.
