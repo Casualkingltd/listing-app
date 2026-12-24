@@ -65,7 +65,10 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         </form>
       )}
 
-      <h2>Ready to send</h2>
+      <div className="spread">
+        <h2>Ready to send</h2>
+        <Link className="button secondary" href="/print/purchase-orders">Print by supplier</Link>
+      </div>
       <Queues />
 
       <h2 id="toorder">To order now</h2>
@@ -131,7 +134,10 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         </>
       )}
 
-      <h2 id="recent">Recent purchase orders</h2>
+      <div className="spread">
+        <h2 id="recent">Recent purchase orders</h2>
+        <Link className="button secondary" href="/print/purchase-orders">Print by supplier</Link>
+      </div>
       {gone?.status === "deleted" && (
         <form action={restorePOAction} className="warn row">
           <input type="hidden" name="id" value={gone.id} />
