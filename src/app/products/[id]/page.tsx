@@ -44,6 +44,7 @@ import { MainPhotoPicker } from "./MainPhotoPicker";
 import { VariationPhotos } from "./VariationPhotos";
 import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
+import { missingBarcodes } from "@/lib/onbuyBarcodes";
 import { shopCode, uniqueSku, withCode } from "@/lib/skus";
 import { coveredField, coveredNote, defaultsCover } from "@/lib/listingDefaults";
 import { kindLabel, productJob, studioReady, studioSettings } from "@/lib/studio";
@@ -95,6 +96,7 @@ export default async function ProductPage({
   const mains: Record<string, string> = p.channel_main ? JSON.parse(p.channel_main) : {};
   const photoRows = [...PHOTO_CHANNELS.map((c) => ({ key: c.key as string, label: c.label as string })), ...channelsList.filter((c) => c.custom).map((c) => ({ key: c.key, label: c.label }))];
   const targets = getTargets(p.id);
+  const noBarcode = missingBarcodes(p.id);
   const accounts = accountOptions().map((a) => ({ ...a, status: targets[a.id]?.status }));
   const accountInfo = Object.fromEntries(listAccounts(true).map((a) => [a.id, a]));
   const isParent = !p.parent_id;
@@ -412,6 +414,8 @@ export default async function ProductPage({
                 const info = accountInfo[a.id];
                 const direct = isConnectable(a.channel);
                 const waiting = t.status === "listed" && onbuyWaiting(t.external_id);
+                const codes = a.channel === "onbuy" ? noBarcode.length : 0; // sizes and colours OnBuy cannot take yet
+                const standby = codes > 0 && !!t.queued && t.status !== "listed" && t.status !== "error";
                 const link =
                   t.status === "listed" && t.external_id
                     ? a.channel === "ebay" ? `https://www.ebay.co.uk/itm/${t.external_id}`
@@ -422,19 +426,19 @@ export default async function ProductPage({
                 return (
                   <tr key={a.id}>
                     <td>{a.channelLabel}: {a.name}</td>
-                    <td><span className={`badge ${t.publishing || waiting ? "publishing" : t.status}`}>{t.publishing ? "Publishing..." : waiting ? "Being made" : t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : t.queued ? "Waiting for account" : "Not published"}</span></td>
+                    <td><span className={`badge ${t.publishing || waiting ? "publishing" : t.status}`}>{t.publishing ? "Publishing..." : waiting ? "Being made" : t.status === "listed" ? "Live" : t.status === "error" ? "Problem" : standby ? "Waiting for barcode" : t.queued ? "Waiting for account" : "Not published"}</span></td>
                     <td className={t.status === "error" && !t.publishing ? "error" : "muted"}>
                       {t.publishing ? "Sending the listing, its photos and every variation. This page updates by itself." : null}
                       {!t.publishing && t.status === "error" && <>{t.error} <ErrorFixLink error={t.error} channel={a.channel} /></>}
-                      {!t.publishing && t.status === "listed" && <>{waiting ? "OnBuy is making this product, usually within 30 minutes. ListFlow then sends its price and stock to put it on sale. Sent" : "Published"} {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}{t.error && <span className="error" style={{ display: "block" }}>Last update failed: {t.error}</span>}</>}
-                      {!t.publishing && t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : "Ready")}
+                      {!t.publishing && t.status === "listed" && <>{waiting ? "OnBuy is making this product, usually within 30 minutes. ListFlow then sends its price and stock to put it on sale. Sent" : "Published"} {t.published_at} UTC {link && <a href={link} target="_blank" rel="noreferrer">View</a>}{t.error && <span className="error" style={{ display: "block" }}>Last update failed: {t.error}</span>}{codes > 0 && <span style={{ display: "block" }}>{codes} size(s) or colour(s) are left out until they have a barcode. <a href={`/accounts/${a.id}/barcodes`}>Add barcodes</a></span>}</>}
+                      {!t.publishing && t.status !== "listed" && t.status !== "error" && (!direct ? "No direct connection: use Export." : !info?.connected ? <a href={`/accounts/${a.id}`}>Connect this account first</a> : standby ? <>Ready. It goes to OnBuy by itself once {codes === 1 ? "its barcode is" : `its ${codes} barcodes are`} added. <a href={`/accounts/${a.id}/barcodes`}>Add barcodes</a></> : "Ready")}
                     </td>
                     <td>
-                      {direct && !!info?.connected && !t.publishing && (
+                      {direct && !!info?.connected && !t.publishing && !standby && (
                         <form action={publishOneAction}>
                           <input type="hidden" name="product_id" value={p.id} />
                           <input type="hidden" name="account_id" value={a.id} />
-                          <SubmitButton className="secondary" pending="Publishing...">{t.status === "listed" ? "Update" : "Publish"}</SubmitButton>
+                          <SubmitButton className="secondary" pending="Publishing...">{t.status === "listed" ? "Update" : a.channel === "onbuy" && noBarcode.length ? "Get ready" : "Publish"}</SubmitButton>
                         </form>
                       )}
                       {a.channel === "amazon" && !!info?.connected && (t.status === "listed" || t.status === "error") && (

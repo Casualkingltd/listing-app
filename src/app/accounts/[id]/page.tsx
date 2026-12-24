@@ -10,6 +10,7 @@ import { AccountSettingsFields } from "@/components/AccountSettingsFields";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { FEE_DEFAULTS, feesFor } from "@/lib/profit";
+import { standbyCount } from "@/lib/onbuyBarcodes";
 import { NO_CATEGORY, accountCategories, backlogFor, skippedFor } from "@/lib/backlog";
 import { categoryPath, listProductCategories } from "@/lib/categories";
 import { backlogSelectedAction, backlogSkipAction, backlogUnskipAction, markUploadedAction, prepareBacklogAction, publishBacklogAction, saveAccountCategoriesAction, saveFeesAction, setAutoBacklogAction } from "@/app/profit-actions";
@@ -179,6 +180,8 @@ export default async function AccountSettingsPage({
         const cats = listProductCategories();
         const skipped = skippedFor(a.id);
         const SHOWN = 200;
+        const onbuy = a.channel === "onbuy";
+        const standby = onbuy ? standbyCount(a.id) : 0;
         const failed = items.filter((i) => i.status === "error");
         const auto = (getAccountSettings(a.id) as Record<string, string>).auto_backlog === "1";
         return (
@@ -192,6 +195,11 @@ export default async function AccountSettingsPage({
               {items.some((i) => i.listing !== "approved") ? ` (${items.filter((i) => i.listing === "missing").length} need a ${marketplaceLabel(a.channel)} listing written, ${items.filter((i) => i.listing === "draft").length} drafts to approve)` : ""}
               {failed.length ? <span className="error">, {failed.length} of them failed last time</span> : null}.
             </p>
+            {onbuy && (
+              <p className="warn" style={{ margin: 0 }}>
+                OnBuy takes only products with a GS1 barcode for every size and colour. The buttons below get each listing ready and keep it on standby: nothing is sent to OnBuy without its barcodes, and it goes on sale by itself once they are added. <b>{standby}</b> on standby now. <a href={`/accounts/${a.id}/barcodes`}>See best sellers and add barcodes</a>
+              </p>
+            )}
             <details open={!picked.length && items.length > 0}>
               <summary style={{ cursor: "pointer" }}>
                 Which products suit this account: <b>{picked.length ? picked.map((c) => (c === NO_CATEGORY ? "No category" : categoryPath(c))).filter(Boolean).join(", ") : "every category"}</b>
@@ -242,7 +250,7 @@ export default async function AccountSettingsPage({
                           <td>
                             {i.listing === "approved" ? <span className="badge approved">Ready</span> : i.listing === "draft" ? <span className="badge">Draft, approved on the way</span> : <span className="badge">AI writes it</span>}
                           </td>
-                          <td className={i.status === "error" ? "error" : "muted"}>{i.status === "error" ? i.error || "Failed" : "Not tried"}</td>
+                          <td className={i.status === "error" ? "error" : "muted"}>{i.status === "error" ? i.error || "Failed" : i.standby ? "On standby: needs barcodes" : "Not tried"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -250,7 +258,7 @@ export default async function AccountSettingsPage({
                 </div>
                 {items.length > SHOWN && <p className="hint" style={{ margin: 0 }}>Showing the newest {SHOWN} of {items.length}. The buttons below the list send the rest.</p>}
                 <div className="row">
-                  <SubmitButton pending={direct ? "Publishing..." : "Writing listings..."}>{direct ? "Publish ticked products" : "Get ticked products ready for export"}</SubmitButton>
+                  <SubmitButton pending={direct ? (onbuy ? "Getting ready..." : "Publishing...") : "Writing listings..."}>{direct ? (onbuy ? "Get ticked products ready" : "Publish ticked products") : "Get ticked products ready for export"}</SubmitButton>
                   <SubmitButton formAction={backlogSkipAction} pending="..." className="secondary">Leave ticked products off this account</SubmitButton>
                 </div>
               </form>
@@ -259,7 +267,7 @@ export default async function AccountSettingsPage({
               <div className="row">
                 <form action={publishBacklogAction}>
                   <input type="hidden" name="id" value={a.id} />
-                  <SubmitButton pending="Publishing...">Publish the next 25 now</SubmitButton>
+                  <SubmitButton pending={onbuy ? "Getting ready..." : "Publishing..."}>{onbuy ? "Get the next 25 ready" : "Publish the next 25 now"}</SubmitButton>
                 </form>
                 {failed.length > 0 && (
                   <form action={publishBacklogAction}>
@@ -271,7 +279,7 @@ export default async function AccountSettingsPage({
                 <form action={setAutoBacklogAction} className="row">
                   <input type="hidden" name="id" value={a.id} />
                   <input type="hidden" name="auto_backlog" value={auto ? "0" : "1"} />
-                  <button className="secondary">{auto ? "Turn off automatic publishing" : "Publish automatically when connected"}</button>
+                  <button className="secondary">{auto ? (onbuy ? "Stop getting listings ready automatically" : "Turn off automatic publishing") : onbuy ? "Get them all ready automatically" : "Publish automatically when connected"}</button>
                 </form>
               </div>
             ) : (
@@ -311,7 +319,8 @@ export default async function AccountSettingsPage({
                 </form>
               </details>
             )}
-            {direct && <p className="hint" style={{ margin: 0 }}>{auto ? "Automatic publishing is on: while this account is connected and in use, about 5 listings go up each minute until none are left." : "Turn on automatic publishing and the moment this account is connected and in use, the whole backlog goes up by itself."}</p>}
+            {onbuy && auto && <p className="hint" style={{ margin: 0 }}>On: while this account is connected and in use, about 5 listings are made ready each minute. Those with every barcode go on sale, the others wait on standby.</p>}
+            {direct && !onbuy && <p className="hint" style={{ margin: 0 }}>{auto ? "Automatic publishing is on: while this account is connected and in use, about 5 listings go up each minute until none are left." : "Turn on automatic publishing and the moment this account is connected and in use, the whole backlog goes up by itself."}</p>}
           </div>
         );
       })()}
