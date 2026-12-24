@@ -28,6 +28,7 @@ export default async function POPage({ params, searchParams }: { params: Promise
         <div className="row">
           <a className="button secondary" href={`/purchasing/${po.id}/csv`}>Download CSV</a>
           <Link className="button secondary" href={`/print?type=po&po=${po.id}`}>Print</Link>
+          {po.status !== "deleted" && <Link className="button secondary" href={`/print?type=packlist&po=${po.id}`}>Packing list</Link>}
           {open && <Link className="button secondary" href={`/purchasing/${po.id}?edit=1#edit`}>Edit</Link>}
           {po.status === "deleted" ? (
             <form action={restorePOAction}><input type="hidden" name="id" value={po.id} /><button>Bring back</button></form>

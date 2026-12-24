@@ -757,6 +757,8 @@ const MIGRATIONS: string[] = [
   // GS1 barcodes used for OnBuy only (src/lib/onbuyBarcodes.ts); eBay and Amazon keep using products.ean.
   `ALTER TABLE products ADD COLUMN onbuy_ean TEXT;
    CREATE UNIQUE INDEX products_onbuy_ean ON products(onbuy_ean) WHERE onbuy_ean IS NOT NULL;`,
+  // When the order was ticked off the packing list (src/lib/packingList.ts).
+  `ALTER TABLE orders ADD COLUMN packed_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

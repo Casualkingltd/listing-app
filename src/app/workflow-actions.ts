@@ -12,6 +12,7 @@ import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
 import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
+import { markPacked, undoPacked } from "@/lib/packingList";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -86,6 +87,25 @@ export async function doneOrderingAction(f: FormData) {
   const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
   const made = suppliers.filter((id) => createPurchaseOrder(id, upTo, seen)).length;
   redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods arrive, open the purchase order below and book them in." : "Nothing left to mark as done." }) + "#notice");
+}
+
+const packBack = (f: FormData) => {
+  const back = String(f.get("back") ?? "");
+  return back.startsWith("/print?") ? back : "/print?type=packlist";
+};
+
+export async function markPackedAction(f: FormData) {
+  await requireUser();
+  const ids = String(f.get("ids") ?? "").split(",").map(Number).filter((x) => x > 0);
+  const at = new Date().toISOString();
+  const n = markPacked(ids, at);
+  redirect(`${packBack(f)}&packed=${n}&at=${encodeURIComponent(at)}`);
+}
+
+export async function undoPackedAction(f: FormData) {
+  await requireUser();
+  undoPacked(String(f.get("at") ?? ""));
+  redirect(packBack(f));
 }
 
 export async function createAllPOsAction(f: FormData) {
