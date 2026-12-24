@@ -6,6 +6,7 @@ A private web app for listing products on many marketplace accounts (eBay, Amazo
 
 - Logins for each person (the first login is created with `SETUP_CODE`). If no admin can sign in, add `RESET_CODE` (20 or more random letters and numbers) to the hosting settings and use "Forgot your password?" on the sign-in page. Each code works once, and two-step login stays on.
 - Add a product from photos, a supplier link, a saved webpage and your notes. Claude writes a master product record plus listings for eBay, Amazon, Etsy, TikTok Shop and other marketplaces.
+- Parcel size on Add product: pick Letter, Large Letter, Small Parcel or Medium Parcel (Royal Mail's largest sizes) and the boxes fill in, or type your own. A weight over the type's limit is flagged, and a picked type is used for shipping only, never as the product's measurements.
 - Edit each channel's listing with length checks, then approve it.
 - Suppliers with order email and daily cut-off time; each SKU links to a supplier.
 - Stock in hand and stockroom row for each SKU.

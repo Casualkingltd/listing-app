@@ -24,6 +24,21 @@ export const PHOTO_DRAFT_KINDS = [
 ] as const;
 export type DraftKind = (typeof PHOTO_DRAFT_KINDS)[number][0];
 
+/** Royal Mail's parcel types: the largest size (cm, L × W × H) and weight (g) each one takes. */
+export const PARCEL_TYPES = [
+  { key: "letter", label: "Letter", cm: [24, 16.5, 0.5], maxG: 100 },
+  { key: "large_letter", label: "Large Letter", cm: [35.3, 25, 2.5], maxG: 750 },
+  { key: "small_parcel", label: "Small Parcel", cm: [45, 35, 16], maxG: 2000 },
+  { key: "medium_parcel", label: "Medium Parcel", cm: [61, 46, 46], maxG: 20000 },
+] as const;
+
+/** The parcel type whose size is exactly this one, or null for any other size. */
+export function parcelTypeOf(size: { l: string; w: string; h: string; unit: string }) {
+  if (size.unit !== "cm") return null;
+  const d = [size.l, size.w, size.h].map(Number);
+  return PARCEL_TYPES.find((t) => t.cm.every((x, i) => x === d[i])) ?? null;
+}
+
 export type Basics = {
   condition?: string;
   material?: string;
@@ -50,7 +65,10 @@ export function readBasics(f: FormData): Basics {
     if (v) b[k] = v;
   }
   const [l, w, h] = ["l", "w", "h"].map((x) => str(f, `b_size_${x}`));
-  if (l || w || h) b.size = { l, w, h, unit: str(f, "b_size_unit") || "cm" };
+  const size = { l, w, h, unit: str(f, "b_size_unit") || "cm" };
+  // A picked parcel type is the packet's largest size, not the product's: it is kept for shipping (readPackage) only,
+  // so listings and pictures never give it as the product's measurements.
+  if ((l || w || h) && !parcelTypeOf(size)) b.size = size;
   const iw = str(f, "b_weight");
   if (iw) b.item_weight = { value: iw, unit: str(f, "b_weight_unit") || "g" };
   return b;

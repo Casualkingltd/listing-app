@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import { stampSent } from "@/lib/keepDraft";
 import { LAST_MADE } from "./StartNewProduct";
 import { useEffect } from "react";
-import { CONDITIONS, HANDLING_DAYS } from "@/lib/basics";
+import { CONDITIONS, HANDLING_DAYS, PARCEL_TYPES, parcelTypeOf, toGrams } from "@/lib/basics";
 import type { ProductDefaults } from "@/lib/settings";
 import { saveProductDefaultsAction } from "@/app/workflow-actions";
 import { isStaleAppError, reloadForUpdate } from "@/components/staleApp";
@@ -50,6 +50,28 @@ function Dims({ prefix, units, size, onChange }: { prefix: string; units: string
       <input name={`${prefix}_h`} inputMode="decimal" placeholder="H" value={size.h} onChange={(e) => onChange({ ...size, h: e.target.value })} />
       <select name={`${prefix}_unit`} value={size.unit} onChange={(e) => onChange({ ...size, unit: e.target.value })}>{units.map((u) => <option key={u}>{u}</option>)}</select>
     </div>
+  );
+}
+
+/** Picks a parcel type and fills the size boxes with it. Typing any other size shows "My own size". */
+function ParcelType({ size, onChange }: { size: Size; onChange: (s: Size) => void }) {
+  const type = parcelTypeOf(size);
+  // The size typed before a type was picked, put back by "My own size".
+  const own = useRef<Size | null>(null);
+  return (
+    <select
+      aria-label="Parcel type"
+      value={type?.key ?? ""}
+      onChange={(e) => {
+        const t = PARCEL_TYPES.find((x) => x.key === e.target.value);
+        if (!type) own.current = size;
+        if (t) onChange({ l: String(t.cm[0]), w: String(t.cm[1]), h: String(t.cm[2]), unit: "cm" });
+        else onChange(own.current ?? { l: "", w: "", h: "", unit: "cm" });
+      }}
+    >
+      <option value="">My own size (type it below)</option>
+      {PARCEL_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label} · {t.cm.join(" × ")} cm, {t.maxG < 1000 ? `${t.maxG}g` : `${t.maxG / 1000}kg`}</option>)}
+    </select>
   );
 }
 
@@ -93,6 +115,8 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
   // New products start with the saved Product defaults (Settings → Defaults and cut-offs); a half-typed product restores over them.
   const [size, setSize] = useState<Size>(defaults.size);
   const [wt, setWt] = useState<Wt>(defaults.weight);
+  const parcelType = parcelTypeOf(size);
+  const tooHeavy = !!parcelType && (toGrams(wt.value, wt.unit) ?? 0) > parcelType.maxG;
   const [savedMsg, setSavedMsg] = useState("");
   const [tooBig, setTooBig] = useState("");
   const saveDefaults = async () => {
@@ -404,12 +428,15 @@ export function NewProductForm({ editing = null, suppliers, accounts, prompts, c
             )}
             <label data-field="size">
               Parcel size (L × W × H)
+              <ParcelType size={size} onChange={setSize} />
               <Dims prefix="b_size" units={["cm", "mm", "in"]} size={size} onChange={setSize} />
+              {parcelType && <span className="hint">The largest a {parcelType.label} can be. If yours is smaller, type its real size.</span>}
             </label>
             <label data-field="weight">
               Weight
               <Weight name="b_weight" wt={wt} onChange={setWt} />
               <span className="hint">Size and weight set the postage (Evri band).</span>
+              {parcelType && tooHeavy && <span className="warn" style={{ fontWeight: 400 }}>Too heavy for a {parcelType.label}: Royal Mail takes up to {parcelType.maxG < 1000 ? `${parcelType.maxG}g` : `${parcelType.maxG / 1000}kg`}. Pick a bigger parcel type.</span>}
             </label>
           </div>
           {/* The parcel for shipping is the same size and weight. */}
