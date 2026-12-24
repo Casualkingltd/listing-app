@@ -15,6 +15,7 @@ const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?:
   { op: "clone", label: "Clone" },
   { op: "edit", label: "Edit package contents", single: true },
   { op: "notes", label: "Generate despatch notes", sep: true },
+  { op: "packlist", label: "Packing list by supplier" },
   { op: "labels", label: "Generate labels", when: ["new", "labelling"], final: true },
   { op: "print_labels", label: "Print labels", when: ["labelling", "shipped"] },
   { op: "manage", label: "Manage order", single: true, sep: true },
@@ -85,6 +86,10 @@ export function OrderMenu({
     }
     if (op === "notes") {
       window.open(`/print?type=packing&ids=${ids.join(",")}`, "_blank");
+      return;
+    }
+    if (op === "packlist") {
+      window.open(`/print?type=packlist&ids=${ids.join(",")}`, "_blank");
       return;
     }
     start(async () => {

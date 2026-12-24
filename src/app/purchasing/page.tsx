@@ -28,7 +28,10 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
     <>
       <div className="spread">
         <h1>Purchase orders</h1>
-        <Link className="button secondary" href="/print?type=shortfall&group=supplier">Print what to order</Link>
+        <div className="row">
+          <Link className="button secondary" href="/print?type=shortfall&group=supplier">Print what to order</Link>
+          <Link className="button secondary" href="/print?type=packlist">Packing list</Link>
+        </div>
       </div>
       {msg && <p className="warn" id="notice">{msg}</p>}
       <p className="muted">

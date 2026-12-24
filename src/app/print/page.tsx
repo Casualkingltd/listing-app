@@ -10,6 +10,7 @@ import { getSettings } from "@/lib/settings";
 import { audit, orderList, shown } from "@/lib/audit";
 import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
 import { PrintButton } from "./PrintButton";
+import { PackingList, type PackParams } from "./PackingList";
 
 export const dynamic = "force-dynamic";
 
@@ -56,9 +57,10 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
   );
 }
 
-export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string }> }) {
+export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string } & PackParams> }) {
   const sp = await searchParams;
   const type = sp.type ?? "picklist";
+  if (type === "packlist") return <PackingList sp={sp} />;
   const group = (sp.group && sp.group in GROUPS ? sp.group : "row") as Group;
   const s = getSettings();
   const packer = type === "packing" ? await buyerAccess("Despatch notes") : null;

@@ -4,6 +4,7 @@ import { TABLE_KEYS } from "@/lib/accountSettings";
 import { courierInfo, deleteShippingAccount, forgetShippingCreds, getShippingAccount, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
 import { evriTest } from "@/lib/connectors/evri";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -12,6 +13,8 @@ import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
 import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
+import { markPacked, undoPacked } from "@/lib/packingList";
+import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -86,6 +89,35 @@ export async function doneOrderingAction(f: FormData) {
   const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
   const made = suppliers.filter((id) => createPurchaseOrder(id, upTo, seen)).length;
   redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods arrive, open the purchase order below and book them in." : "Nothing left to mark as done." }) + "#notice");
+}
+
+const packBack = (f: FormData) => {
+  const back = String(f.get("back") ?? "");
+  return back.startsWith("/print?") ? back : "/print?type=packlist";
+};
+
+/** Saves how this browser prints the packing list. */
+export async function packViewAction(f: FormData) {
+  await requireUser();
+  const show = f.getAll("show").map(String);
+  const hide = (Object.keys(PACK_SHOW) as PackShow[]).filter((k) => !show.includes(k));
+  const view = readView(new URLSearchParams({ by: String(f.get("by") ?? ""), sort: String(f.get("sort") ?? ""), hide: hide.join(","), newpage: String(f.get("newpage") ?? "") }).toString());
+  (await cookies()).set(PACK_COOKIE, writeView(view), { path: "/", maxAge: 365 * 24 * 3600, httpOnly: true, sameSite: "lax" });
+  redirect(packBack(f));
+}
+
+export async function markPackedAction(f: FormData) {
+  await requireUser();
+  const ids = String(f.get("ids") ?? "").split(",").map(Number).filter((x) => x > 0);
+  const at = new Date().toISOString();
+  const n = markPacked(ids, at);
+  redirect(`${packBack(f)}&packed=${n}&at=${encodeURIComponent(at)}`);
+}
+
+export async function undoPackedAction(f: FormData) {
+  await requireUser();
+  undoPacked(String(f.get("at") ?? ""));
+  redirect(packBack(f));
 }
 
 export async function createAllPOsAction(f: FormData) {
