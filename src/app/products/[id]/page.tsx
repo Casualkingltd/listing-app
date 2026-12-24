@@ -301,7 +301,7 @@ export default async function ProductPage({
             accountPrices={accounts.filter((a) => targets[a.id]).map((a) => ({
               label: a.name,
               channel: a.channel,
-              rows: Object.fromEntries((variants.length ? variants : [p]).map((v) => [v.id, skuPriceOn(p.id, a, { sell_price: v.sell_price ?? p.sell_price, cost_price: v.cost_price ?? p.cost_price, weight_g: v.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost })])),
+              rows: Object.fromEntries((variants.length ? variants : [p]).map((v) => [v.id, skuPriceOn(p.id, a, { id: v.id, sell_price: v.sell_price ?? p.sell_price, cost_price: v.cost_price ?? p.cost_price, weight_g: v.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost })])),
             }))}
           />
           <form action={saveStockRowAction} className="row stock-control-row">

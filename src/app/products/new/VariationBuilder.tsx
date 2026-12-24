@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
 import { boxMainSku, boxVariantSkus, mainForVariants, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
-import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
+import { applyPriceFormula } from "@/lib/priceFormula";
 import { wasFormSent } from "@/components/FormMemory";
 import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
 import { freeSkusAction } from "@/app/sku-check-actions";

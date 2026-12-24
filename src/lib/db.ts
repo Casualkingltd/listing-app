@@ -757,6 +757,15 @@ const MIGRATIONS: string[] = [
   // GS1 barcodes used for OnBuy only (src/lib/onbuyBarcodes.ts); eBay and Amazon keep using products.ean.
   `ALTER TABLE products ADD COLUMN onbuy_ean TEXT;
    CREATE UNIQUE INDEX products_onbuy_ean ON products(onbuy_ean) WHERE onbuy_ean IS NOT NULL;`,
+  // A cost added after an item sold is used for those past sales, wherever it is typed (product page, SKU table,
+  // Stock, Profit). Only sales with no cost take it: one already recorded stays when the cost changes later.
+  `CREATE TRIGGER products_cost_past_sales AFTER UPDATE OF cost_price ON products WHEN NEW.cost_price IS NOT NULL
+   BEGIN
+     UPDATE order_items SET unit_cost = NEW.cost_price
+     WHERE unit_cost IS NULL AND (product_id = NEW.id OR product_id IN (SELECT id FROM products WHERE parent_id = NEW.id AND cost_price IS NULL));
+   END;
+   UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = order_items.product_id)
+     WHERE unit_cost IS NULL AND product_id IS NOT NULL;`,
 ];
 
 function migrate(db: Database.Database) {

@@ -275,6 +275,8 @@ export async function createProduct(_prev: FormState, f: FormData): Promise<Form
       if (!aid || !targets.includes(aid) || !(t.price && t.price > 0)) continue;
       const old = (cur.get(id, aid) as { overrides: string | null } | undefined)?.overrides;
       const o = { ...(old ? JSON.parse(old) : {}), price: t.price.toFixed(2), ...(t.pct ? { target_pct: String(t.pct) } : {}), ...(t.gbp ? { target_gbp: String(t.gbp) } : {}) };
+      // Prices kept for each variation go with the price they were kept with.
+      if (t.pct || t.gbp || (old && Number(JSON.parse(old).price) !== Number(o.price))) delete o.sku_prices;
       upd.run(id, aid, JSON.stringify(o));
     }
   } catch {
@@ -481,6 +483,8 @@ async function saveIntoProduct(id: number, f: FormData, userId: number): Promise
       if (!aid || !targets.includes(aid) || !(t.price && t.price > 0)) continue;
       const old = (cur.get(id, aid) as { overrides: string | null } | undefined)?.overrides;
       const o = { ...(old ? JSON.parse(old) : {}), price: t.price.toFixed(2), ...(t.pct ? { target_pct: String(t.pct) } : {}), ...(t.gbp ? { target_gbp: String(t.gbp) } : {}) };
+      // Prices kept for each variation go with the price they were kept with.
+      if (t.pct || t.gbp || (old && Number(JSON.parse(old).price) !== Number(o.price))) delete o.sku_prices;
       upd.run(JSON.stringify(o), id, aid);
     }
   } catch {
@@ -534,9 +538,6 @@ export async function updateProduct(f: FormData) {
     )
     .run(sku, str(f, "title"), num(f, "supplier_id"), str(f, "supplier_sku"), num(f, "cost_price"), num(f, "sell_price"), str(f, "stock_location"), num(f, "weight_g"), id);
   if (f.has("ship_cost")) db().prepare(`UPDATE products SET ship_cost = ? WHERE id = ?`).run(num(f, "ship_cost"), id);
-  // Past sales sold before a cost was known take this cost, so profit reports fill in.
-  if (num(f, "cost_price") != null)
-    db().prepare(`UPDATE order_items SET unit_cost = ? WHERE unit_cost IS NULL AND (product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ? AND cost_price IS NULL))`).run(num(f, "cost_price"), id, id);
   const newQty = num(f, "stock_qty");
   const cur = (db().prepare(`SELECT stock_qty FROM products WHERE id = ?`).get(id) as { stock_qty: number }).stock_qty;
   if (newQty !== null && String(f.get("stock_qty")).trim() !== f.get("stock_was") && Math.round(newQty) !== cur) moveStock(id, Math.round(newQty) - cur, "stock count", null, user.id);

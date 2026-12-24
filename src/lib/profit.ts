@@ -244,14 +244,23 @@ export function priceForProfit(account: { id: number; channel: string }, sku: { 
   return priceForTarget(target, feesFor(account), sku.cost_price, post + postage.packaging_cost);
 }
 
+/** One variation's own fixed price on an account, kept when its supplier cost was changed on the Stock page (lib/bulkCost). */
+export function keptSkuPrice(productId: number, accountId: number, skuId: number): number | null {
+  const o = getTargetOverrides(productId, accountId) as { target_pct?: string; target_gbp?: string; sku_prices?: Record<string, string> };
+  const v = o.target_pct || o.target_gbp ? 0 : Number(o.sku_prices?.[skuId]);
+  return v > 0 ? v : null;
+}
+
 /**
  * The price one SKU goes to an account at, as publishing works it out: a target margin first, then the price picked
  * for this product on this account (Price and profit: AI price, cheaper or dearer end, or typed), then the SKU's own
  * price with the account's markup. `how` says which.
  */
-export function skuPriceOn(productId: number, account: { id: number; channel: string }, sku: { sell_price: number | null; cost_price: number | null; weight_g: number | null; package?: string | null; ship_cost?: number | null }): { price: number | null; how: "target" | "picked" | "markup" } {
+export function skuPriceOn(productId: number, account: { id: number; channel: string }, sku: { id: number; sell_price: number | null; cost_price: number | null; weight_g: number | null; package?: string | null; ship_cost?: number | null }): { price: number | null; how: "target" | "picked" | "markup" } {
   const t = targetPriceFor(productId, account, sku);
   if (t != null) return { price: t, how: "target" };
+  const kept = keptSkuPrice(productId, account.id, sku.id);
+  if (kept != null) return { price: kept, how: "picked" };
   const o = getTargetOverrides(productId, account.id) as { price?: string; target_pct?: string; target_gbp?: string };
   if (o.price && !o.target_pct && !o.target_gbp && Number(o.price) > 0) return { price: Number(o.price), how: "picked" };
   return { price: applyPrice(sku.sell_price, getAccountSettings(account.id)), how: "markup" };

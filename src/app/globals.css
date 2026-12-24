@@ -854,3 +854,15 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .main-sku-check { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13px; margin-top: 4px; }
 .kept-photos { display: flex; flex-wrap: wrap; gap: 6px; }
 .kept-photos img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #e4e7ec); }
+
+/* Stock page: one cost price for every ticked SKU. The bar stays in view while ticking down a long list. */
+.cost-bar { position: sticky; top: 0; z-index: 5; }
+.cost-bar .row { flex-wrap: wrap; align-items: center; }
+.cost-box { flex-direction: row; align-items: center; gap: 6px; }
+.cost-box input { width: 130px; }
+.cost-list { max-height: 260px; overflow: auto; flex: none; }
+.stock-table tr.parent-row td { background: #f9fafb; font-weight: 600; }
+/* SKUs with no supplier cost yet stand out until one is added. */
+.need-cost-note { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #fff8e6; border: 1px solid #f5c26b; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+.stock-table tr.need-cost-row td, .stock-table tr.need-cost-row .save-col { background: #fff8e6; }
+.badge.need-cost { background: #fde68a; color: #7a4b00; }

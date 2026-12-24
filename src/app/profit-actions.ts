@@ -7,21 +7,12 @@ import { db } from "@/lib/db";
 import { FEE_KEYS, POSTAGE_KEYS, savePostageCosts, type PostageKey } from "@/lib/profit";
 import { markBacklogUploaded, prepareBacklog, publishBacklog, setAccountCategories, skipBacklog, unskipBacklog } from "@/lib/backlog";
 import { isConnectable } from "@/lib/connectors";
+import { setCost } from "@/lib/bulkCost";
 
 const money = (v: FormDataEntryValue | null) => {
   const t = String(v ?? "").replace(/[^0-9.]/g, "");
   return t === "" ? null : Math.round(Number(t) * 100) / 100;
 };
-
-/** Sets a product's cost price. Past sales with no cost recorded take it too, so daily profit fills in. */
-function setCost(productId: number, cost: number | null) {
-  const d = db();
-  d.prepare(`UPDATE products SET cost_price = ?, updated_at = datetime('now') WHERE id = ?`).run(cost, productId);
-  if (cost == null) return;
-  d.prepare(
-    `UPDATE order_items SET unit_cost = ? WHERE unit_cost IS NULL AND (product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ? AND cost_price IS NULL))`,
-  ).run(cost, productId, productId);
-}
 
 export async function saveCostAction(f: FormData) {
   await requireUser();
@@ -223,6 +214,7 @@ export async function saveProductPricesAction(f: FormData) {
       if (price != null && price > 0) o.price = price.toFixed(2);
     }
     if (JSON.stringify([o.price, o.target_pct, o.target_gbp]) === before) continue;
+    delete o.sku_prices; // a new price or target here is for every variation
     changed++;
     db().prepare(`UPDATE listing_targets SET overrides = ? WHERE product_id = ? AND account_id = ?`).run(JSON.stringify(o), pid, id);
   }
