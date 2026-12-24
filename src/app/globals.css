@@ -859,6 +859,13 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .pack-sec { margin-bottom: 26px; }
 .pack-sec > h2 { font-size: 19px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 3px solid var(--text); }
 .pack-sec > h2 .muted { font-size: 14px; font-weight: 500; }
+.pack-options { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-start; margin: 0; }
+.pack-options > label { width: 230px; }
+.pack-options fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; flex: 1 1 320px; }
+.pack-options legend { font-weight: 600; margin-bottom: 6px; }
+.pack .pk-group { font-size: 18px; font-weight: 700; margin-right: 6px; }
+.pack .pack-options fieldset label { display: inline-flex; flex-direction: row; white-space: nowrap; align-items: center; gap: 6px; font-weight: 400; width: auto; }
+.pack-options input[type="checkbox"] { width: auto; margin: 0; }
 .pack-note { margin: 0 0 8px; }
 .pack-aside { border: 2px dashed #667085; border-radius: 8px; padding: 6px 10px; margin: 0 0 10px; break-inside: avoid; }
 .pack-aside span { display: inline-block; margin-right: 14px; white-space: nowrap; }

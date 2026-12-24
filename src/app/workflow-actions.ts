@@ -4,6 +4,7 @@ import { TABLE_KEYS } from "@/lib/accountSettings";
 import { courierInfo, deleteShippingAccount, forgetShippingCreds, getShippingAccount, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
 import { evriTest } from "@/lib/connectors/evri";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -13,6 +14,7 @@ import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
 import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
+import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -93,6 +95,16 @@ const packBack = (f: FormData) => {
   const back = String(f.get("back") ?? "");
   return back.startsWith("/print?") ? back : "/print?type=packlist";
 };
+
+/** Saves how this browser prints the packing list. */
+export async function packViewAction(f: FormData) {
+  await requireUser();
+  const show = f.getAll("show").map(String);
+  const hide = (Object.keys(PACK_SHOW) as PackShow[]).filter((k) => !show.includes(k));
+  const view = readView(new URLSearchParams({ by: String(f.get("by") ?? ""), sort: String(f.get("sort") ?? ""), hide: hide.join(","), newpage: String(f.get("newpage") ?? "") }).toString());
+  (await cookies()).set(PACK_COOKIE, writeView(view), { path: "/", maxAge: 365 * 24 * 3600, httpOnly: true, sameSite: "lax" });
+  redirect(packBack(f));
+}
 
 export async function markPackedAction(f: FormData) {
   await requireUser();

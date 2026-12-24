@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { packingList, dispatchedLeftOff, type PackFilter, type PackLine, type PackOrder, type PoSummary, type SupplierSection } from "@/lib/packingList";
 import { listOrders, type OrderRow } from "@/lib/shipping";
+import { listCouriers } from "@/lib/couriers";
 import { orderNo } from "@/lib/orderNo";
 import { audit, orderList, shown } from "@/lib/audit";
 import { canSeeBuyers } from "@/lib/buyerData";
@@ -8,16 +10,20 @@ import { requireUser } from "@/lib/users";
 import { ukNow, ukToUtc } from "@/lib/settings";
 import { markPackedAction, undoPackedAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import { PACK_BY, PACK_COOKIE, packGroups, readView, sortOrders, type PackView } from "@/lib/packView";
+import { PackOptions } from "./PackOptions";
 import { PrintButton } from "./PrintButton";
 
 const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
 const count = (os: PackOrder[]) => os.reduce((a, o) => a + o.lines.reduce((b, l) => b + l.qty, 0), 0);
 
-export type PackParams = { ids?: string; batch?: string; po?: string; supplier?: string; since?: string; newpage?: string; packed?: string; at?: string };
+export type PackParams = { ids?: string; batch?: string; po?: string; supplier?: string; since?: string; packed?: string; at?: string };
 
 export async function PackingList({ sp }: { sp: PackParams }) {
   const user = await requireUser();
-  const buyers = canSeeBuyers(user);
+  const view = readView((await cookies()).get(PACK_COOKIE)?.value);
+  const mayBuyers = canSeeBuyers(user);
+  const buyers = mayBuyers && !view.hide.includes("buyer");
   const day = ukNow(new Date(Date.now() - (sp.since === "yesterday" ? 864e5 : 0))).date;
   const since = ukToUtc(day, "00:00")!;
   const ids = (sp.ids ?? "").split(",").map(Number).filter((x) => x > 0);
@@ -26,28 +32,35 @@ export async function PackingList({ sp }: { sp: PackParams }) {
   const leftOff = ids.length || sp.since ? 0 : dispatchedLeftOff(since);
   const groups = [...list.suppliers.map((s) => s.orders), list.stock, list.mixed, list.waiting, list.check];
   const all = groups.flat();
+  const couriers = new Map(listCouriers().map((c) => [c.id, c.name]));
   const info = new Map(rows(all.map((o) => o.id)).map((o) => [o.id, o]));
   if (buyers && all.length)
     await audit("notes", user, orderList(all.map((o) => orderNo(o.id))), { request: "Packing list", result: shown([...info.values()].map(({ id, buyer_name, postcode }) => ({ id, buyer_name, postcode }))) });
 
+  const bySupplier = view.by === "supplier";
+  if (bySupplier && view.sort !== "auto") {
+    for (const s of list.suppliers) s.orders = sortOrders(s.orders, view.sort);
+    list.stock = sortOrders(list.stock, view.sort);
+  }
+  const other = bySupplier ? [] : packGroups(list, view, (id) => ({ shop: info.get(id)?.account_name ?? info.get(id)?.channel_label ?? "", courier: couriers.get(info.get(id)?.courier_id ?? 0) ?? info.get(id)?.carrier ?? "" }));
+  const printed = bySupplier ? [...list.suppliers.flatMap((s) => s.orders), ...list.stock, ...list.mixed] : other.flatMap((g) => g.orders);
   // One running number through the whole list, so a page that goes missing is noticed.
-  const no = new Map(list.ids.map((id, i) => [id, i + 1]));
+  const no = new Map(printed.map((o, i) => [o.id, i + 1]));
   const names = list.supplierNames;
   const link = (x: Record<string, string>) => {
     const p = new URLSearchParams(Object.entries({ ...sp, packed: "", at: "", ...x }).filter(([, v]) => v) as [string, string][]);
     p.set("type", "packlist");
     return `/print?${p}`;
   };
-  const props = { info, no, buyers, names };
+  const props = { info, no, buyers, names, hide: view.hide };
   const only = sp.po ? "one purchase order" : sp.supplier ? "one supplier" : ids.length ? "the ticked orders" : sp.batch ? `shipping file ${sp.batch}` : "";
 
   return (
-    <div className={`print-page pack${sp.newpage ? " pack-newpage" : ""}`}>
+    <div className={`print-page pack${view.newpage && view.by !== "order" ? " pack-newpage" : ""}`}>
       <style>{`@media print { @page { size: A4 portrait; margin: 10mm; } }`}</style>
       <div className="no-print stack" style={{ marginBottom: 14 }}>
         <div className="spread">
           <div className="row">
-            {list.suppliers.length > 0 && <Link className="button secondary" href={link({ newpage: sp.newpage ? "" : "1" })}>{sp.newpage ? "Suppliers one after another" : "Each supplier on a new page"}</Link>}
             {!only && list.suppliers.length > 1 && <>Only: {list.suppliers.map((s) => <Link key={s.supplierId} href={link({ supplier: String(s.supplierId) })}>{s.name}</Link>)}</>}
             {only && <Link className="button secondary" href="/print?type=packlist">Show all orders</Link>}
           </div>
@@ -62,6 +75,7 @@ export async function PackingList({ sp }: { sp: PackParams }) {
             <PrintButton />
           </div>
         </div>
+        <PackOptions view={view} back={link({})} buyers={mayBuyers} />
         {sp.at && Number(sp.packed) > 0 && (
           <form action={undoPackedAction} className="ok row">
             <input type="hidden" name="at" value={sp.at} />
@@ -74,15 +88,21 @@ export async function PackingList({ sp }: { sp: PackParams }) {
         {!ids.length && sp.since !== "yesterday" && <p className="hint" style={{ margin: 0 }}>Labels printed yesterday but not packed yet? <Link href={link({ since: "yesterday" })}>Add orders dispatched since yesterday</Link>.</p>}
       </div>
 
-      <h1>Packing list{only && `, ${only}`}</h1>
+      <h1>Packing list{!bySupplier && view.by !== "order" && ` by ${view.by === "sku" ? "SKU" : PACK_BY[view.by].toLowerCase()}`}{only && `, ${only}`}</h1>
       <p className="muted">
         {n(list.ids.length, "order")} to pack, {n(count(list.suppliers.flatMap((s) => s.orders)) + count(list.stock) + count(list.mixed), "unit")} · Printed {new Date().toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })} · Packed by ______________
       </p>
       {all.length === 0 && <p>No orders to pack.</p>}
 
-      {list.suppliers.map((s) => <Supplier key={s.supplierId} s={s} {...props} />)}
+      {other.map((g) => (
+        <section className="pack-sec" key={g.name}>
+          <Orders name={<><span className="pk-group">{g.name}</span> {n(g.orders.length, "order")}, {n(count(g.orders), "unit")}</>} orders={g.orders} from {...props} />
+        </section>
+      ))}
 
-      {(list.stock.length > 0 || list.stockAside.length > 0) && (
+      {bySupplier && list.suppliers.map((s) => <Supplier key={s.supplierId} s={s} {...props} />)}
+
+      {bySupplier && (list.stock.length > 0 || list.stockAside.length > 0) && (
         <section className="pack-sec">
           <h2>Our own stock <span className="muted">{n(list.stock.length, "order")}, {n(count(list.stock), "unit")}</span></h2>
           {list.stockAside.length > 0 && <Aside items={list.stockAside.map((a) => ({ ...a, sku: a.row ? `${a.sku} (${a.row})` : a.sku }))} />}
@@ -90,11 +110,11 @@ export async function PackingList({ sp }: { sp: PackParams }) {
         </section>
       )}
 
-      {list.mixed.length > 0 && (
+      {bySupplier && list.mixed.length > 0 && (
         <section className="pack-sec">
           <h2>Mixed boxes: pack last <span className="muted">{n(list.mixed.length, "order")}, {n(count(list.mixed), "unit")}</span></h2>
           <p className="pack-note">Goods from more than one place. Each order is here once only. Check every item is in the box before closing it.</p>
-          <Orders name="Mixed boxes" orders={list.mixed} from {...props} />
+          <Orders name="Mixed boxes" orders={list.mixed} from boxes {...props} />
         </section>
       )}
 
@@ -122,13 +142,13 @@ const rows = (ids: number[]) => {
   return ids.length ? listOrders({ limit: 20000 }).filter((o) => want.has(o.id)) : [];
 };
 
-type Shared = { info: Map<number, OrderRow>; no: Map<number, number>; buyers: boolean; names: Map<number, string> };
+type Shared = { info: Map<number, OrderRow>; no: Map<number, number>; buyers: boolean; names: Map<number, string>; hide: PackView["hide"] };
 
 function Supplier({ s, ...props }: { s: SupplierSection } & Shared) {
   return (
     <section className="pack-sec">
       <h2>{s.name} <span className="muted">{n(s.orders.length, "order")}, {n(count(s.orders), "unit")}</span></h2>
-      {s.pos.map((po) => <PoCheck key={po.id} po={po} />)}
+      {!props.hide.includes("count") && s.pos.map((po) => <PoCheck key={po.id} po={po} />)}
       {s.asideFor.length > 0 && <Aside items={s.asideFor} />}
       {s.orders.length > 0 && <Orders name={s.name} orders={s.orders} {...props} />}
     </section>
@@ -161,13 +181,14 @@ function Aside({ items }: { items: { box: string; sku: string; qty: number }[] }
   );
 }
 
-function Orders({ name, orders, from, info, no, buyers, names }: { name: string; orders: (PackOrder & { box?: string })[]; from?: boolean } & Shared) {
+function Orders({ name, orders, from, boxes, info, no, buyers, names, hide }: { name: React.ReactNode; orders: (PackOrder & { box?: string })[]; from?: boolean; boxes?: boolean } & Shared) {
+  const photos = !hide.includes("photo");
   return (
     <table className="pack-orders">
-      <colgroup><col className="pk-tick" /><col className="pk-no" /><col className="pk-order" />{buyers && <col className="pk-buyer" />}<col className="pk-photo" /><col className="pk-qty" /><col /></colgroup>
+      <colgroup><col className="pk-tick" /><col className="pk-no" /><col className="pk-order" />{buyers && <col className="pk-buyer" />}{photos && <col className="pk-photo" />}<col className="pk-qty" /><col /></colgroup>
       <thead>
-        <tr><th colSpan={buyers ? 7 : 6} className="pk-name">{name}</th></tr>
-        <tr><th>✓</th><th>No.</th><th>Order</th>{buyers && <th>Buyer</th>}<th>Photo</th><th>Qty</th><th>Item</th></tr>
+        <tr><th colSpan={5 + Number(buyers) + Number(photos)} className="pk-name">{name}</th></tr>
+        <tr><th>✓</th><th>No.</th><th>Order</th>{buyers && <th>Buyer</th>}{photos && <th>Photo</th>}<th>Qty</th><th>Item</th></tr>
       </thead>
       {orders.map((o) => {
         const r = info.get(o.id);
@@ -179,16 +200,16 @@ function Orders({ name, orders, from, info, no, buyers, names }: { name: string;
                 {i === 0 && (
                   <>
                     <td rowSpan={span} className="pk-tick">☐</td>
-                    <td rowSpan={span}>{o.box ? <strong>{o.box}</strong> : no.get(o.id)}{o.box && <div className="muted">{no.get(o.id)}</div>}</td>
-                    <td rowSpan={span}><strong>{orderNo(o.id)}</strong><div>{r?.account_name ?? r?.channel_label}</div><div className="muted pk-ref">{r?.order_ref}</div></td>
+                    <td rowSpan={span}>{boxes && o.box ? <><strong>{o.box}</strong><div className="muted">{no.get(o.id)}</div></> : no.get(o.id)}</td>
+                    <td rowSpan={span}><strong>{orderNo(o.id)}</strong><div>{r?.account_name ?? r?.channel_label}</div>{!hide.includes("ref") && <div className="muted pk-ref">{r?.order_ref}</div>}</td>
                     {buyers && <td rowSpan={span}><strong>{r?.buyer_name}</strong><div>{r?.postcode}</div></td>}
                   </>
                 )}
-                <td className="pk-photo">{l.photo && <img src={`/files/${encodeURIComponent(l.photo)}`} alt="" />}</td>
+                {photos && <td className="pk-photo">{l.photo && <img src={`/files/${encodeURIComponent(l.photo)}`} alt="" />}</td>}
                 <td className={`pk-qty${l.qty > 1 ? " many" : ""}`}>{l.qty}</td>
                 <td>
                   <strong>{l.sku || "No SKU"}</strong>{l.variant && <span> · {l.variant}</span>}
-                  <div className="pk-title">{l.title}</div>
+                  {!hide.includes("title") && <div className="pk-title">{l.title}</div>}
                   {from ? <div className="pk-from">{l.pieces.map((p, k) => <span key={k}>☐ {l.pieces.length > 1 ? `${p.qty} ` : ""}{fromText(p.source, l, names)}</span>)}</div>
                     : l.pieces.some((p) => p.source.kind === "stock") && l.row ? <div className="pk-from"><span>{l.row}</span></div> : null}
                   {l.oos && l.pieces.some((p) => p.source.kind === "stock") && <div className="muted">Supplier out of stock: check the shelf</div>}
