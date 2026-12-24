@@ -37,14 +37,9 @@ export type BulkCostPreview = {
 
 type Sku = { id: number; parent_id: number | null; sku: string; sell_price: number | null; cost_price: number | null };
 
-/** Sets a product's cost price. Past sales with no cost recorded take it too, so daily profit fills in. */
+/** Sets a product's cost price. Past sales with no cost recorded take it too (products_cost_past_sales in db.ts), so daily profit fills in. */
 export function setCost(productId: number, cost: number | null) {
-  const d = db();
-  d.prepare(`UPDATE products SET cost_price = ?, updated_at = datetime('now') WHERE id = ?`).run(cost, productId);
-  if (cost == null) return;
-  d.prepare(
-    `UPDATE order_items SET unit_cost = ? WHERE unit_cost IS NULL AND (product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ? AND cost_price IS NULL))`,
-  ).run(cost, productId, productId);
+  db().prepare(`UPDATE products SET cost_price = ?, updated_at = datetime('now') WHERE id = ?`).run(cost, productId);
 }
 
 /** The ticked SKUs that sell (not the parents of variations), with the cost each one really has: its own, else its parent's. */
