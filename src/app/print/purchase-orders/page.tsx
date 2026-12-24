@@ -10,6 +10,8 @@ type Item = { sku: string; code: string | null; title: string | null; row: strin
 type Sheet = { key: string; name: string; note: string; items: Item[] };
 
 const n = (x: number, one: string) => `${x} ${one}${x === 1 ? "" : "s"}`;
+/** "Style2" before "Style10". */
+const bySku = (a: Item, b: Item) => a.sku.localeCompare(b.sku, "en-GB", { numeric: true, sensitivity: "base" });
 const units = (items: Item[]) => items.reduce((a, i) => a + i.qty, 0);
 /** A saved UTC time as a UK date, e.g. 24/12/2026. */
 const ukDate = (utc: string) => new Date(`${utc.replace(" ", "T").slice(0, 19)}Z`).toLocaleDateString("en-GB", { timeZone: "Europe/London" });
@@ -84,7 +86,7 @@ export default async function PrintPurchaseOrders({ searchParams }: { searchPara
                   <tr><th>✓</th>{pics && <th>Photo</th>}<th>Qty</th><th>Supplier code</th><th>SKU</th><th>Item</th><th>Row</th></tr>
                 </thead>
                 <tbody>
-                  {x.items.map((i, k) => (
+                  {[...x.items].sort(bySku).map((i, k) => (
                     <tr key={k}><td>☐</td>{pics && <td className="po-pic">{i.photo && <img src={`/files/${encodeURIComponent(i.photo)}`} alt="" />}</td>}<td className="po-qty">{i.qty}</td><td>{i.code}</td><td>{i.sku}</td><td>{i.title}</td><td>{i.row}</td></tr>
                   ))}
                 </tbody>
