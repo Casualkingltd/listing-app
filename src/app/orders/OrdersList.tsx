@@ -140,18 +140,10 @@ export function OrdersList({
   };
   const statusOf = (o: OrderView) => o.status;
 
-  const report = () => {
-    const rows = (none ? orders : orders.filter((o) => selected.has(o.id))).flatMap((o) =>
-      o.items.map((i) => [o.no, o.ref, o.channel, o.trading, o.customer, o.postcode, i.sku, i.title, Object.entries(i.options ?? {}).map(([k, v]) => `${k}: ${v}`).join("; "), i.qty, i.price ?? "", o.subtotal ?? "", o.postage ?? "", o.value ?? "", o.dateFull ?? "", o.statusLabel, o.tracking]),
-    );
-    const head = ["ListFlow order no.", "Channel order number", "Channel", "Account", "Buyer", "Postcode", "SKU", "Title", "Variation", "Quantity", "Item price", "Subtotal", "Postage", "Total", "Date sold", "Status", "Tracking"];
-    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const csv = [head, ...rows].map((r) => r.map(esc).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-  };
+  // Ticked orders, or everything that matches the filters (every page of it).
+  const { view: _v, ...filter } = query;
+  const which = new URLSearchParams(none ? filter : { ids: ids.join(","), sort });
+  const amount = none ? "" : ` (${ids.length})`;
 
   return (
     <div className="card eo">
@@ -170,10 +162,16 @@ export function OrdersList({
           {layout === "table" && <button type="button" className="secondary" onClick={() => setShowCols(true)}>Columns</button>}
           {layout === "table" && <button type="button" className="linklike" title="Put the columns back in their normal order and width" onClick={() => setPrefs({ ...prefs, order: DEFAULT_ORDER, hidden: [], widths: {} })}>Reset columns</button>}
           <span className="muted">|</span>
-          <button type="button" className="linklike" onClick={() => window.open(`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`, "_blank")}>Print</button>
-          <span className="muted">|</span>
-          <button type="button" className="linklike" onClick={report}>Download report</button>
-          <span className="muted">|</span>
+          {total > 0 && (
+            <>
+              <a href={`/print?type=orders&${which}`} target="_blank" rel="noreferrer" title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a list. Choose the layout, then print or download it.`}>Print orders{amount}</a>
+              <span className="muted">|</span>
+              <a href={`/orders/csv?${which}`} title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a spreadsheet file. The columns are the ones chosen on Print orders.`}>Download CSV{amount}</a>
+              <span className="muted">|</span>
+              <a href={`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`} target="_blank" rel="noreferrer" title="One slip per order, to put in the parcel">Despatch notes{amount}</a>
+              <span className="muted">|</span>
+            </>
+          )}
           <SignsKey />
         </div>
       </div>
@@ -196,7 +194,7 @@ export function OrdersList({
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<>Generate labels</>} direct="labels" onDone={() => setSelected(new Set())} />
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
               </span>
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "delete", "reset"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "delete", "reset"]} onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
               <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>
             </>
