@@ -23,6 +23,7 @@ import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrde
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { temuCheckNew, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
 import { onbuyCheckNew, onbuyFetchOrders, onbuyPublish, onbuySendTracking, onbuyUpdateStock } from "./onbuy";
+import { missingBarcodes, onbuyBarcode, OnStandby } from "../onbuyBarcodes";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys, shippingAccountName } from "../shippingAccounts";
 import { colourGallery, colourOf, parseColourPhotos, skuPhotosByColour } from "../colourPhotos";
@@ -135,12 +136,12 @@ async function buildInput(productId: number, accountId: number, check = false) {
     externalId: t?.external_id,
     weightG: p.weight_g,
     packageCm: packageCm(p.package),
-    ean: p.ean ?? null,
+    ean: a.channel === "onbuy" ? onbuyBarcode(p) : p.ean ?? null,
     basics: basicsWithDefaults(p.basics),
     channelFields: productChannelFields(p.channel_fields),
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
-      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: repriced ?? targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? fixedPrice ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
+      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: repriced ?? targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? fixedPrice ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: a.channel === "onbuy" ? onbuyBarcode(k) : k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
       imageUrl: galleryOf(k)[0] ? urlOf(galleryOf(k)[0]) : null,
       imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),
@@ -148,8 +149,21 @@ async function buildInput(productId: number, accountId: number, check = false) {
   return { p, a, input, kids, prefix };
 }
 
+/** OnBuy refuses products without barcodes, so one that lacks any is never sent: it goes on standby until they are saved. */
+function holdForBarcodes(productId: number, accountId: number) {
+  const t = db().prepare(`SELECT status FROM listing_targets WHERE product_id = ? AND account_id = ?`).get(productId, accountId) as { status: string | null } | undefined;
+  if (t?.status === "listed") return;
+  const n = missingBarcodes(productId).length;
+  if (!n) return;
+  db()
+    .prepare(`INSERT INTO listing_targets (product_id, account_id, queued) VALUES (?, ?, 1) ON CONFLICT(product_id, account_id) DO UPDATE SET queued = 1, status = 'selected', error = NULL`)
+    .run(productId, accountId);
+  throw new OnStandby(`On standby: ${n} barcode(s) needed before OnBuy takes it.`);
+}
+
 export async function publishTarget(productId: number, accountId: number): Promise<PublishResult> {
   const { p, a, input, kids, prefix } = await buildInput(productId, accountId);
+  if (a.channel === "onbuy") holdForBarcodes(p.id, a.id);
   // Marketplaces fetch every photo at once and give up on slow ones (eBay: error 25001), so the
   // channel-ready versions are made here first and are then served straight from disk.
   await warmPhotos([...input.imageUrls, ...(input.variants ?? []).flatMap((v) => [...(v.imageUrls ?? []), ...(v.imageUrl ? [v.imageUrl] : [])])]);
@@ -219,7 +233,8 @@ const running = new Set<string>();
 
 /** Keeps a publish error on the listing (publishTarget saves the marketplace's own; this also keeps checks
  *  like "Approve the listing first"). A live listing stays live, with the error shown under it. */
-function saveStartError(productId: number, accountId: number, e: unknown) {
+export function saveStartError(productId: number, accountId: number, e: unknown) {
+  if (e instanceof OnStandby) return;
   const msg = e instanceof Error ? e.message : String(e);
   db()
     .prepare(`UPDATE listing_targets SET error = ?, status = CASE WHEN status = 'listed' THEN status ELSE 'error' END WHERE product_id = ? AND account_id = ?`)
@@ -325,7 +340,7 @@ export async function pushStock(accountId: number) {
   const acc = getAccountSettings(accountId);
   const items = [
     ...singles.map((r) => ({ sku: accountSku(r.sku, r.sku_prefix), quantity: bufferedQty(listedQty(r), acc), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
-    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" || a.channel === "temu" || a.channel === "onbuy" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null }))),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" || a.channel === "temu" || a.channel === "onbuy" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null, noBarcode: !onbuyBarcode(v) }))),
   ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
   else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);

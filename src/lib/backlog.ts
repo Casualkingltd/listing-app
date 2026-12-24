@@ -1,6 +1,7 @@
 import { db, type Account } from "./db";
 import { listingKeyFor } from "./channels";
 import { getAccountSettings } from "./accountSettings";
+import { LACKS_BARCODE, OnStandby } from "./onbuyBarcodes";
 
 // Every listing is kept in the app. An account's backlog is every product with an approved
 // listing for that account's marketplace that is not live on that account yet, for example
@@ -16,6 +17,7 @@ export type BacklogItem = {
   status: string | null; // this account's last publish result
   error: string | null;
   listing: "approved" | "draft" | "missing"; // this marketplace's listing
+  standby: number; // OnBuy: ready, and waits only for its barcodes
 };
 
 /** 0 in an account's category list stands for products with no category. */
@@ -77,7 +79,8 @@ export function backlogFor(accountId: number, limit = 5000): BacklogItem[] {
   const rows = db()
     .prepare(
       `SELECT p.id, p.sku, p.title, p.images, p.category_id, t.status, t.error,
-         CASE WHEN l.status = 'approved' THEN 'approved' WHEN l.id IS NOT NULL THEN 'draft' ELSE 'missing' END AS listing
+         CASE WHEN l.status = 'approved' THEN 'approved' WHEN l.id IS NOT NULL THEN 'draft' ELSE 'missing' END AS listing,
+         ${a.channel === "onbuy" ? `COALESCE(t.queued, 0) = 1 AND l.status = 'approved' AND ${LACKS_BARCODE}` : "0"} AS standby
        FROM products p
        LEFT JOIN listings l ON l.product_id = p.id AND l.channel = ?
        LEFT JOIN listing_targets t ON t.product_id = p.id AND t.account_id = ?
@@ -156,11 +159,13 @@ export async function publishBacklog(accountId: number, max = 25, retry = false,
   if (!a.connected) throw new Error("Connect this account first.");
   if (!a.active) throw new Error("This account is marked as suspended / not in use.");
   const pick = only ? new Set(only) : null;
-  const items = backlogFor(accountId)
-    .filter((i) => (pick ? pick.has(i.id) : retry || i.status !== "error"))
+  const all = backlogFor(accountId);
+  const items = all
+    .filter((i) => !i.standby && (pick ? pick.has(i.id) : retry || i.status !== "error"))
     .slice(0, max);
   const ins = db().prepare(`INSERT OR IGNORE INTO listing_targets (product_id, account_id) VALUES (?, ?)`);
   let ok = 0;
+  let standby = pick ? all.filter((i) => i.standby && pick.has(i.id)).length : 0; // ready, and waiting for barcodes
   const failed: string[] = [];
   for (const i of items) {
     ins.run(i.id, accountId);
@@ -169,12 +174,16 @@ export async function publishBacklog(accountId: number, max = 25, retry = false,
       await publishTarget(i.id, accountId);
       ok++;
     } catch (e) {
+      if (e instanceof OnStandby) {
+        standby++;
+        continue;
+      }
       const msg = e instanceof Error ? e.message : String(e);
       failed.push(`${i.sku}: ${msg}`);
       db().prepare(`UPDATE listing_targets SET status = 'error', error = ? WHERE product_id = ? AND account_id = ?`).run(msg, i.id, accountId);
     }
   }
-  return { ok, failed, left: backlogFor(accountId).filter((i) => i.status !== "error").length };
+  return { ok, standby, failed, left: backlogFor(accountId).filter((i) => i.status !== "error" && !i.standby).length };
 }
 
 /** Scheduler: accounts with automatic backlog publishing get a few listings a minute. */
@@ -186,13 +195,18 @@ export async function backlogTick() {
     // Listings you asked for while the account was not live yet.
     const queued = db()
       .prepare(
-        `SELECT t.product_id, t.account_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id JOIN products p ON p.id = t.product_id
-         WHERE t.queued = 1 AND a.connected = 1 AND a.active = 1 AND p.sku_ok = 1 AND (t.status IS NULL OR t.status NOT IN ('listed','error')) LIMIT 5`,
+        `SELECT t.product_id, t.account_id, a.channel FROM listing_targets t JOIN accounts a ON a.id = t.account_id JOIN products p ON p.id = t.product_id
+         WHERE t.queued = 1 AND a.connected = 1 AND a.active = 1 AND p.sku_ok = 1 AND (t.status IS NULL OR t.status NOT IN ('listed','error'))
+           AND NOT (a.channel = 'onbuy' AND ${LACKS_BARCODE}) LIMIT 5`,
       )
-      .all() as { product_id: number; account_id: number }[];
+      .all() as { product_id: number; account_id: number; channel: string }[];
     for (const q of queued) {
-      const { publishTarget } = await import("./connectors");
-      await publishTarget(q.product_id, q.account_id).catch(() => db().prepare(`UPDATE listing_targets SET queued = 0 WHERE product_id = ? AND account_id = ?`).run(q.product_id, q.account_id));
+      const { publishTarget, saveStartError } = await import("./connectors");
+      await publishTarget(q.product_id, q.account_id).catch((e) => {
+        db().prepare(`UPDATE listing_targets SET queued = 0 WHERE product_id = ? AND account_id = ?`).run(q.product_id, q.account_id);
+        // An OnBuy listing that leaves standby and does not get there says why.
+        if (q.channel === "onbuy") saveStartError(q.product_id, q.account_id, e);
+      });
     }
     const accounts = db().prepare(`SELECT id FROM accounts WHERE connected = 1 AND active = 1`).all() as { id: number }[];
     for (const a of accounts) {

@@ -80,9 +80,11 @@ export async function etsyFinishAuth(accountId: number, code: string, verifier: 
   saveCreds(accountId, creds, false);
   const shop = await call<{ shop_id?: number; shop_name?: string }>(accountId, `/users/${userId}/shops`);
   if (!shop?.shop_id) throw new Error("This Etsy login has no shop. Sign in to Etsy as the shop's owner and press Connect again.");
-  // Etsy charges for every new listing, so a shop connected for the first time does not start
-  // publishing all saved products by itself. It can be turned on again on the account's page.
+  // Etsy charges for every new listing, so connecting a shop for the first time sends nothing by itself:
+  // automatic publishing goes off, and products ticked while it was not connected go on waiting under
+  // "Listings waiting for this account", where they are published when asked.
   if (!old.shop_id) {
+    db().prepare(`UPDATE listing_targets SET queued = 0 WHERE account_id = ? AND queued = 1`).run(accountId);
     db().prepare(`UPDATE accounts SET defaults = json_remove(defaults, '$.auto_backlog') WHERE id = ? AND json_valid(defaults)`).run(accountId);
   }
   saveCreds(accountId, { ...creds, shop_id: shop.shop_id, shop_name: shop.shop_name });

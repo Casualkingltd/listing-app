@@ -76,6 +76,8 @@ export async function savePostageAction(f: FormData) {
   redirect(back.startsWith("/settings/") ? `${back}${back.includes("?") ? "&" : "?"}saved=1` : back === "settings" || back === "shipping" ? `/settings/shipping/costs?saved=1` : `/profit?tab=fees&msg=Saved.`);
 }
 
+const onStandby = (n: number) => (n ? ` ${n} ready and on standby until their barcodes are added.` : "");
+
 export async function publishBacklogAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
@@ -83,8 +85,8 @@ export async function publishBacklogAction(f: FormData) {
   let bad = false;
   try {
     const r = await publishBacklog(id, 25, f.get("retry") === "1");
-    msg = `Listed ${r.ok} product(s).${r.failed.length ? ` ${r.failed.length} need attention: ${r.failed.slice(0, 3).join(" | ")}${r.failed.length > 3 ? " …" : ""}` : ""}${r.left ? ` ${r.left} still to go: press again, or turn on automatic publishing.` : ""}`;
-    bad = !!r.failed.length && !r.ok;
+    msg = `Listed ${r.ok} product(s).${onStandby(r.standby)}${r.failed.length ? ` ${r.failed.length} need attention: ${r.failed.slice(0, 3).join(" | ")}${r.failed.length > 3 ? " …" : ""}` : ""}${r.left ? ` ${r.left} still to go: press again, or turn on automatic publishing.` : ""}`;
+    bad = !!r.failed.length && !r.ok && !r.standby;
   } catch (e) {
     msg = e instanceof Error ? e.message : String(e);
     bad = true;
@@ -99,7 +101,7 @@ export async function setAutoBacklogAction(f: FormData) {
   if (f.get("auto_backlog") === "1") prev.auto_backlog = "1";
   else delete prev.auto_backlog;
   db().prepare(`UPDATE accounts SET defaults = ? WHERE id = ?`).run(JSON.stringify(prev), id);
-  redirect(`/accounts/${id}?msg=${encodeURIComponent(prev.auto_backlog ? "Automatic publishing is on: about 5 listings a minute until the backlog is done." : "Automatic publishing is off.")}#backlog`);
+  redirect(`/accounts/${id}?msg=${encodeURIComponent(prev.auto_backlog ? "On: about 5 listings a minute until the backlog is done." : "Off: nothing more is done automatically.")}#backlog`);
 }
 
 export async function prepareBacklogAction(f: FormData) {
@@ -151,8 +153,8 @@ export async function backlogSelectedAction(f: FormData) {
   try {
     if (a && isConnectable(a.channel)) {
       const r = await publishBacklog(id, 25, true, ids);
-      msg = `Listed ${r.ok} product(s).${r.failed.length ? ` ${r.failed.length} need attention: ${r.failed.slice(0, 3).join(" | ")}${r.failed.length > 3 ? " …" : ""}` : ""}${ids.length > 25 ? " Up to 25 go at a time: press again for the rest." : ""}`;
-      bad = !!r.failed.length && !r.ok;
+      msg = `Listed ${r.ok} product(s).${onStandby(r.standby)}${r.failed.length ? ` ${r.failed.length} need attention: ${r.failed.slice(0, 3).join(" | ")}${r.failed.length > 3 ? " …" : ""}` : ""}${ids.length > 25 ? " Up to 25 go at a time: press again for the rest." : ""}`;
+      bad = !!r.failed.length && !r.ok && !r.standby;
     } else {
       const r = await prepareBacklog(id, 25, ids);
       msg = `${r.ok} listing(s) written and ready for the export file.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed.slice(0, 2).join(" | ")}` : ""} Download the export file below.`;
