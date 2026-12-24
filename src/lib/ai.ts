@@ -4,6 +4,8 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { GenerationSchema, stripWeight, type Generation } from "./channels";
 import { imageForAi } from "./images";
+import { SITE_TEXT_RULE, stripSiteText } from "./siteText";
+import { WRITE_BRAND_RULE, stripSupplierBrand, supplierBrandsIn } from "./supplierBrand";
 
 const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
 const MAX_IMAGES = 8;
@@ -16,14 +18,15 @@ Rules:
 - Only state facts supported by the photos, the page text or the seller's notes. Never invent a barcode, brand, certification, safety claim, size or compatibility. If something matters but is unknown, leave it out of the listing and add it to master.needs_checking.
 - Do not copy the supplier's wording word for word; rewrite it.
 - Do not mention the supplier, its website, prices from the page, or shipping times.
-- If the page is a listing from a marketplace or a branded shop, do not copy brand names you are not sure the seller can use; add a needs_checking note instead.
+- ${WRITE_BRAND_RULE}
 - Respect every length limit given in the field descriptions. Count carefully.
 - The seller's notes and instructions win over the page text when they conflict.
 - Channel instructions apply only to that channel's listing. Category instructions apply to all of them. Where they conflict, the channel instructions win for that channel.
 - Never write shipping, postage or returns terms into a listing; those come from each account's own settings.
 - Make every listing as strong as the facts allow. Read every photo, reference screenshot, label, size chart, pasted text, page text and note, and use every specific, true detail they give (material and fabric %, fit, cut, closure, pockets, lining, sizes and measurements, age range, pack contents, care, country of origin, style and model names, the occasion and who it is for). Put the words UK buyers search for in the title, most important first, without stuffing or repeating words. Bullet points and key features each lead with the buyer benefit, backed by the specific fact. Fill every required and recommended item specific or attribute these sources support. The description sells the product to the buyer while staying factual.
 - State each fact once. The photos, reference screenshots, pasted text, page and notes often repeat the same detail: use it once, never in two bullet points, two key features or twice in a description in other words.
-- Never mention the weight of the item or its package anywhere: not in titles, summaries, key features, bullet points, descriptions, item specifics, attributes or specifications, even when the page, the photos or the seller's notes give it. Weight is used only for postage and shipping compliance, and is sent separately. Describing it as "lightweight" is fine.`;
+- Never mention the weight of the item or its package anywhere: not in titles, summaries, key features, bullet points, descriptions, item specifics, attributes or specifications, even when the page, the photos or the seller's notes give it. Weight is used only for postage and shipping compliance, and is sent separately. Describing it as "lightweight" is fine.
+- ${SITE_TEXT_RULE}`;
 
 export type GenerateInput = {
   sku: string;
@@ -44,6 +47,8 @@ export type GenerateInput = {
   sizeChart?: { image?: string | null; text?: string | null } | null;
   /** Details the seller's channel defaults already fill (brand, barcode), so the AI does not ask for them. */
   defaultsText?: string;
+  /** The seller's own brands (account and prompt defaults). Any other brand is the supplier's and is kept out. */
+  ownBrands?: string[];
   /** Reference pictures (saved file names): supplier page screenshots, labels, care labels, size charts. Read for facts, never listed. */
   refImages?: string[];
   /** Text the seller pasted about the product. */
@@ -51,6 +56,14 @@ export type GenerateInput = {
 };
 
 const MAX_REF_IMAGES = 8;
+
+/** Last check on what the AI wrote: no weight, no website text and no supplier's brand. */
+function clean(g: Generation, input: GenerateInput): Generation {
+  const prompts = [input.categoryText, ...Object.values(input.channelText ?? {})].filter(Boolean).join("\n");
+  // A brand named in the notes, or in a prompt line about the brand, is the seller's choice.
+  const text = [input.notes ?? "", ...prompts.split("\n").filter((l) => /\bbrand\b/i.test(l))].join("\n");
+  return stripSiteText(stripSupplierBrand(stripWeight(g), { names: input.ownBrands ?? [], text }, supplierBrandsIn(input.notes)));
+}
 
 const SIZE_GUIDE = `SIZE CHART: the seller has given this product's size chart. Read every size and measurement exactly, as an expert UK fashion lister would, and add a clear size guide to every channel listing:
 - eBay (description_html): a heading "Size guide" and an HTML <table> with a header row; first column the size (UK), then each measurement in cm with inches in brackets, e.g. "96 cm (37.8 in)".
@@ -104,11 +117,11 @@ export async function generateListings(input: GenerateInput): Promise<Generation
       : "No extra channels: return custom_channels as an empty list.",
     chart ? SIZE_GUIDE : null,
     input.sizeChart?.text?.trim() ? `SIZE CHART AS TEXT:\n${input.sizeChart.text.trim()}` : null,
-    input.refText?.trim() ? `TEXT THE SELLER PASTED ABOUT THIS PRODUCT (read it like the supplier page; every fact in it is usable):\n${input.refText.trim().slice(0, 20000)}` : null,
+    input.refText?.trim() ? `TEXT THE SELLER PASTED ABOUT THIS PRODUCT (read it like the supplier page; every fact about the product in it is usable):\n${input.refText.trim().slice(0, 20000)}` : null,
     input.sourceText ? `SOURCE PAGE CONTENT:\n${input.sourceText}` : null,
     [
       input.images.length ? `The first ${Math.min(input.images.length, MAX_IMAGES)} image(s) above are product photos.` : "No product photos attached.",
-      refCount ? `The next ${refCount} image(s) are REFERENCE screenshots (the supplier's page, labels, care label, size chart, invoice): read every detail in them for the title, bullet points, key features, description and item specifics, but never describe them as product photos or mention that they are screenshots.` : null,
+      refCount ? `The next ${refCount} image(s) are REFERENCE screenshots (the supplier's page, labels, care label, size chart, invoice): read every detail about the product in them (not the website's own buttons, menus or trade wording) for the title, bullet points, key features, description and item specifics, but never describe them as product photos or mention that they are screenshots.` : null,
       chartImage ? "The last image is the size chart picture." : null,
     ].filter(Boolean).join(" "),
     "Write the master record and every channel listing.",
@@ -128,12 +141,12 @@ export async function generateListings(input: GenerateInput): Promise<Generation
       });
       checkStop(response.stop_reason);
       if (!response.parsed_output) throw new Error("The AI answer could not be read. Please try again.");
-      return stripWeight(response.parsed_output);
+      return clean(response.parsed_output, input);
     } catch (err) {
       // The API compiles the output schema into a grammar and refuses when it is too large.
       // Then ask for the same JSON in plain text and check it ourselves with the same schema.
       if (err instanceof Anthropic.BadRequestError && /grammar is too large/i.test(err.message)) {
-        return await generateAsPlainJson(client, content);
+        return await generateAsPlainJson(client, content, input);
       }
       throw err;
     }
@@ -159,6 +172,7 @@ function checkStop(stop: string | null | undefined) {
 async function generateAsPlainJson(
   client: Anthropic,
   content: Anthropic.Beta.BetaContentBlockParam[],
+  input: GenerateInput,
 ): Promise<Generation> {
   const schema = JSON.stringify(z.toJSONSchema(GenerationSchema));
   const system = `${SYSTEM}
@@ -186,7 +200,7 @@ ${schema}`;
     const json = extractJson(text);
     if (json !== undefined) {
       const parsed = GenerationSchema.safeParse(json);
-      if (parsed.success) return stripWeight(parsed.data);
+      if (parsed.success) return clean(parsed.data, input);
       lastProblem = parsed.error.issues
         .slice(0, 15)
         .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)

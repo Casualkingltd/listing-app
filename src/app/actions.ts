@@ -28,7 +28,7 @@ import { saveChannelFields } from "@/lib/channelFields";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { addToProduct, isKind, productRefs, startJob } from "@/lib/studio";
-import { defaultsForAi } from "@/lib/listingDefaults";
+import { defaultsForAi, ownBrandNames } from "@/lib/listingDefaults";
 import { copyFile, photosForProduct } from "@/lib/photoRoom";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { defaultQty, sellingIds, setKeepQty } from "@/lib/stockControl";
@@ -71,6 +71,7 @@ async function runAi(productId: number, opts: { aplus?: boolean } = {}) {
       variantText: variantSummary(variants),
       sizeChart: parseChart(p.size_chart),
       defaultsText: defaultsForAi(p.id),
+      ownBrands: ownBrandNames(p.id),
       refImages: parseJson<string[]>(p.ref_images ?? null) ?? [],
       refText: p.ref_text ?? null,
     });
