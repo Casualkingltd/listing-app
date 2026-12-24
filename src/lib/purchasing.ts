@@ -145,6 +145,17 @@ export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   return { ...po, lines };
 }
 
+/** Upload file name of each product's photo, for the products that have one. */
+export function productPhotos(ids: number[]): Map<number, string> {
+  const q = db().prepare(`SELECT ${PHOTO_SQL} AS photo FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = ?`);
+  const out = new Map<number, string>();
+  for (const id of ids) {
+    const photo = (q.get(id) as { photo: string | null } | undefined)?.photo;
+    if (photo && fs.existsSync(imagePath(photo))) out.set(id, photo);
+  }
+  return out;
+}
+
 export function listPOs(limit = 100): (PO & { line_count: number; units: number })[] {
   return db()
     .prepare(

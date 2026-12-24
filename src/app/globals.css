@@ -761,6 +761,27 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .print-photo { width: 96px; text-align: center; }
 .print-photo img { display: block; width: 84px; height: 84px; object-fit: contain; margin: auto; background: #fff; }
 @media print { .print-photo img { width: 0.9in; height: 0.9in; } tr { break-inside: avoid; } }
+/* Purchase orders for the chosen suppliers, one after another */
+.po-pick { margin-bottom: 14px; }
+.po-pick label { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; margin: 0; font-weight: 400; }
+.po-pick input[type="checkbox"] { width: auto; margin: 3px 0 0; }
+.po-pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px 18px; margin: 12px 0; }
+.po-pick-more { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; border-top: 1px solid #e4e7ec; padding-top: 12px; }
+.po-pick .po-pick-which { align-items: center; white-space: nowrap; }
+.po-pick-which select { width: 170px; }
+.po-from { margin: 0 0 10px; font-size: 13px; }
+.po-run table { table-layout: fixed; margin-bottom: 18px; }
+.po-run td { overflow-wrap: anywhere; }
+.po-run .po-name { font-size: 13px; color: #101828; background: #eef2f6; text-transform: none; letter-spacing: 0; }
+.po-run .po-name span { font-size: 18px; font-weight: 700; margin-right: 6px; }
+.po-run .po-qty { font-size: 17px; font-weight: 700; }
+.po-pic img { display: block; width: 56px; height: 56px; object-fit: contain; background: #fff; }
+@media print {
+  .po-run table { overflow: visible; border-radius: 0; margin-bottom: 14px; }
+  .po-run th, .po-run td { padding: 4px 6px; }
+  .po-run thead { break-inside: avoid; break-after: avoid; }
+  .po-newpage .po-sup + .po-sup { break-before: page; }
+}
 
 /* Add product: the optional details, folded */
 .more-details > summary { cursor: pointer; list-style: revert; }
