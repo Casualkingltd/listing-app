@@ -20,7 +20,7 @@ export type ProductRowView = {
 
 const CHANNEL: Record<string, string> = { ebay: "eBay", amazon: "Amazon", tiktok: "TikTok Shop", temu: "Temu", onbuy: "OnBuy", etsy: "Etsy" };
 
-export function ProductsTable({ products, live }: { products: ProductRowView[]; live: LiveListing[] }) {
+export function ProductsTable({ products, live, filter }: { products: ProductRowView[]; live: LiveListing[]; filter: { q: string; supplier: string } }) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<number[] | null>(null); // products in the delete dialog
@@ -44,6 +44,15 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
       else n.add(id);
       return n;
     });
+
+  // What the printed list holds: the ticked products, or all of them when none is ticked. The address
+  // names whichever is shorter, the ticked or the unticked ones, so it stays short with hundreds of products.
+  const ticked = products.filter((p) => picked.has(p.id));
+  const printing = new URLSearchParams(Object.entries(filter).filter(([, v]) => v));
+  if (ticked.length && !allPicked) {
+    const few = ticked.length <= products.length / 2;
+    printing.set(few ? "ids" : "not", (few ? ticked : products.filter((p) => !picked.has(p.id))).map((p) => p.id).join(","));
+  }
 
   // The accounts the products in the dialog are live on, with how many of them each.
   const dialogAccounts = useMemo(() => {
@@ -93,13 +102,18 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
 
   return (
     <>
-      {picked.size > 0 && (
-        <div className="row" style={{ margin: "8px 0", gap: 10 }}>
-          <strong>{picked.size} selected</strong>
-          <button className="danger-outline" type="button" onClick={() => openDialog([...picked])}>Delete selected…</button>
-          <button className="secondary" type="button" onClick={() => setPicked(new Set())}>Clear</button>
-        </div>
-      )}
+      <div className="row" style={{ margin: "8px 0", gap: 10 }}>
+        <strong>{picked.size > 0 ? `${picked.size} selected` : `${products.length} product${products.length === 1 ? "" : "s"}`}</strong>
+        <a className="button secondary" href={`/print/products?${printing}`} target="_blank" rel="noreferrer" title="A list with pictures to take to the supplier. Choose the columns next.">
+          {picked.size > 0 ? "Print selected" : "Print this list"}
+        </a>
+        {picked.size > 0 && (
+          <>
+            <button className="danger-outline" type="button" onClick={() => openDialog([...picked])}>Delete selected…</button>
+            <button className="secondary" type="button" onClick={() => setPicked(new Set())}>Clear</button>
+          </>
+        )}
+      </div>
       <table>
         <thead>
           <tr>

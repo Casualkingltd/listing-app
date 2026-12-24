@@ -767,6 +767,30 @@ label.check > span { display: flex; flex-direction: column; gap: 1px; }
 .more-details > summary .hint { margin-left: 6px; font-weight: 400; }
 .more-details[open] > summary { margin-bottom: 6px; }
 
+/* Product list for a supplier (A4): one row group per product */
+.pl-ticks { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-top: 12px; }
+.pl-ticks label { display: flex; flex-direction: row; align-items: center; gap: 7px; font-weight: 400; white-space: nowrap; }
+.pl-ticks input { width: auto; margin: 0; }
+.pl-ticks select { width: 150px; }
+.pl-more { border-top: 1px solid var(--line); padding-top: 12px; }
+.pl-head h1 { font-size: 20px; margin: 0; }
+.pl-head p { margin: 2px 0 10px; }
+.product-list table { table-layout: fixed; margin-bottom: 22px; }
+.product-list tr td { overflow-wrap: anywhere; border-bottom: 1px solid #98a2b3; vertical-align: middle; }
+.product-list tbody { break-inside: avoid; }
+.product-list .pl-name { font-size: 13px; color: var(--text); background: #eef2f6; }
+.pl-name span { font-size: 18px; font-weight: 700; margin-right: 6px; }
+.pl-photo img { display: block; width: 68px; height: 68px; object-fit: contain; background: #fff; }
+.pl-options { font-size: 12px; color: #475467; }
+.pl-size { font-weight: 600; }
+.product-list td.pl-fresh, .product-list td.pl-notes { border-left: 1px solid #98a2b3; }
+.product-list td.pl-fresh { border-right: 1px solid #98a2b3; }
+@media print {
+  .product-list table { overflow: visible; border-radius: 0; }
+  .product-list thead { break-inside: avoid; break-after: avoid; }
+  .pl-newpage .pl-supplier + .pl-supplier { break-before: page; }
+}
+
 /* Photos for each channel: drag a photo left or right to change the order */
 .photo-thumb { display: inline-block; border-radius: 8px; transition: opacity 0.1s; }
 .photo-thumb.dragging { opacity: 0.35; outline: 2px dashed var(--accent, #2563eb); outline-offset: 2px; }
