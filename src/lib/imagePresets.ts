@@ -216,6 +216,7 @@ const presetHash = (p: Preset) => crypto.createHash("sha1").update(JSON.stringif
 
 /** Returns the channel version from the cache, making it if needed. */
 export async function channelImage(channel: string, name: string): Promise<Buffer> {
+  if (channel === "onbuy") return onbuyImage(name);
   const p = getPresets()[channel.startsWith("c_") ? "other" : channel];
   if (!p) throw new Error("Unknown channel");
   const safe = path.basename(name);
@@ -233,6 +234,12 @@ export async function channelImage(channel: string, name: string): Promise<Buffe
     await fs.writeFile(file, out);
     return out;
   }
+}
+
+/** OnBuy refuses photos under 500 or over 1000 pixels, and WebP: the shared "other" photo, as a 1000px square JPEG (named photo.webp.jpg). */
+async function onbuyImage(name: string): Promise<Buffer> {
+  const src = await channelImage("other", name.replace(/\.jpg$/, ""));
+  return sharp(src).rotate().resize(1000, 1000, { fit: "contain", background: "#ffffff" }).flatten({ background: "#ffffff" }).jpeg({ quality: 88 }).toBuffer();
 }
 
 /** Public web address of a channel photo (used in exports). */

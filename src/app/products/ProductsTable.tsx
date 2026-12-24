@@ -18,7 +18,7 @@ export type ProductRowView = {
   status: string;
 };
 
-const CHANNEL: Record<string, string> = { ebay: "eBay", amazon: "Amazon", tiktok: "TikTok Shop", temu: "Temu", etsy: "Etsy" };
+const CHANNEL: Record<string, string> = { ebay: "eBay", amazon: "Amazon", tiktok: "TikTok Shop", temu: "Temu", onbuy: "OnBuy", etsy: "Etsy" };
 
 export function ProductsTable({ products, live }: { products: ProductRowView[]; live: LiveListing[] }) {
   const router = useRouter();
@@ -169,7 +169,7 @@ export function ProductsTable({ products, live }: { products: ProductRowView[]; 
                         <span>{CHANNEL[a.channel] ?? a.channel}: {a.name}{open.length > 1 ? <span className="muted"> ({a.count} of {open.length})</span> : null}</span>
                       </label>
                     ))}
-                    <p className="muted" style={{ margin: 0, fontSize: 13 }}>eBay listings are ended and their items deleted; Amazon, TikTok Shop, Temu and Etsy listings are deleted. This cannot be undone on the marketplace.</p>
+                    <p className="muted" style={{ margin: 0, fontSize: 13 }}>eBay listings are ended and their items deleted; Amazon, TikTok Shop, Temu, OnBuy and Etsy listings are deleted. This cannot be undone on the marketplace.</p>
                   </div>
                 ) : (
                   <p style={{ margin: 0 }}>Not live on any connected account, so only ListFlow is affected.</p>

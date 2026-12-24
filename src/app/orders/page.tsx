@@ -227,7 +227,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       ref: o.order_ref,
       trading: o.account_name ?? (o.channel_label || "Imported"),
       channel: ch ? marketplaceLabel(ch) : o.channel_label || "Other",
-      channelKey: ["ebay", "amazon", "etsy", "tiktok", "temu"].includes(ch) ? ch : shape || "other",
+      channelKey: ["ebay", "amazon", "etsy", "tiktok", "temu", "onbuy"].includes(ch) ? ch : shape || "other",
       country: countryCode(o.country),
       value: o.total ?? (its.length ? its.reduce((t, i) => t + (i.price ?? 0) * i.qty, 0) : null),
       tags: (o.tags || "").split(",").map((t) => t.trim()).filter(Boolean),

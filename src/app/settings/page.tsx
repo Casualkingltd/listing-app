@@ -9,7 +9,7 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
   {
     title: "Channels",
     tiles: [
-      { href: "/settings/integrations", title: "Channels and integration", text: "Your eBay, Amazon, Etsy, TikTok and Temu accounts, whether each is connected, their default settings and fees", icon: "⛓", color: "#2f9e44" },
+      { href: "/settings/integrations", title: "Channels and integration", text: "Your eBay, Amazon, Etsy, TikTok, Temu and OnBuy accounts, whether each is connected, their default settings and fees", icon: "⛓", color: "#2f9e44" },
       { href: "/settings/offers", title: "Multi-buy offers", text: "Save 5% on any 2, 10% on any 3... on every eBay, Amazon and TikTok account, with a profit check", icon: "%", color: "#d6336c" },
     ],
   },

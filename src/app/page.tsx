@@ -230,7 +230,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Link href="/settings/integrations">Channels and integration</Link>
           </div>
           <div className="dash-channels">
-            {d.byAccount.length === 0 && d.channelProblems.length === 0 && <p className="muted">Add your eBay, Amazon, Etsy, TikTok and Temu accounts in Channels and integration.</p>}
+            {d.byAccount.length === 0 && d.channelProblems.length === 0 && <p className="muted">Add your eBay, Amazon, Etsy, TikTok, Temu and OnBuy accounts in Channels and integration.</p>}
             {listAccounts(true).map((a) => {
               const bad = d.channelProblems.some((p) => p.id === a.id);
               return (

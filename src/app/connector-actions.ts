@@ -5,6 +5,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { temuSaveKeys } from "@/lib/connectors/temu";
+import { onbuySaveKeys } from "@/lib/connectors/onbuy";
 import { log } from "@/lib/connectors/common";
 import { approveSkus } from "@/lib/skus";
 import { ensureTitleVariants } from "@/lib/titleVariants";
@@ -55,6 +56,21 @@ export async function temuConnectAction(f: FormData) {
     redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);
   }
   redirect(`/accounts/${id}?${note ? `msg=${enc(note)}` : "connected=1"}`);
+}
+
+export async function onbuyConnectAction(f: FormData) {
+  await requireAdmin();
+  const id = Number(f.get("id"));
+  const a = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(id) as { channel: string } | undefined;
+  if (a?.channel !== "onbuy") redirect("/accounts");
+  try {
+    await onbuySaveKeys(id, { consumer_key: String(f.get("consumer_key") || ""), secret_key: String(f.get("secret_key") || "") });
+    log(id, "connect", "Connected");
+  } catch (e) {
+    log(id, "connect", msgOf(e), false);
+    redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);
+  }
+  redirect(`/accounts/${id}?connected=1`);
 }
 
 export async function disconnectAction(f: FormData) {

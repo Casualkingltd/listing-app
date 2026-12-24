@@ -3,7 +3,7 @@ import { getSettings } from "@/lib/settings";
 export const metadata = { title: "Privacy policy · ListFlow" };
 export const dynamic = "force-dynamic";
 
-// Public page: marketplaces (eBay, Etsy, Amazon, TikTok, Temu) ask for a privacy policy URL when an app is set up.
+// Public page: marketplaces (eBay, Etsy, Amazon, TikTok, Temu, OnBuy) ask for a privacy policy URL when an app is set up.
 // Everything here has to be true of what ListFlow does: change it when that changes.
 export default function Privacy() {
   const s = getSettings();
@@ -14,7 +14,7 @@ export default function Privacy() {
   return (
     <main style={{ maxWidth: 720, margin: "40px auto", padding: "0 20px", lineHeight: 1.6 }}>
       <h1>{name ? `${name} privacy policy` : "ListFlow privacy policy"}</h1>
-      <p>{who} sells on online marketplaces such as eBay, Amazon, Etsy, TikTok Shop and Temu. ListFlow is our private tool for listing our products and handling our orders. It is not offered to the public. We are responsible for the personal details described here.</p>
+      <p>{who} sells on online marketplaces such as eBay, Amazon, Etsy, TikTok Shop, Temu and OnBuy. ListFlow is our private tool for listing our products and handling our orders. It is not offered to the public. We are responsible for the personal details described here.</p>
       <h2>What we keep</h2>
       <p>For each order: the buyer&apos;s name, delivery address, and, where the marketplace gives them, phone and email, with the items ordered. We get these from the marketplace the order was placed on.</p>
       <h2>What we use it for</h2>

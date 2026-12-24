@@ -2,7 +2,7 @@ import { db, type Account } from "./db";
 
 // Product categories (Men > T-shirts): a tree of your own, separate from the AI prompts.
 // Each one can be matched to every marketplace's own category, and made on shops that allow it:
-//   - Marketplace categories (eBay, Amazon, Etsy, TikTok) belong to the marketplace. We can only pick one, never make one.
+//   - Marketplace categories (eBay, Amazon, Etsy, TikTok, OnBuy) belong to the marketplace. We can only pick one, never make one.
 //   - Shop categories belong to you: eBay Store categories and Etsy shop sections. ListFlow can make those.
 
 export const MAPPABLE = [
@@ -10,6 +10,7 @@ export const MAPPABLE = [
   { key: "amazon", label: "Amazon", what: "Amazon product type", placeholder: "e.g. SHIRT" },
   { key: "etsy", label: "Etsy", what: "Etsy category number", placeholder: "e.g. 448" },
   { key: "tiktok", label: "TikTok Shop", what: "TikTok category number", placeholder: "e.g. 601226" },
+  { key: "onbuy", label: "OnBuy", what: "OnBuy category number", placeholder: "e.g. 13490" },
 ] as const;
 export type MapKey = (typeof MAPPABLE)[number]["key"];
 
@@ -287,6 +288,7 @@ export async function findChannelCategories(channel: string, q: string): Promise
   if (channel === "amazon") return (await import("./connectors/amazon")).amazonFindProductTypes(a.id, q);
   if (channel === "etsy") return (await import("./connectors/etsy")).etsyFindCategories(a.id, q);
   if (channel === "tiktok") return (await import("./connectors/tiktok")).tiktokFindCategories(a.id, q);
+  if (channel === "onbuy") return (await import("./connectors/onbuy")).onbuyFindCategories(a.id, q);
   return [];
 }
 
