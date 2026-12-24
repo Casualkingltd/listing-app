@@ -18,7 +18,7 @@ import { productChannelFields } from "../channelFields";
 import { categoryForPublish } from "../categories";
 import { log, appUrl, type AccountValues, type PublishInput, type PublishResult } from "./common";
 import { ebayCheckValues, ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
-import { etsyConfigured, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
+import { etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
 import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { temuCheckNew, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
@@ -32,7 +32,7 @@ export type Connectable = (typeof CONNECTABLE)[number];
 export const isConnectable = (c: string): c is Connectable => (CONNECTABLE as readonly string[]).includes(c);
 
 export function appKeysReady(channel: string) {
-  return channel === "ebay" ? ebayConfigured() : channel === "etsy" ? etsyConfigured() : channel === "amazon" ? amazonConfigured() : channel === "tiktok" ? tiktokConfigured() : channel === "temu" || channel === "onbuy"; // their keys are typed on each account's page
+  return channel === "ebay" ? ebayConfigured() : channel === "amazon" ? amazonConfigured() : channel === "tiktok" ? tiktokConfigured() : channel === "etsy" || channel === "temu" || channel === "onbuy"; // their keys are typed on each account's page
 }
 
 // ---------- Publishing ----------

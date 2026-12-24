@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { temuSaveKeys } from "@/lib/connectors/temu";
 import { onbuySaveKeys } from "@/lib/connectors/onbuy";
+import { etsySaveKeys } from "@/lib/connectors/etsy";
 import { log } from "@/lib/connectors/common";
 import { approveSkus } from "@/lib/skus";
 import { ensureTitleVariants } from "@/lib/titleVariants";
@@ -71,6 +72,22 @@ export async function onbuyConnectAction(f: FormData) {
     redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);
   }
   redirect(`/accounts/${id}?connected=1`);
+}
+
+export async function etsyKeysAction(f: FormData) {
+  await requireAdmin();
+  const id = Number(f.get("id"));
+  const a = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(id) as { channel: string } | undefined;
+  if (a?.channel !== "etsy") redirect("/accounts");
+  try {
+    await etsySaveKeys(id, { api_key: String(f.get("api_key") || ""), api_secret: String(f.get("api_secret") || "") });
+    log(id, "connect", "Etsy app keys saved and accepted");
+  } catch (e) {
+    log(id, "connect", msgOf(e), false);
+    redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);
+  }
+  const live = (db().prepare(`SELECT connected FROM accounts WHERE id = ?`).get(id) as { connected: number }).connected;
+  redirect(`/accounts/${id}?msg=${enc(live ? "Etsy accepted the keys." : "Etsy accepted the keys. Now press Connect to Etsy.")}`);
 }
 
 export async function disconnectAction(f: FormData) {

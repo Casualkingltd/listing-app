@@ -27,9 +27,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ chan
     if (!ebayConfigured()) return back("eBay keys are not set up yet. Enter them on Settings → Channels and integration → eBay keys.", id);
     url = ebayAuthUrl(state);
   } else if (channel === "etsy") {
-    if (!etsyConfigured()) return back("Etsy app key is not set up yet (ETSY_API_KEY).", id);
+    if (!etsyConfigured(id)) return back("Enter this shop's Etsy app keys first.", id);
     try {
-      ({ url, verifier } = etsyAuthStart(state));
+      ({ url, verifier } = etsyAuthStart(id, state));
     } catch (e) {
       return back(e instanceof Error ? e.message : String(e), id);
     }
