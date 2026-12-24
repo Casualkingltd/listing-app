@@ -2,7 +2,7 @@ import { SettingsShell } from "@/components/SettingsShell";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { eraseBuyerOrdersAction, eraseCustomerDataAction, saveEraseMonthsAction, savePrivacyEmailAction } from "@/app/workflow-actions";
 import { requireUser } from "@/lib/users";
-import { audit } from "@/lib/audit";
+import { audit, shown } from "@/lib/audit";
 import { canSeeBuyers, findBuyerOrders, NO_ACCESS, openTemuOrders } from "@/lib/buyerData";
 import { orderNo } from "@/lib/orderNo";
 import { getSettings } from "@/lib/settings";
@@ -16,7 +16,7 @@ export default async function MyDataPage({ searchParams }: { searchParams: Promi
   const months = s.erase_months;
   const found = buyer && canSeeBuyers(me) ? findBuyerOrders(buyer) : null;
   // What was typed is not logged: it is the buyer's own name, email or phone.
-  if (found) await audit("buyer_search", me, `${found.length} found`);
+  if (found) await audit("buyer_search", me, `${found.length} found`, { request: `Find one buyer: search text of ${buyer!.trim().length} characters (not kept)`, result: shown(found) });
   const stuck = openTemuOrders();
   const choices = [...new Set(["3", "6", "12", "24", "36", ...(months ? [months] : [])])].sort((a, b) => Number(a) - Number(b));
   return (

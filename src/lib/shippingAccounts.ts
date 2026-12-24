@@ -83,6 +83,9 @@ export function getShippingAccount(id: number): ShippingAccount | null {
   return (db().prepare(`SELECT * FROM shipping_accounts WHERE id = ?`).get(id) as ShippingAccount | undefined) ?? null;
 }
 
+/** For the activity log. No id means the key from the hosting settings. */
+export const shippingAccountName = (id: number | null) => (id && getShippingAccount(id)?.name) || "Default account";
+
 export function shippingCreds(a: ShippingAccount | null): Record<string, string> {
   try {
     return (a && decrypt<Record<string, string>>(a.credentials)) || {};

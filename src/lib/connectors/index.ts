@@ -3,8 +3,9 @@ import { repricedPrice } from "../competitors";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
 import { readBuyer } from "../secrets";
+import { allOrders, auditExternal, kindsOf, shown } from "../audit";
 import { getListings, getProduct, imagesForChannel } from "../products";
-import { listingKeyFor } from "../channels";
+import { listingKeyFor, marketplaceLabel } from "../channels";
 import { channelImage } from "../imagePresets";
 import { accountSku, applyPrice, bufferedQty, getAccountSettings, getTargetOverrides, isFba, listingForAccount } from "../accountSettings";
 import { listVariants, stockSignature } from "../variants";
@@ -22,7 +23,7 @@ import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrde
 import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
 import { temuCheckNew, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
-import { clickDropKeys } from "../shippingAccounts";
+import { clickDropKeys, shippingAccountName } from "../shippingAccounts";
 import { colourGallery, colourOf, parseColourPhotos, skuPhotosByColour } from "../colourPhotos";
 
 export const CONNECTABLE = ["ebay", "etsy", "amazon", "tiktok", "temu"] as const;
@@ -344,6 +345,15 @@ export async function pushStock(accountId: number) {
 
 // ---------- Orders and tracking ----------
 
+/** The marketplace calls that bring buyers' details in, named on the activity log. */
+const ORDER_CALL: Record<string, string> = {
+  ebay: "Sell Fulfillment getOrders",
+  etsy: "getShopReceipts",
+  amazon: "Orders getOrders, getOrderAddress",
+  tiktok: "Get Order List",
+  temu: "bg.order.list.v2.get, bg.order.shippinginfo.v2.get, bg.order.decryptshippinginfo.get",
+};
+
 export async function pullOrders(accountId: number) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account & { last_order_time: string | null };
   const since = a.last_order_time ? new Date(new Date(a.last_order_time).getTime() - 30 * 60_000) : new Date(Date.now() - 3 * 24 * 3600_000);
@@ -355,6 +365,8 @@ export async function pullOrders(accountId: number) {
   else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, since);
   else if (a.channel === "tiktok") orders = await tiktokFetchOrders(accountId, since);
   else if (a.channel === "temu") ({ orders, problems } = await temuFetchOrders(accountId));
+  if (orders.length)
+    await auditExternal("ext_orders", marketplaceLabel(a.channel), a.name, `${ORDER_CALL[a.channel]}: ${a.channel === "temu" ? "orders waiting to be sent" : `orders placed since ${since.toISOString().slice(0, 16)}Z`}`, `${allOrders(orders.map((o) => o.order_ref))} (${kindsOf(orders)})`);
   let added = 0;
   const twice = new Map<number, number>();
   for (const o of orders) {
@@ -517,7 +529,12 @@ export async function sendOrdersToClickDrop(orderIds: number[]) {
   const failed: string[] = [];
   for (const [acct, idx] of groups) {
     const these = idx.map((i) => orders[i]);
-    const r = await clickDropCreate(idx.map((i) => payload[i]), clickDropKey(acct));
+    const told = (result: string) => auditExternal("ext_booking", "Royal Mail Click & Drop", shippingAccountName(acct), `Create orders. Sent ${shown(these)}`, result);
+    const r = await clickDropCreate(idx.map((i) => payload[i]), clickDropKey(acct)).catch(async (e) => {
+      await told("Refused, or no answer");
+      throw e;
+    });
+    await told(`${r.successCount} accepted, ${r.errorsCount} refused`);
     const upd = db().prepare(`UPDATE orders SET clickdrop_id = ?, shipping_account_id = ? WHERE id = ? AND id IN (${these.map(() => "?").join(",")})`);
     for (const c of r.createdOrders ?? []) {
       const oid = idFromOrderNo(c.orderReference) ?? (these.find((o) => String(o.order_ref) === c.orderReference)?.id ?? 0);

@@ -516,7 +516,7 @@ export async function saveAllDefaultsAction(f: FormData) {
 // ---------- Shipping accounts ----------
 
 export async function saveShippingAccountAction(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const courier = String(f.get("courier") || "evri");
   const name = String(f.get("name") || "").trim() || courierInfo(courier).label;
   const creds: Record<string, string> = {};
@@ -535,7 +535,7 @@ export async function saveShippingAccountAction(f: FormData) {
 }
 
 export async function shippingAccountOpAction(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = Number(f.get("id"));
   const op = String(f.get("op"));
   if (op === "test") {

@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { requireUser } from "@/lib/users";
+import { requireAdmin, requireUser } from "@/lib/users";
 import { db } from "@/lib/db";
 import { amazonSaveSellerAuth } from "@/lib/connectors/amazon";
 import { temuSaveKeys } from "@/lib/connectors/temu";
@@ -19,7 +19,7 @@ function isRedirect(e: unknown) {
 }
 
 export async function amazonConnectAction(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = Number(f.get("id"));
   const sellerId = String(f.get("seller_id") || "").trim();
   const token = String(f.get("refresh_token") || "").trim();
@@ -42,7 +42,7 @@ export async function amazonConnectAction(f: FormData) {
 }
 
 export async function temuConnectAction(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = Number(f.get("id"));
   const a = db().prepare(`SELECT channel FROM accounts WHERE id = ?`).get(id) as { channel: string } | undefined;
   if (a?.channel !== "temu") redirect("/accounts");
@@ -58,7 +58,7 @@ export async function temuConnectAction(f: FormData) {
 }
 
 export async function disconnectAction(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = Number(f.get("id"));
   db().prepare(`UPDATE accounts SET credentials = NULL, connected = 0 WHERE id = ?`).run(id);
   log(id, "connect", "Disconnected");

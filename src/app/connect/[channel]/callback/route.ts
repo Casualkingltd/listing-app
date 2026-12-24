@@ -12,7 +12,9 @@ export const dynamic = "force-dynamic";
 // eBay and Etsy send the browser back here after the seller agrees.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ channel: string }> }) {
   const { channel } = await params;
-  if (!(await currentUser())) return goTo("/login");
+  const me = await currentUser();
+  if (!me) return goTo("/login");
+  if (!me.is_admin) return goTo("/?denied=1");
   let saved: { state: string; id: number; verifier: string } | null = null;
   try {
     saved = JSON.parse(req.cookies.get("connect")?.value || "null");

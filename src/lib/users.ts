@@ -41,6 +41,6 @@ export async function requireUser(): Promise<User> {
 
 export async function requireAdmin(): Promise<User> {
   const u = await requireUser();
-  if (!u.is_admin) redirect("/");
+  if (!u.is_admin) redirect("/?denied=1");
   return u;
 }

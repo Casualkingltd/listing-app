@@ -155,13 +155,16 @@ export function batchCouriers(batchId: number) {
     .all(batchId) as { courier_id: number | null; name: string; n: number }[];
 }
 
+/** The orders in a shipping file that go with one courier. */
+export const courierOrders = (batchId: number, courierId: number) => listOrders({ batch: batchId }).filter((o) => o.status !== "cancelled" && o.courier_id === courierId);
+
 /** The upload file for one courier, in that courier's column layout. */
 export function courierCsv(batchId: number, courierId: number) {
   const s = getSettings();
   const courier = getCourier(courierId);
   if (!courier) return "";
   const cols = parseColumns(courier.columns);
-  const orders = listOrders({ batch: batchId }).filter((o) => o.status !== "cancelled" && o.courier_id === courierId);
+  const orders = courierOrders(batchId, courierId);
   const items = itemsFor(orders.map((o) => o.id));
   const defW = Number(s.default_weight_g) || 0;
   const rows = orders.map((o) => {

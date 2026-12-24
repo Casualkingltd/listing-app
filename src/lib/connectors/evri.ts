@@ -2,6 +2,7 @@ import { orderNo } from "@/lib/orderNo";
 import fs from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
+import { auditExternal, shown } from "../audit";
 import { db, DATA_DIR } from "../db";
 import { encryptBytes, readBuyer } from "../secrets";
 import { getSettings } from "../settings";
@@ -113,8 +114,11 @@ export async function evriLabel(a: ShippingAccount, orderId: number) {
     { weightG: weight, valuePence: value * 100, description: (items[0]?.title || items[0]?.sku || "Goods").slice(0, 32), dims, items: items.reduce((t, i) => t + i.qty, 0) },
     senderLines(),
   );
+  const told = (result: string) => auditExternal("ext_booking", "Evri", a.name, `routeDeliveryCreatePreadviceAndLabel. Sent ${shown([o])}`, result);
+  let answered = false;
   try {
     const $ = await post(a, "routeDeliveryCreatePreadviceAndLabel", xml);
+    answered = true;
     const barcode = $("outboundCarriers carrier1 barcode1 barcodeNumber").first().text().trim() || $("barcodeNumber").first().text().trim();
     const img = $("outboundCarriers labelImage").first().text().replace(/\s/g, "") || $("labelImage").first().text().replace(/\s/g, "");
     if (!barcode) throw new Error("Evri booked nothing: no tracking barcode came back.");
@@ -127,9 +131,11 @@ export async function evriLabel(a: ShippingAccount, orderId: number) {
     db()
       .prepare(`UPDATE orders SET tracking_number = ?, carrier = 'Evri', shipping_account_id = ?, label_file = ?, label_error = NULL, status = CASE WHEN status = 'new' THEN 'labelling' ELSE status END WHERE id = ?`)
       .run(barcode, a.id, file, orderId);
+    await told(`Booked, tracking ${barcode}${file ? ", label received" : ""}`);
     return { barcode, file };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    await told(answered ? "Answered, but nothing was booked" : "Refused, or no answer");
     db().prepare(`UPDATE orders SET label_error = ? WHERE id = ?`).run(msg.slice(0, 500), orderId);
     throw e;
   }

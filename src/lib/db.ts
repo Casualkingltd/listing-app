@@ -748,6 +748,10 @@ const MIGRATIONS: string[] = [
      ip TEXT NOT NULL DEFAULT ''
    );
    CREATE INDEX audit_log_at ON audit_log(at);`,
+  `ALTER TABLE audit_log ADD COLUMN page TEXT NOT NULL DEFAULT '';
+   ALTER TABLE audit_log ADD COLUMN request TEXT NOT NULL DEFAULT '';
+   ALTER TABLE audit_log ADD COLUMN result TEXT NOT NULL DEFAULT '';
+   ALTER TABLE audit_log ADD COLUMN service TEXT NOT NULL DEFAULT '';`,
 ];
 
 function migrate(db: Database.Database) {

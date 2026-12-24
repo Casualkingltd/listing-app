@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/users";
 import { itemsFor, listOrders, type OrderRow } from "@/lib/shipping";
 import { listAccounts } from "@/lib/products";
 import { marketplaceLabel, shapeOf } from "@/lib/channels";
-import { auditOrdersList } from "@/lib/audit";
+import { auditOrdersList, shown } from "@/lib/audit";
 import { canSeeBuyers, hideBuyer } from "@/lib/buyerData";
 import { addOrderGroupAction, deleteOrderGroupAction, importOrdersAction } from "@/app/workflow-actions";
 import { groupKeys, orderGroups } from "@/lib/orderGroups";
@@ -123,8 +123,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const sort = sp.sort ?? "paid_desc";
   // The list view searches by the chosen field itself (below); the table view uses the plain search.
   let allOrders = listOrders({ status: status === "all" ? undefined : status, limit: 20000 });
-  if (canSeeBuyers(user)) await auditOrdersList(user);
-  else allOrders.forEach(hideBuyer);
+  if (!canSeeBuyers(user)) allOrders.forEach(hideBuyer);
   if (period !== "all") {
     const since = Date.now() - Number(period) * 864e5;
     allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);
@@ -319,6 +318,16 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const pages = Math.max(1, Math.ceil(found.length / PER));
   const pageNo = Math.min(pages, Math.max(1, Number(sp.page) || 1));
   const pageRows = found.slice((pageNo - 1) * PER, pageNo * PER);
+  if (canSeeBuyers(user)) {
+    // What was typed may be the buyer's own name, email or postcode, so only its length is kept, unless it matched an order number, SKU, title or tracking number.
+    const search = want ? `search by ${by === "any" ? "any detail" : by}: ${found.length && ["ref", "sku", "title", "item", "tracking"].includes(by) ? `"${want}"` : `text of ${want.length} characters (not kept)`}` : "no search";
+    const raw = new Map(allOrders.map((o) => [o.id, o]));
+    await auditOrdersList(
+      user,
+      [`Orders list: ${status}`, period === "all" ? "all dates" : `last ${period} days`, ...(current ? [`group ${current.label}`] : []), search, `page ${pageNo} of ${pages}`].join(", "),
+      shown(pageRows.map((o) => raw.get(o.id)!)),
+    );
+  }
   const sum = found.reduce((t, o) => t + (o.value ?? 0), 0);
   const counts: Record<string, number> = { all: 0 };
   for (const r of db().prepare(`SELECT status, COUNT(*) n FROM orders WHERE status != 'deleted' GROUP BY status`).all() as { status: string; n: number }[]) {

@@ -31,8 +31,8 @@ function Stat({ href, value, label, note, tone }: { href: string; value: string 
   );
 }
 
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ pw?: string; pc?: string; pcbad?: string }> }) {
-  const { pw, pc, pcbad } = await searchParams;
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ pw?: string; pc?: string; pcbad?: string; denied?: string }> }) {
+  const { pw, pc, pcbad, denied } = await searchParams;
   const rs = repriceSettings();
   watchEverything();
   const watched = listWatched();
@@ -62,6 +62,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
   return (
     <>
+      {denied && <p className="warn">Only an admin can do that. Ask an admin to change it for you.</p>}
       <div className="spread">
         <div>
           <h1 style={{ margin: 0 }}>{greeting()}{user ? `, ${user.name.split(" ")[0]}` : ""}</h1>

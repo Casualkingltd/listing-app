@@ -663,7 +663,7 @@ export async function setTargets(f: FormData) {
 }
 
 export async function saveAccount(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = num(f, "id");
   const channel = str(f, "channel");
   const name = str(f, "name");
@@ -679,7 +679,7 @@ export async function saveAccount(f: FormData) {
 }
 
 export async function deleteAccount(f: FormData) {
-  await requireUser();
+  await requireAdmin();
   const id = Number(f.get("id"));
   // Its orders stay, and still have to count as Temu's when buyers' details are erased.
   db().prepare(`UPDATE orders SET channel_label = 'Temu' WHERE account_id IN (SELECT id FROM accounts WHERE id = ? AND channel = 'temu')`).run(id);

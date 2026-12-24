@@ -149,7 +149,7 @@ export async function saveOrderAction(f: FormData) {
     user.id,
     canSeeBuyers(user),
   );
-  await audit("order_edited", user, orderNo(id));
+  await audit("order_edited", user, orderNo(id), { request: `Save changes to order ${orderNo(id)}`, result: "Saved" });
   revalidatePath("/", "layout");
   redirect(`/orders/${id}?msg=${encodeURIComponent("Saved.")}`);
 }
