@@ -862,3 +862,7 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .cost-box input { width: 130px; }
 .cost-list { max-height: 260px; overflow: auto; flex: none; }
 .stock-table tr.parent-row td { background: #f9fafb; font-weight: 600; }
+/* SKUs with no supplier cost yet stand out until one is added. */
+.need-cost-note { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #fff8e6; border: 1px solid #f5c26b; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+.stock-table tr.need-cost-row td, .stock-table tr.need-cost-row .save-col { background: #fff8e6; }
+.badge.need-cost { background: #fde68a; color: #7a4b00; }

@@ -57,6 +57,9 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const byParent = sort !== "supplier" && sort !== "stock" && sort !== "row";
   const family = new Map<number, number[]>();
   if (byParent) for (const r of shown) if (r.parent_id) family.set(r.parent_id, [...(family.get(r.parent_id) ?? []), r.id]);
+  // SKUs still waiting for a supplier cost: marked in the table, counted at the top and on their parent SKU.
+  const noCost = rows.filter((r) => r.cost == null);
+  const noCostOf = (parent: number | null) => noCost.filter((r) => r.parent_id === parent).length;
   const alerts = openAlerts(30);
   const accounts = listAccounts(true);
   const auto = s.stock_auto === "1";
@@ -113,6 +116,14 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         </div>
       )}
 
+      {noCost.length > 0 && (
+        <p className="need-cost-note">
+          <span><strong>{noCost.length} SKU{noCost.length === 1 ? " needs" : "s need"} a supplier cost price.</strong> {show === "nocost" ? "Tick them below and type what you pay." : "Marked in yellow below. Profit cannot be worked out until you add it."}</span>
+          {show === "nocost"
+            ? <Link href={`/stock?${new URLSearchParams({ ...(q ? { q } : {}), ...(sort ? { sort } : {}) })}`}>Show every SKU</Link>
+            : <Link href={`/stock?${new URLSearchParams({ ...(q ? { q } : {}), ...(sort ? { sort } : {}), show: "nocost" })}`}>Show only these</Link>}
+        </p>
+      )}
       <CostPicker ids={shown.map((r) => r.id)}>
       <div className="table-scroll">
         <table className="stock-table">
@@ -134,15 +145,15 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                 {kids && (
                   <tr className="parent-row">
                     <td><PickBox ids={kids} label={`Select all of ${r.parent_sku}`} /></td>
-                    <td colSpan={13}><Link href={`/products/${r.parent_id}`}>{r.parent_sku}</Link> <span className="muted">{r.parent_title} ({kids.length} SKU{kids.length === 1 ? "" : "s"})</span></td>
+                    <td colSpan={13}><Link href={`/products/${r.parent_id}`}>{r.parent_sku}</Link> <span className="muted">{r.parent_title} ({kids.length} SKU{kids.length === 1 ? "" : "s"})</span>{noCostOf(r.parent_id) > 0 && <span className="badge need-cost" style={{ marginLeft: 8 }}>{noCostOf(r.parent_id)} SKU{noCostOf(r.parent_id) === 1 ? " needs" : "s need"} a cost</span>}</td>
                   </tr>
                 )}
-                <tr className={r.supplier_oos ? "muted-row" : ""}>
+                <tr className={r.cost == null ? "need-cost-row" : r.supplier_oos ? "muted-row" : ""}>
                   <td><PickBox ids={[r.id]} label={`Select ${r.sku}`} /></td>
                   <td style={{ whiteSpace: "nowrap" }}><Link href={`/products/${r.parent_id ?? r.id}`}>{r.sku}</Link></td>
                   <td><div className="one-line" tabIndex={0} title={name(r)}>{name(r)}</div></td>
                   <td><div className="one-line sup" tabIndex={0} title={r.supplier_name ?? undefined}>{r.supplier_name}</div></td>
-                  <td style={{ whiteSpace: "nowrap" }}>{r.cost != null ? `£${r.cost.toFixed(2)}` : <span className="badge error">none</span>}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{r.cost != null ? `£${r.cost.toFixed(2)}` : <span className="badge need-cost">Add cost</span>}</td>
                   <td className={r.stock_qty < 0 ? "error" : ""}><strong>{inHand(r)}</strong></td>
                   <td>
                     <strong>{listedQty(r)}</strong>
