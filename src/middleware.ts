@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE, verifyToken } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { lookOnly, movedTo, paused } from "@/lib/moveMode";
 
 // Pages anyone can open without signing in. /move/export checks its own token.
@@ -18,8 +19,9 @@ export async function middleware(req: NextRequest) {
   if (lookOnly() && !path.startsWith("/login") && (path.startsWith("/connect") || !["GET", "HEAD"].includes(req.method)))
     return new NextResponse("This is a test copy of ListFlow. Nothing can be changed here.", { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
   if (OPEN.test(path)) return NextResponse.next();
-  const ok = await verifyToken(req.cookies.get(COOKIE)?.value).catch(() => null);
-  if (ok) {
+  const id = await verifyToken(req.cookies.get(COOKIE)?.value).catch(() => null);
+  // Somebody removed from ListFlow is signed out at once, on every page, even if their browser is still signed in.
+  if (id && db().prepare(`SELECT 1 FROM users WHERE id = ?`).get(id)) {
     // Lets the layout know which page is open (used to send people with an expired password to change it).
     const headers = new Headers(req.headers);
     headers.set("x-pathname", path);
@@ -32,5 +34,6 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
+  runtime: "nodejs", // the login check reads the database
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

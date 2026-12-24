@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     await audit("data_copy_refused", null);
     return new Response("Not found", { status: 404 });
   }
-  await audit("data_copied", null);
+  await audit("data_copied", null, "", { service: "Another ListFlow server", page: "/move/export", request: "Copy of the database, photos and labels, with the move code", result: "Copying started. Buyers' details stay encrypted in it" });
   // A clean copy of the database, taken while it is in use.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "listflow-"));
   const copy = path.join(tmp, "app.db");

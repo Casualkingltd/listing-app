@@ -4,13 +4,14 @@ import { type NextRequest } from "next/server";
 import { goTo } from "@/lib/goTo";
 import { PDFDocument } from "pdf-lib";
 import { currentUser } from "@/lib/users";
-import { audit, orderList } from "@/lib/audit";
+import { allOrders, audit, auditExternal, orderList } from "@/lib/audit";
 import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
 import { orderNo } from "@/lib/orderNo";
 import { db } from "@/lib/db";
 import { decryptBytes } from "@/lib/secrets";
 import { clickDropKey, clickDropLabels } from "@/lib/connectors/clickdrop";
 import { LABEL_DIR } from "@/lib/connectors/evri";
+import { shippingAccountName } from "@/lib/shippingAccounts";
 import { listflowLabels } from "@/lib/labelPdf";
 
 export const dynamic = "force-dynamic";
@@ -34,8 +35,12 @@ export async function GET(req: NextRequest) {
   const mine = await listflowLabels(ids.filter((i) => own.includes(i)));
   if (mine) pdfs.push(mine);
   try {
-    for (const acct of new Set(cdRows.map((r) => r.shipping_account_id)))
-      pdfs.push(new Uint8Array(await clickDropLabels(cdRows.filter((r) => r.shipping_account_id === acct).map((r) => r.clickdrop_id!), clickDropKey(acct))));
+    for (const acct of new Set(cdRows.map((r) => r.shipping_account_id))) {
+      const these = cdRows.filter((r) => r.shipping_account_id === acct);
+      pdfs.push(new Uint8Array(await clickDropLabels(these.map((r) => r.clickdrop_id!), clickDropKey(acct))));
+      const list = allOrders(these.map((r) => orderNo(r.id)));
+      await auditExternal("ext_labels", "Royal Mail Click & Drop", shippingAccountName(acct), `Get label. ${list}`, `Labels received (name, address)`);
+    }
   } catch (e) {
     if (!pdfs.length) return back(e instanceof Error ? e.message : String(e));
   }
@@ -51,7 +56,7 @@ export async function GET(req: NextRequest) {
     out = await all.save();
   }
   const printed = [...files.length ? rows.filter((r) => r.label_file).map((r) => r.id) : [], ...cdRows.map((r) => r.id), ...own];
-  await audit("labels", user, orderList(printed.map(orderNo)));
+  await audit("labels", user, orderList(printed.map(orderNo)), { request: `Print labels for ${ids.length} order(s)`, result: `One PDF. ${allOrders(printed.map(orderNo))} (name, address)` });
   if (printed.length) db().prepare(`UPDATE orders SET label_printed_at = datetime('now') WHERE id IN (${printed.map(() => "?").join(",")})`).run(...printed);
   return new Response(new Uint8Array(out), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="labels.pdf"` } });
 }

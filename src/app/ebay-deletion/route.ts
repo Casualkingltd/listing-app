@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { allOrders, audit } from "@/lib/audit";
+import { orderNo } from "@/lib/orderNo";
 import { db } from "@/lib/db";
 import { eraseBuyers } from "@/lib/buyerData";
 import { ebayKeys } from "@/lib/ebayKeys";
@@ -32,7 +34,8 @@ export async function POST(req: NextRequest) {
       const theirs = db()
         .prepare(`SELECT id FROM orders WHERE account_id IN (SELECT id FROM accounts WHERE channel = 'ebay') AND (dec(email) = ? OR dec(buyer_name) = ?)`)
         .all(user, user) as { id: number }[];
-      eraseBuyers({ ids: theirs.map((o) => o.id) });
+      const n = eraseBuyers({ ids: theirs.map((o) => o.id) });
+      if (theirs.length) await audit("ext_closure", null, "", { service: "eBay", page: "/ebay-deletion", request: "Account closed: erase this member's details (their username is not kept)", result: `${allOrders(theirs.map((o) => orderNo(o.id)))}. Erased from ${n}` });
     }
   } catch {}
   return new NextResponse(null, { status: 204 });

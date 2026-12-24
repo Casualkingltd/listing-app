@@ -14,7 +14,9 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest, { params }: { params: Promise<{ channel: string }> }) {
   const { channel } = await params;
   const back = (msg: string, id?: number) => goTo(`/accounts${id ? `/${id}` : ""}?error=${encodeURIComponent(msg)}`);
-  if (!(await currentUser())) return goTo("/login");
+  const me = await currentUser();
+  if (!me) return goTo("/login");
+  if (!me.is_admin) return goTo("/?denied=1");
   const id = Number(req.nextUrl.searchParams.get("account"));
   const a = getAccount(id);
   if (!a || a.channel !== channel) return back("Account not found.");

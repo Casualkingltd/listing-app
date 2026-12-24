@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { readBuyer } from "@/lib/secrets";
-import { audit } from "@/lib/audit";
+import { audit, shown } from "@/lib/audit";
 import { canSeeBuyers, NO_ACCESS } from "@/lib/buyerData";
 import { requireUser } from "@/lib/users";
 import { itemsFor } from "@/lib/shipping";
@@ -29,7 +29,7 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
   const see = canSeeBuyers(user);
   if (see) {
     readBuyer(o);
-    await audit("order_viewed", user, orderNo(Number(o.id)));
+    await audit("order_viewed", user, orderNo(Number(o.id)), { request: `Open order ${orderNo(Number(o.id))}`, result: shown([{ ...o, id: Number(o.id) }]) });
   }
   const items = itemsFor([Number(id)]);
   const lines = db().prepare(`SELECT id FROM order_items WHERE order_id = ? ORDER BY id`).all(Number(id)) as { id: number }[];

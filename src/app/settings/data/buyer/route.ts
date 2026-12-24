@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { audit } from "@/lib/audit";
+import { audit, shown } from "@/lib/audit";
 import { buyerAccess, buyerOrdersById, NO_ACCESS } from "@/lib/buyerData";
 import { toCsv } from "@/lib/csv";
 import { orderNo } from "@/lib/orderNo";
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   if (!user) return new Response(NO_ACCESS, { status: 403 });
   const orders = buyerOrdersById(req.nextUrl.searchParams.getAll("ids").map(Number).filter(Boolean).slice(0, 200));
   if (!orders.length) return new Response("Tick at least one order first.", { status: 400 });
-  await audit("buyer_export", user, orders.map((o) => orderNo(o.id)).join(", "));
+  await audit("buyer_export", user, orders.map((o) => orderNo(o.id)).join(", "), { request: `Everything kept on ${orders.length} ticked order(s), as a spreadsheet (CSV)`, result: shown(orders) });
   const items = itemsFor(orders.map((o) => o.id));
   const rows = orders.map((o) => ({
     "Order": o.order_ref, "Date": o.order_date, "Shop": o.account, "Status": o.status, "Name": o.buyer_name, "Address 1": o.address1, "Address 2": o.address2, "Address 3": o.address3,

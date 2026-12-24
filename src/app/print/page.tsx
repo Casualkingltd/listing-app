@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { itemsFor, listOrders } from "@/lib/shipping";
 import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
 import { getSettings } from "@/lib/settings";
-import { audit, orderList } from "@/lib/audit";
+import { audit, orderList, shown } from "@/lib/audit";
 import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
 import { PrintButton } from "./PrintButton";
 
@@ -74,7 +74,7 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
       : batch ? listOrders({ batch }) : listOrders({ status: "new" });
     const live = orders.filter((o) => o.status !== "cancelled" && o.status !== "deleted");
     const items = itemsFor(live.map((o) => o.id));
-    if (packer) await audit("notes", packer, orderList(live.map((o) => orderNo(o.id))));
+    if (packer) await audit("notes", packer, orderList(live.map((o) => orderNo(o.id))), { request: pick.length ? `Despatch notes for ${pick.length} ticked order(s)` : batch ? `Despatch notes for shipping file ${batch}` : "Despatch notes for all new orders", result: shown(live) });
     if (type === "packing" && live.length)
       db().prepare(`UPDATE orders SET note_printed_at = datetime('now') WHERE id IN (${live.map(() => "?").join(",")})`).run(...live.map((o) => o.id));
     if (type === "picklist") {
