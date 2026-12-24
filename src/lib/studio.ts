@@ -1,3 +1,4 @@
+import { withoutSupplierBrand } from "./supplierBrand";
 import sharp from "sharp";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -134,7 +135,7 @@ export function productFacts(p: Product): string {
   const chart = parseChart(p.size_chart);
   if (chart?.text?.trim()) lines.push(`Size chart:\n${chart.text.trim()}`);
   if (m?.summary) add("About", m.summary.slice(0, 600));
-  if (p.notes?.trim()) add("Seller's notes", p.notes.slice(0, 800));
+  if (p.notes?.trim()) add("Seller's notes", withoutSupplierBrand(p.notes).slice(0, 800));
   return lines.join("\n");
 }
 

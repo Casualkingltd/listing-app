@@ -121,6 +121,7 @@ export async function writeMissingListing(productId: number, channelKey: string)
     variantText: variantSummary(listVariants(p.id)),
     sizeChart: (await import("./sizeCharts")).parseChart(p.size_chart),
     defaultsText: (await import("./listingDefaults")).defaultsForAi(p.id),
+    ownBrands: (await import("./listingDefaults")).ownBrandNames(p.id),
     refImages: (() => { try { return JSON.parse(p.ref_images || "[]") as string[]; } catch { return []; } })(),
     refText: p.ref_text ?? null,
   });

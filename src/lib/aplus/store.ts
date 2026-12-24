@@ -1,3 +1,4 @@
+import { withoutSupplierBrand } from "../supplierBrand";
 import { db, type Account } from "../db";
 import { getListings, getProduct, type Product } from "../products";
 import { listVariants } from "../variants";
@@ -147,7 +148,7 @@ export async function writeAndDraw(productId: number, accountId: number) {
     bullets: amazon?.bullet_points ?? p.master?.key_features ?? [],
     description: amazon?.description ?? p.master?.summary ?? "",
     facts: (p.master?.specifications ?? []).map((s) => `${s.name}: ${s.value}`),
-    notes: p.notes,
+    notes: p.notes && withoutSupplierBrand(p.notes),
     instructions: row.instructions.trim() || defaultInstructions(),
     photos: p.images,
   });
