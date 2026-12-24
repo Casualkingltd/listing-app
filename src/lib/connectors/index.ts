@@ -94,7 +94,6 @@ async function buildInput(productId: number, accountId: number, check = false) {
   if (repriced != null) (applied.extra as Record<string, unknown>).Price = repriced;
   const base = appUrl();
   const kids = listVariants(p.id);
-  if (kids.length && a.channel === "etsy") throw new Error("This product has variations. Direct publishing of variations works for eBay, Amazon, TikTok, Temu and OnBuy now; for Etsy use Export for the moment.");
   const accSettings = getAccountSettings(a.id);
   // A listing keeps the SKU prefix it was first published with; new listings use the account's current one.
   const prefix = t?.status === "listed" && t.sku_prefix != null ? t.sku_prefix : accSettings.sku_prefix ?? "";
@@ -340,15 +339,14 @@ export async function pushStock(accountId: number) {
   const acc = getAccountSettings(accountId);
   const items = [
     ...singles.map((r) => ({ sku: accountSku(r.sku, r.sku_prefix), quantity: bufferedQty(listedQty(r), acc), offerId: r.offer_id, externalId: r.external_id, productType: r.offer_id })),
-    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" || a.channel === "temu" || a.channel === "onbuy" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null, noBarcode: !onbuyBarcode(v) }))),
+    ...groups.flatMap((g) => listVariants(g.product_id).map((v) => ({ sku: accountSku(v.sku, g.sku_prefix), quantity: bufferedQty(listedQty(v), acc), offerId: a.channel === "tiktok" ? g.offer_id : null, externalId: a.channel === "tiktok" || a.channel === "temu" || a.channel === "onbuy" || a.channel === "etsy" ? g.external_id ?? "" : "", productType: a.channel === "amazon" ? g.offer_id : null, noBarcode: !onbuyBarcode(v) }))),
   ];
   if (a.channel === "ebay") await ebayUpdateStock(accountId, items);
-  else if (a.channel === "etsy") await etsyUpdateStock(accountId, items);
   // FBA: Amazon holds the stock and counts it, so nothing is sent.
   else if (a.channel === "amazon" && !isFba(acc)) await amazonUpdateStock(accountId, items);
   else if (a.channel === "tiktok") await tiktokUpdateStock(accountId, items);
-  // Temu and OnBuy answer product by product: the ones they did not take are sent again next time, without holding up the rest.
-  const answer = a.channel === "temu" ? await temuUpdateStock(accountId, items) : a.channel === "onbuy" ? await onbuyUpdateStock(accountId, items) : null;
+  // Etsy, Temu and OnBuy answer product by product: the ones they did not take are sent again next time, without holding up the rest.
+  const answer = a.channel === "etsy" ? await etsyUpdateStock(accountId, items) : a.channel === "temu" ? await temuUpdateStock(accountId, items) : a.channel === "onbuy" ? await onbuyUpdateStock(accountId, items) : null;
   const took = (r: { external_id: string | null }) => !answer?.failed.has(r.external_id ?? "");
   const upd = db().prepare(`UPDATE listing_targets SET pushed_qty = ? WHERE product_id = ? AND account_id = ?`);
   for (const r of singles.filter(took)) upd.run(listedQty(r), r.product_id, accountId);
