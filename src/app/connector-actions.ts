@@ -102,7 +102,7 @@ export async function publishAllAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("product_id"));
   const n = startPublishAll(id);
-  const waiting = (db().prepare(`SELECT COUNT(*) AS n FROM listing_targets WHERE product_id = ? AND queued = 1 AND (status IS NULL OR status != 'listed')`).get(id) as { n: number }).n;
+  const waiting = (db().prepare(`SELECT COUNT(*) AS n FROM listing_targets t JOIN accounts a ON a.id = t.account_id WHERE t.product_id = ? AND t.queued = 1 AND (t.status IS NULL OR t.status != 'listed') AND (a.connected = 0 OR a.active = 0)`).get(id) as { n: number }).n;
   const wait = waiting ? ` ${waiting} account(s) are not live yet: it will be listed there by itself when they go live.` : "";
   const msg = n
     ? `Publishing to ${n} account(s), one after another. Products with many variations take a few minutes; this page updates by itself.${wait}`

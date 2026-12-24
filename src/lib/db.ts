@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { cleanBarcode } from "./barcode";
 import { BUYER_COLS, decryptText, encryptBytes, encryptText, hasKey, isEncryptedFile } from "./secrets";
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || "./data");
@@ -16,6 +17,7 @@ function open(): Database.Database {
   // Buyers' details are encrypted in the orders table: write them with enc(?), search them with dec(column).
   db.function("enc", { deterministic: false }, encryptText);
   db.function("dec", { deterministic: true }, decryptText);
+  db.function("barcode_ok", { deterministic: true }, (v) => (cleanBarcode(v) ? 1 : 0));
   migrate(db);
   encryptSaved(db);
   return db;
@@ -752,6 +754,9 @@ const MIGRATIONS: string[] = [
    ALTER TABLE audit_log ADD COLUMN request TEXT NOT NULL DEFAULT '';
    ALTER TABLE audit_log ADD COLUMN result TEXT NOT NULL DEFAULT '';
    ALTER TABLE audit_log ADD COLUMN service TEXT NOT NULL DEFAULT '';`,
+  // GS1 barcodes used for OnBuy only (src/lib/onbuyBarcodes.ts); eBay and Amazon keep using products.ean.
+  `ALTER TABLE products ADD COLUMN onbuy_ean TEXT;
+   CREATE UNIQUE INDEX products_onbuy_ean ON products(onbuy_ean) WHERE onbuy_ean IS NOT NULL;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -805,6 +810,8 @@ export type ProductRow = {
   ship_cost?: number | null;
   sku_ok?: number;
   ean?: string | null;
+  /** GS1 barcode used for OnBuy only (src/lib/onbuyBarcodes.ts). */
+  onbuy_ean?: string | null;
   image?: string | null;
   basics?: string | null;
   package?: string | null;

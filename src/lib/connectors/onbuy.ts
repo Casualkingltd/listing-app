@@ -1,5 +1,6 @@
 import { api, ApiError, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import { db } from "../db";
+import { cleanBarcode } from "../barcode";
 import type { NormalOrder } from "../orders";
 
 // OnBuy (OnCommerce) API v2, for the seller's own account.
@@ -153,16 +154,6 @@ export function onbuyFields(names: string[]): Record<string, string> {
   return out;
 }
 
-/** A barcode OnBuy can use (8, 12, 13 or 14 digits with a correct last digit), or null. */
-export function cleanBarcode(v: unknown): string | null {
-  const d = text(v).replace(/[\s-]/g, "");
-  if (!/^(\d{8}|\d{12,14})$/.test(d)) return null;
-  const n = [...d].map(Number);
-  const check = n.pop()!;
-  const sum = n.reverse().reduce((t, x, i) => t + x * (i % 2 ? 1 : 3), 0);
-  return (10 - (sum % 10)) % 10 === check ? d : null;
-}
-
 function condition(v: unknown): "new" | "refurbished" {
   const c = text(v);
   if (/refurb/i.test(c)) return "refurbished";
@@ -221,7 +212,7 @@ const photos = (urls: string[]) => ({ default_image: urls[0], ...(urls.length > 
 type Made = { success?: boolean; queue_id?: string; uid?: string; error?: unknown; message?: unknown; data?: { existing_opc?: string } | null };
 
 export async function onbuyPublish(p: PublishInput): Promise<PublishResult> {
-  const items: Item[] = p.variants?.length
+  let items: Item[] = p.variants?.length
     ? p.variants.map((v) => ({ ...v, imageUrls: v.imageUrls?.length ? v.imageUrls : p.imageUrls }))
     : [{ sku: p.sku, quantity: p.quantity, price: p.price, options: {}, ean: p.ean, imageUrls: p.imageUrls }];
   const prices: Record<string, number> = {};
@@ -232,7 +223,7 @@ export async function onbuyPublish(p: PublishInput): Promise<PublishResult> {
   }
   const kept = readKept(p.offerId);
   const title = text(p.listing.title).slice(0, 150);
-  const content = JSON.stringify([title, words(p), items.map((i) => [i.sku, i.imageUrls])]);
+  const content = JSON.stringify([title, words(p), items.filter((i) => cleanBarcode(i.ean)).map((i) => [i.sku, i.imageUrls])]);
   let opc = p.externalId ?? null;
   if (onbuyWaiting(opc)) {
     const q = (await readQueues(p.accountId, [opc!.slice(QUEUE.length)]))[0];
@@ -242,6 +233,8 @@ export async function onbuyPublish(p: PublishInput): Promise<PublishResult> {
     opc = q.status === "success" ? q.opc ?? null : null;
   }
   const there = await findListings(p.accountId, items.map((i) => i.sku));
+  // A size or colour added to a live product waits for its barcode; the others are updated as usual.
+  if (there.size) items = items.filter((i) => there.has(i.sku) || cleanBarcode(i.ean));
   if (items.every((i) => there.has(i.sku))) return update(p, items, prices, there, kept, { opc, title, content });
   return create(p, items, prices, title, content);
 }
@@ -350,7 +343,7 @@ async function sendListings(accountId: number, rows: { sku: string; stock: numbe
   return bad;
 }
 
-type StockItem = { sku: string; quantity: number; externalId: string };
+type StockItem = { sku: string; quantity: number; externalId: string; /** Still waiting for its barcode, so OnBuy may not have it yet. */ noBarcode?: boolean };
 
 /** failed: the products to send again next time; problems: what to tell the user about them. */
 export async function onbuyUpdateStock(accountId: number, items: StockItem[]): Promise<{ failed: Set<string>; problems: string[] }> {
@@ -377,7 +370,9 @@ export async function onbuyUpdateStock(accountId: number, items: StockItem[]): P
   }
   if (!rows.length) return { failed, problems };
   const bad = await sendListings(accountId, rows);
+  const waiting = new Set(items.filter((i) => i.noBarcode).map((i) => i.sku));
   for (const [sku, why] of bad) {
+    if (waiting.has(sku) && /not exist|not found/i.test(why)) continue;
     const id = owner.get(sku) ?? "";
     failed.add(id);
     // Just made: its listing can take a little longer to appear.
@@ -427,7 +422,7 @@ export async function onbuyCheckNew(accountId: number) {
       } else if (failed.length) {
         const kept = readKept(r.offer_id);
         const noCode = Object.keys(kept.prices).length
-          ? (db().prepare(`SELECT sku FROM products p WHERE (p.id = ? OR p.parent_id = ?) AND COALESCE(p.ean, '') = '' AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`).all(r.product_id, r.product_id) as { sku: string }[]).map((x) => x.sku)
+          ? (db().prepare(`SELECT sku FROM products p WHERE (p.id = ? OR p.parent_id = ?) AND COALESCE(p.ean, '') = '' AND p.onbuy_ean IS NULL AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`).all(r.product_id, r.product_id) as { sku: string }[]).map((x) => x.sku)
           : [];
         const why = withCodes(`OnBuy could not make this product: ${queueReason(failed[0]) || "no reason given"}`, noCode).message;
         db().prepare(`UPDATE listing_targets SET status = 'error', external_id = NULL, error = ? WHERE product_id = ? AND account_id = ? AND external_id = ?`).run(why, ...at);
