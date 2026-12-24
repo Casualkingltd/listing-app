@@ -116,6 +116,44 @@ const shopId = (accountId: number) => {
   return id;
 };
 
+// ---------- Delivery and processing profiles ----------
+
+/** Etsy's own number for the account's postage policy: a number, a delivery profile's name, or left empty when the shop has only one. */
+async function shippingProfile(accountId: number, wanted: string): Promise<number> {
+  if (/^\d+$/.test(wanted)) return Number(wanted);
+  const r = await call<{ results: { shipping_profile_id: number; title: string }[] }>(accountId, `/shops/${shopId(accountId)}/shipping-profiles`);
+  const all = r.results ?? [];
+  if (!all.length) throw new Error("This Etsy shop has no delivery profile. Make one in Etsy Shop Manager > Settings > Delivery settings.");
+  if (!wanted && all.length === 1) return all[0].shipping_profile_id;
+  const same = all.filter((x) => x.title.trim().toLowerCase() === wanted.toLowerCase());
+  if (same.length === 1) return same[0].shipping_profile_id;
+  const names = all.map((x) => `${x.title} (${x.shipping_profile_id})`).join(", ");
+  throw new Error(`${wanted ? `This Etsy shop has no single delivery profile called "${wanted}".` : "Choose the Etsy delivery profile."} Put one of these names or numbers in this account's postage policy: ${names}`);
+}
+
+type Readiness = { readiness_state_id: number; readiness_state: string; min_processing_days: number; max_processing_days: number };
+
+/**
+ * Etsy's "processing profile" (how soon an item is posted), needed on every physical listing.
+ * Uses the shop's own ready-to-ship profile that fits the handling time; makes one only if none fits.
+ */
+async function processingProfile(accountId: number, handlingDays: string | number | undefined): Promise<number> {
+  const path = `/shops/${shopId(accountId)}/readiness-state-definitions`;
+  const asked = Math.ceil(Number(handlingDays));
+  const days = asked > 0 ? Math.min(10, asked) : 0; // Etsy takes 1 to 10
+  const r = await call<{ results: Readiness[] }>(accountId, `${path}?limit=100`);
+  const ready = (r.results ?? []).filter((x) => x.readiness_state === "ready_to_ship").sort((a, b) => a.max_processing_days - b.max_processing_days);
+  // Without a handling time, any of the shop's own. Otherwise the quickest that still leaves enough time.
+  const fit = days ? ready.find((x) => x.max_processing_days >= days && x.min_processing_days <= days) : ready[0];
+  if (fit) return fit.readiness_state_id;
+  const made = await call<Readiness>(accountId, path, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ readiness_state: "ready_to_ship", min_processing_time: "1", max_processing_time: String(days || 1), processing_time_unit: "days" }).toString(),
+  });
+  return made.readiness_state_id;
+}
+
 // ---------- Publishing ----------
 
 export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
@@ -124,8 +162,6 @@ export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
   if (p.price == null) throw new Error("Set a selling price first.");
   const taxonomy = [p.category?.marketplace, l.taxonomy_id, p.extra.Category].map((v) => String(v ?? "").trim()).find((v) => /^\d+$/.test(v)) ?? "";
   if (!/^\d+$/.test(taxonomy)) throw new Error("Etsy needs a category number. Put the Etsy taxonomy number in this account's default category.");
-  const shipping = String(p.extra["Postage policy"] ?? "").trim();
-  if (!/^\d+$/.test(shipping)) throw new Error("Etsy needs a shipping profile number. Put it in this account's postage policy (find it in Etsy Shop Manager > Settings > Delivery settings).");
   const fields = {
     quantity: Math.max(1, p.quantity),
     title: String(l.title).slice(0, 140),
@@ -134,7 +170,6 @@ export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
     who_made: "someone_else",
     when_made: "2020_2026",
     taxonomy_id: Number(taxonomy),
-    shipping_profile_id: Number(shipping),
     tags: ((l.tags as string[]) ?? []).slice(0, 13).map((t) => t.slice(0, 20)),
     materials: (l.materials as string[]) ?? [],
     sku: [p.sku],
@@ -145,7 +180,9 @@ export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
   if (listingId) {
     await call(p.accountId, `/shops/${shop}/listings/${listingId}`, { method: "PATCH", json: { title: fields.title, description: fields.description, tags: fields.tags, materials: fields.materials, ...(p.category?.shopSectionId ? { shop_section_id: Number(p.category.shopSectionId) } : {}) } });
   } else {
-    const r = await call<{ listing_id: number }>(p.accountId, `/shops/${shop}/listings`, { method: "POST", json: fields });
+    const shipping = await shippingProfile(p.accountId, String(p.extra["Postage policy"] ?? "").trim());
+    const readiness = await processingProfile(p.accountId, p.extra["Dispatch days"]);
+    const r = await call<{ listing_id: number }>(p.accountId, `/shops/${shop}/listings?legacy=false`, { method: "POST", json: { ...fields, shipping_profile_id: shipping, readiness_state_id: readiness } });
     listingId = String(r.listing_id);
     // Photos: download each channel photo and upload it
     for (const [i, url] of p.imageUrls.slice(0, 10).entries()) {
@@ -165,13 +202,16 @@ export async function etsyPublish(p: PublishInput): Promise<PublishResult> {
 
 export async function etsyUpdateStock(accountId: number, items: { externalId: string; sku: string; quantity: number; price?: number | null }[]) {
   for (const it of items) {
-    const inv = await call<{ products: { sku: string; offerings: { price: { amount: number; divisor: number } }[] }[] }>(accountId, `/listings/${it.externalId}/inventory`);
-    const current = inv.products[0]?.offerings[0]?.price;
+    const inv = await call<{ products: { sku: string; offerings: { price: { amount: number; divisor: number }; readiness_state_id?: number | null }[] }[] }>(accountId, `/listings/${it.externalId}/inventory?legacy=false`);
+    const offering = inv.products[0]?.offerings[0];
+    const current = offering?.price;
+    // Etsy replaces the whole inventory, so the processing profile is sent back with it.
+    const readiness = offering?.readiness_state_id ?? (await processingProfile(accountId, undefined));
     const price = it.price ?? (current ? current.amount / current.divisor : null);
-    await call(accountId, `/listings/${it.externalId}/inventory`, {
+    await call(accountId, `/listings/${it.externalId}/inventory?legacy=false`, {
       method: "PUT",
       json: {
-        products: [{ sku: it.sku, property_values: [], offerings: [{ price, quantity: Math.max(0, it.quantity), is_enabled: it.quantity > 0 }] }],
+        products: [{ sku: it.sku, property_values: [], offerings: [{ price, quantity: Math.max(0, it.quantity), is_enabled: it.quantity > 0, readiness_state_id: readiness }] }],
       },
     });
   }
