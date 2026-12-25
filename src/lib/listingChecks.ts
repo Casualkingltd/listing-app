@@ -122,6 +122,7 @@ export type CheckFacts = {
   coloursNotWhite: string[];
   live: LiveShop[];
   weightKnown: boolean;
+  fromDefaults?: string[];
   category: string | null;
   needsChecking: string[];
   sameTitleAllowed: boolean;
@@ -176,6 +177,7 @@ export function checkListing(f: CheckFacts, shops: ShopListing[]): Check[] {
   for (const s of f.live) if (s.profit != null && s.profit < f.minProfit) add("note", "live_low_profit", `${s.shop} is live and ${s.profit < 0 ? `loses £${Math.abs(s.profit).toFixed(2)}` : `makes only £${s.profit.toFixed(2)}`} on each one, under your lowest of £${f.minProfit.toFixed(2)}.`);
   if (f.coloursWithoutPhoto.length) add("ask", "colour_photos", `No photo of its own for: ${f.coloursWithoutPhoto.join(", ")}.`);
   if (f.coloursNotWhite.length) add("stop", "colour_not_white", `The main photo is not on a pure white background for: ${f.coloursNotWhite.join(", ")}.`);
+  if (f.fromDefaults?.length) add("ask", "from_defaults", `The folder does not say it, so your Product defaults were used: ${f.fromDefaults.join(", ")}. Is that right for this product?`);
   if (!f.category) add("ask", "no_category", "No ListFlow category fits, so each marketplace picks its own.");
   if (!f.weightKnown) add("ask", "no_weight", "There is no weight or parcel size, so postage is worked out from the default.");
   if (f.cost == null) add("note", "no_cost", "The supplier cost is missing. Add it on the Stock page so the profit is right.");

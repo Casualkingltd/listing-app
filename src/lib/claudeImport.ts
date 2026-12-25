@@ -54,6 +54,8 @@ type Meta = {
   photosSent: number;
   smallestPhoto: number;
   weightKnown: boolean;
+  /** Facts the folder did not give, filled in from Settings → Product defaults. */
+  fromDefaults?: string[];
 };
 type Row = { id: number; ref: string; product_id: number | null; state: "working" | "ready" | "failed"; step: string; error: string | null; meta: string; photo_hash: string | null; checks: string | null; version: string | null; created_at: string };
 
@@ -144,7 +146,7 @@ type Pictures = {
   mainIsColour: boolean;
   colours: Map<string, Photo[]>;
   infographics: Photo[];
-  /** Pictures with a flag, delivery or shop badges, which only eBay shows. */
+  /** Pictures with a flag, delivery or shop badges, which only eBay shows. The first is the main picture of the eBay listing. */
   ebayOnly: Photo[];
   /** For the AI to read, never listed. */
   refs: Photo[];
@@ -371,6 +373,10 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   put("b_origin", read.form.origin ?? d.origin);
   put("b_handling_days", d.handling_days);
   put("b_features", read.form.features.join("\n"));
+  // The buyer is told these as facts, so the seller is asked when they come from the settings and not from this product's folder.
+  const fromDefaults = ([["country of origin", read.form.origin, d.origin], ["care", read.form.care, d.care], ["material", read.form.material, d.material]] as const)
+    .filter(([, given, usual]) => !given && usual).map(([what, , usual]) => `${what} "${usual}"`);
+  db().prepare(`UPDATE claude_imports SET meta = ? WHERE id = ?`).run(JSON.stringify({ ...meta, fromDefaults }), id);
   put("pkg_weight", v.weight ?? d.weight.value);
   put("pkg_weight_unit", v.weight != null ? "g" : d.weight.unit);
   if (size) for (const [k, x] of Object.entries(size)) put(`pkg_${k}`, x);
@@ -398,8 +404,20 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   // Each colour shows its own photos first, then the infographics, then the photo of all the colours, as on Photos → Variation photos.
   const general = [...saved.infographics, ...saved.ebayOnly, ...(pictures.mainIsColour ? [] : saved.main)];
   const map: ColourPhotos = Object.fromEntries(Object.entries(saved.colours).map(([c, own]) => [c, [...own, ...general].slice(0, COLOUR_PHOTO_MAX)]));
-  const only = { ...(p.channel_only ? (JSON.parse(p.channel_only) as Record<string, string>) : {}), ...Object.fromEntries(saved.ebayOnly.map((n) => [n, "ebay"])) };
-  db().prepare(`UPDATE products SET colour_photos = ?, channel_only = ? WHERE id = ?`).run(Object.keys(map).length ? JSON.stringify(map) : null, JSON.stringify(only), p.id);
+  const only: Record<string, string> = { ...(p.channel_only ? (JSON.parse(p.channel_only) as Record<string, string>) : {}), ...Object.fromEntries(saved.ebayOnly.map((n) => [n, "ebay"])) };
+  // eBay's listing opens with the seller's own badge picture. The banner photo ListFlow makes for eBay is then not needed.
+  const main: Record<string, string> = p.channel_main ? JSON.parse(p.channel_main) : {};
+  let images = p.images;
+  if (saved.ebayOnly.length) {
+    const banner = main.ebay;
+    if (banner && only[banner] === "ebay" && !saved.ebayOnly.includes(banner)) {
+      images = images.filter((n) => n !== banner);
+      delete only[banner];
+    }
+    main.ebay = saved.ebayOnly[0];
+  }
+  db().prepare(`UPDATE products SET images = ?, channel_main = ?, colour_photos = ?, channel_only = ? WHERE id = ?`).run(
+    JSON.stringify(images), JSON.stringify(main), Object.keys(map).length ? JSON.stringify(map) : null, JSON.stringify(only), p.id);
 
   set(id, { step: "Checking" });
   await check(rowOf(id)!, true);
@@ -425,7 +443,7 @@ async function savePictures(p: Pictures) {
 
 // ---------- Checking ----------
 
-type Shop = ShopListing & { channelKey: string; colourPhotos: Record<string, string[]> };
+type Shop = ShopListing & { channelKey: string; photoUrls: string[]; colourPhotos: Record<string, string[]> };
 
 /** Every shop this product would go to and is not on yet, with exactly what would be sent. */
 async function look(productId: number, cost: number | null): Promise<{ shops: Shop[]; version: string; problems: Check[]; live: LiveShop[] }> {
@@ -448,7 +466,7 @@ async function look(productId: number, cost: number | null): Promise<{ shops: Sh
       const prices = (i.variants ?? []).map((x) => x.price);
       shops.push({
         accountId: a.id, shop: shopName(a), channel: a.channel, channelKey: key, title: String(i.listing.title ?? ""), titleMax: titleMax(key),
-        price: i.price, prices, photos: i.imageUrls.length, variants: i.variants?.length ?? 0,
+        price: i.price, prices, photos: i.imageUrls.length, photoUrls: i.imageUrls, variants: i.variants?.length ?? 0,
         text: flatText([i.listing, i.extra.Brand, i.extra.Manufacturer]), written: flatText(listings[key]?.parsed), profit: profitAt(a.id, [i.price, ...prices]),
         colourPhotos: Object.fromEntries((i.variants ?? []).filter((x) => colourOf(x.options)).map((x) => [colourOf(x.options), x.imageUrls ?? []])),
       });
@@ -586,7 +604,7 @@ export async function describe(id: number) {
     ...summary(rowOf(id)!),
     version, checks,
     choices: kids.length, sizes_and_colours: kids.map((k) => `${Object.values(k.options).join(" / ")} (${k.sku}), stock ${listedQty(k)}`),
-    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photos, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
+    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photoUrls, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
   };
 }
 
