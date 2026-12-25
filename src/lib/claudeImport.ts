@@ -24,7 +24,7 @@ import { categoryTexts, getPrompt, listCategories, listingChannels, type PromptC
 import { getListings, getProduct, getTargets, listSuppliers } from "./products";
 import { readEverything } from "./readAll";
 import { getSettings, productDefaults } from "./settings";
-import { approveSkus } from "./skus";
+import { approveSkus, shopCode } from "./skus";
 import { listedQty } from "./stockControl";
 import { SUPPLIER_BRAND_LABEL } from "./supplierBrand";
 import { titleMax } from "./titleVariants";
@@ -42,6 +42,7 @@ export class ImportError extends Error {
 
 type Meta = {
   supplierId: number;
+  /** The supplier's own number for it. Empty when the folder shows none. */
   model: string;
   details: string;
   notes: string;
@@ -192,15 +193,20 @@ async function readPictures(f: FormData, options: Options): Promise<Pictures> {
 export async function addProduct(f: FormData, who: ClaudeCaller) {
   const ref = text(f, "ref").replace(/\s+/g, " ");
   if (!ref || ref.length > 120) throw new ImportError('ref is needed: the supplier and folder, e.g. "Kapton/1".');
-  const model = text(f, "model");
-  if (!model) throw new ImportError("model is needed: the supplier's model number.");
+  // Said outright when there is none, so one that was missed is not taken for one that is not there.
+  if (!text(f, "model")) throw new ImportError('model is needed: the SKU or model number in the description, or "none".');
+  const model = /^none$/i.test(text(f, "model")) ? "" : text(f, "model");
   const details = text(f, "details");
   if (details.length < 20) throw new ImportError("details is needed: the text of description.txt.");
   if (details.length > 20000) throw new ImportError("details is too long.");
   const supplierText = text(f, "supplier");
   const suppliers = listSuppliers();
   const supplier = suppliers.find((s) => s.name.trim().toLowerCase() === supplierText.toLowerCase());
-  if (!supplier) throw new ImportError(`There is no supplier called "${supplierText}" in ListFlow. Add it on Suppliers first, or use one of the names in suppliers.`, 400, { suppliers: suppliers.map((s) => s.name) });
+  if (!supplier) throw new ImportError(`There is no supplier called "${supplierText}" in ListFlow. Add it on Suppliers first, or use one of the names in suppliers.`, 400, { suppliers: suppliers.map((s) => ({ name: s.name, code: shopCode(s.id) })) });
+  // The name and the code are both given by the seller with each task, so a batch never lands under the wrong supplier.
+  const code = text(f, "supplier_code");
+  if (!code) throw new ImportError("supplier_code is needed: the supplier's short code in ListFlow.");
+  if (code.toUpperCase() !== shopCode(supplier.id)) throw new ImportError(`${supplier.name}'s code in ListFlow is ${shopCode(supplier.id)}, not ${code}. Check the supplier with the seller.`);
   // Asked for every time, so a supplier's brand is never left out by accident.
   if (!text(f, "hide")) throw new ImportError('hide is needed: the brand names to keep out of the listings, one to a line, or "none".');
   const hidden = list(f, "hide").filter((x) => x.toLowerCase() !== "none");
@@ -234,16 +240,22 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   const id = db().transaction(() => {
     const again = db().prepare(`SELECT * FROM claude_imports WHERE ref = ?`).get(ref) as Row | undefined;
     if (again) throw new ImportError(`${ref} was added before.`, 409, { product: summary(again) });
-    const twin = db().prepare(`SELECT id, sku, title FROM products WHERE parent_id IS NULL AND supplier_id = ? AND trim(supplier_sku) = ? COLLATE NOCASE`).get(supplier.id, model) as { id: number; sku: string; title: string | null } | undefined;
+    const twin = !model ? undefined : db().prepare(`SELECT id, sku, title FROM products WHERE parent_id IS NULL AND supplier_id = ? AND trim(supplier_sku) = ? COLLATE NOCASE`).get(supplier.id, model) as { id: number; sku: string; title: string | null } | undefined;
     if (twin) throw new ImportError(`${supplier.name} ${model} is already in ListFlow as ${twin.sku}.`, 409, { listflow_product: twin.id });
     // Ones still being added have no product yet.
     const coming = (db().prepare(`SELECT ref, meta FROM claude_imports WHERE product_id IS NULL`).all() as { ref: string; meta: string }[]).find((r) => {
       const m = JSON.parse(r.meta) as Meta;
-      return m.supplierId === supplier.id && m.model.toLowerCase() === model.toLowerCase();
+      return !!model && m.supplierId === supplier.id && m.model.toLowerCase() === model.toLowerCase();
     });
     if (coming) throw new ImportError(`${supplier.name} ${model} is already being added as ${coming.ref}.`, 409);
     const samePhoto = db().prepare(`SELECT ref FROM claude_imports WHERE photo_hash = ?`).get(hash) as { ref: string } | undefined;
     if (samePhoto) meta.folderNote = [meta.folderNote, `Its photo is the same as ${samePhoto.ref}'s.`].filter(Boolean).join(" ");
+    // Without a model number, the same description is the sign of the same product.
+    const sameWords = model ? undefined : (db().prepare(`SELECT ref, meta FROM claude_imports`).all() as { ref: string; meta: string }[]).find((r) => {
+      const m = JSON.parse(r.meta) as Meta;
+      return m.supplierId === supplier.id && m.details === details;
+    });
+    if (sameWords) meta.folderNote = [meta.folderNote, `Its description is the same as ${sameWords.ref}'s.`].filter(Boolean).join(" ");
     if (jobs.active.size >= MAX_WAITING) throw new ImportError("Five products are being written already. Wait for one to finish.", 429);
     return Number(db().prepare(`INSERT INTO claude_imports (ref, step, meta, photo_hash, user_id) VALUES (?, 'Waiting', ?, ?, ?)`).run(ref, JSON.stringify(meta), hash, who.user.id).lastInsertRowid);
   })();
@@ -345,7 +357,8 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   };
   put("supplier_id", meta.supplierId);
   put("supplier_sku", meta.model);
-  put("ai_sku", read.variations.product_words);
+  // The supplier's number goes in the SKU after the shop code (SW-HV325). Without one the AI picks the words.
+  put(meta.model ? "sku" : "ai_sku", meta.model || read.variations.product_words);
   put("notes", notes);
   put("ref_text", meta.details);
   put("b_cost", v.cost);
