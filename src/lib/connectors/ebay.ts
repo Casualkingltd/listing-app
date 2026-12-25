@@ -42,6 +42,7 @@ export function ebayAuthUrl(state: string) {
     response_type: "code",
     scope: SCOPES.join(" "),
     state,
+    prompt: "login", // always asks who is signing in: otherwise eBay takes whoever used this browser last
   });
   return `${AUTH}/oauth2/authorize?${q}`;
 }
@@ -67,7 +68,9 @@ export async function ebayFinishAuth(accountId: number, code: string) {
     refresh_expires: Date.now() + t.refresh_token_expires_in * 1000,
     scopes: SCOPES.join(" "),
   });
-  return owner ? moveListingsToOwner(accountId, owner) : null;
+  if (owner) return moveListingsToOwner(accountId, owner);
+  const same = now ? await shopWithLogin(now, accountId) : null;
+  return same ? `Warning: this shop and ${same.name} are both signed in to the eBay account "${now}", so they share one listing for each product. If that is not right, press Connect again on the shop that is wrong and sign in with its own eBay login.` : null;
 }
 
 /** The eBay username behind an access token (Trading API GetUser, which takes the same sign-in). */
