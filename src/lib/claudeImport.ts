@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import sharp from "sharp";
 import { getAccountSettings, applyPrice, priceGap } from "./accountSettings";
 import { addAudit } from "./audit";
-import { skipBacklog, suitsAccount } from "./backlog";
+import { skipBacklog, suitsAccount, unskipBacklog } from "./backlog";
 import { PARCEL_TYPES, toGrams } from "./basics";
 import { COLOUR_PHOTO_MAX, colourOf, parseColourPhotos, skuPhotosByColour, type ColourPhotos } from "./colourPhotos";
 import { categoryPath, listProductCategories } from "./categories";
@@ -637,7 +637,8 @@ export function discard(id: number, who: ClaudeCaller) {
  * Sends one checked product to every shop it is not on yet. `version` is the one that was looked at, and
  * `accepted` names the "ask" checks the seller said yes to. Anything else and nothing is sent.
  */
-export async function publish(id: number, version: string, accepted: string[], who: ClaudeCaller) {
+/** Publishes to the shops named, and to no others. The rest keep their listing here for later. */
+export async function publish(id: number, version: string, names: string[], accepted: string[], who: ClaudeCaller) {
   if (!who.publish) throw new ImportError("This key can add drafts only. An admin can turn publishing on in Settings → Claude.", 403);
   const row = need(id);
   if (summary(row).state !== "ready" || !row.product_id) throw new ImportError("This product is not ready.", 409, { product: summary(rowOf(id)!) });
@@ -652,13 +653,20 @@ export async function publish(id: number, version: string, accepted: string[], w
     if (version !== now.version) throw new ImportError("Not published: the listing changed since it was looked at. Look at it again.", 409, { version_now: now.version });
     const open = now.checks.filter((c) => c.level === "ask" && !accepted.includes(c.code));
     if (open.length) throw new ImportError("Not published: the seller has not said yes to these.", 409, { checks: open });
+    const unknown = names.filter((n) => !now.shops.some((s) => s.shop === n));
+    if (unknown.length) throw new ImportError(`Not published: ${unknown.join(", ")} is not a shop this product is waiting to go to. It can go to: ${now.shops.map((s) => s.shop).join(", ")}.`);
+    const to = now.shops.filter((s) => names.includes(s.shop));
+    const later = now.shops.filter((s) => !names.includes(s.shop));
     const p = getProduct(row.product_id)!;
+    // Left out of the shops' automatic backlog publishing too, until the product is published there by name.
+    for (const s of later) skipBacklog(s.accountId, [p.id]);
+    for (const s of to) unskipBacklog(s.accountId, [p.id]);
     if (p.sku_ok === 0) approveSkus(p.id, p.sku, {});
     const ok = db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND channel = ? AND status != 'approved'`);
-    for (const k of new Set(now.shops.map((s) => s.channelKey))) ok.run(p.id, k);
-    const n = startPublishTo(p.id, now.shops.map((s) => s.accountId));
-    addAudit("claude_published", who.user, `${row.ref} (${p.sku})`, "", { page: "/api/claude", request: accepted.length ? `Accepted: ${accepted.join(", ")}` : "", result: now.shops.map((s) => `${s.shop} £${s.price?.toFixed(2)}`).join("; ") });
-    return { publishing_to: n, product: summary(rowOf(id)!) };
+    for (const k of new Set(to.map((s) => s.channelKey))) ok.run(p.id, k);
+    const n = startPublishTo(p.id, to.map((s) => s.accountId));
+    addAudit("claude_published", who.user, `${row.ref} (${p.sku})`, "", { page: "/api/claude", request: accepted.length ? `Accepted: ${accepted.join(", ")}` : "", result: to.map((s) => `${s.shop} £${s.price?.toFixed(2)}`).join("; ") + (later.length ? `. Kept for later: ${later.map((s) => s.shop).join(", ")}` : "") });
+    return { publishing_to: n, kept_for_later: later.map((s) => s.shop), product: summary(rowOf(id)!) };
   } finally {
     jobs.publishing.delete(id);
   }
