@@ -54,6 +54,10 @@ type Meta = {
   photosSent: number;
   smallestPhoto: number;
   weightKnown: boolean;
+  /** Facts the folder did not give, filled in from Settings → Product defaults. */
+  fromDefaults?: string[];
+  /** Neither the folder nor the seller gave a country of origin. */
+  noOrigin?: boolean;
 };
 type Row = { id: number; ref: string; product_id: number | null; state: "working" | "ready" | "failed"; step: string; error: string | null; meta: string; photo_hash: string | null; checks: string | null; version: string | null; created_at: string };
 
@@ -144,7 +148,7 @@ type Pictures = {
   mainIsColour: boolean;
   colours: Map<string, Photo[]>;
   infographics: Photo[];
-  /** Pictures with a flag, delivery or shop badges, which only eBay shows. */
+  /** Pictures with a flag, delivery or shop badges, which only eBay shows. The first is the main picture of the eBay listing. */
   ebayOnly: Photo[];
   /** For the AI to read, never listed. */
   refs: Photo[];
@@ -263,7 +267,7 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   jobs.active.add(id);
   // One product at a time: each has several long AI calls and pictures to make.
   jobs.turn = jobs.turn.then(() =>
-    write(id, meta, pictures, { cost, price, weight, parcel, stock }, who.user.id)
+    write(id, meta, pictures, { cost, price, weight, parcel, stock, origin: text(f, "origin").slice(0, 60) }, who.user.id)
       .catch((e) => {
         console.error(`[claude] ${ref}:`, e);
         set(id, { state: "failed", step: "", error: e instanceof Error ? e.message : String(e) });
@@ -317,11 +321,13 @@ async function shopPrices(shops: Account[], given: number | null, product: strin
   return { base, own };
 }
 
-async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null }, userId: number) {
+async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null; origin: string }, userId: number) {
   set(id, { step: "Reading the product" });
   const forAi = async (p: Photo, px: number) => ({ type: "image/jpeg", data: (await sharp(p.data).rotate().resize(px, px, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64") });
+  // A country of origin is only ever stated when the seller or the folder gives it: the one in Product defaults may be wrong for this supplier.
   const notes = [
     meta.notes,
+    v.origin ? `Country of origin: ${v.origin}` : "",
     ...meta.mustMention.map((m) => `Every listing's description must tell the buyer this, using these exact words: ${m}`),
     ...meta.hidden.map((h) => `${SUPPLIER_BRAND_LABEL}: ${h}`),
   ].filter(Boolean).join("\n");
@@ -333,6 +339,7 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
     prompts: listCategories().map((p) => ({ id: p.id, name: p.name })),
     ownBrands: ownBrandNames(),
   });
+  const origin = v.origin || read.form.origin;
   const categoryId = read.s.category_id || null;
   const shops = claudeShops(categoryId);
 
@@ -359,7 +366,7 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   put("supplier_sku", meta.model);
   // The supplier's number goes in the SKU after the shop code (SW-HV325). Without one the AI picks the words.
   put(meta.model ? "sku" : "ai_sku", meta.model || read.variations.product_words);
-  put("notes", notes);
+  put("notes", origin ? notes : `${notes}\nThe country of origin is not known. Do not say where it is made in any listing, and leave out every country of origin or manufacture detail.`.trim());
   put("ref_text", meta.details);
   put("b_cost", v.cost);
   put("b_price", prices.base);
@@ -368,9 +375,13 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   put("b_material", read.form.material ?? d.material);
   put("b_target", read.s.target || d.target);
   put("b_care", read.form.care ?? d.care);
-  put("b_origin", read.form.origin ?? d.origin);
+  put(origin ? "b_origin" : "b_no_origin", origin || "1");
   put("b_handling_days", d.handling_days);
   put("b_features", read.form.features.join("\n"));
+  // The buyer is told these as facts, so the seller is asked when they come from the settings and not from this product's folder.
+  const fromDefaults = ([["care", read.form.care, d.care], ["material", read.form.material, d.material]] as const)
+    .filter(([, given, usual]) => !given && usual).map(([what, , usual]) => `${what} "${usual}"`);
+  db().prepare(`UPDATE claude_imports SET meta = ? WHERE id = ?`).run(JSON.stringify({ ...meta, fromDefaults, noOrigin: !origin }), id);
   put("pkg_weight", v.weight ?? d.weight.value);
   put("pkg_weight_unit", v.weight != null ? "g" : d.weight.unit);
   if (size) for (const [k, x] of Object.entries(size)) put(`pkg_${k}`, x);
@@ -398,8 +409,20 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   // Each colour shows its own photos first, then the infographics, then the photo of all the colours, as on Photos → Variation photos.
   const general = [...saved.infographics, ...saved.ebayOnly, ...(pictures.mainIsColour ? [] : saved.main)];
   const map: ColourPhotos = Object.fromEntries(Object.entries(saved.colours).map(([c, own]) => [c, [...own, ...general].slice(0, COLOUR_PHOTO_MAX)]));
-  const only = { ...(p.channel_only ? (JSON.parse(p.channel_only) as Record<string, string>) : {}), ...Object.fromEntries(saved.ebayOnly.map((n) => [n, "ebay"])) };
-  db().prepare(`UPDATE products SET colour_photos = ?, channel_only = ? WHERE id = ?`).run(Object.keys(map).length ? JSON.stringify(map) : null, JSON.stringify(only), p.id);
+  const only: Record<string, string> = { ...(p.channel_only ? (JSON.parse(p.channel_only) as Record<string, string>) : {}), ...Object.fromEntries(saved.ebayOnly.map((n) => [n, "ebay"])) };
+  // eBay's listing opens with the seller's own badge picture. The banner photo ListFlow makes for eBay is then not needed.
+  const main: Record<string, string> = p.channel_main ? JSON.parse(p.channel_main) : {};
+  let images = p.images;
+  if (saved.ebayOnly.length) {
+    const banner = main.ebay;
+    if (banner && only[banner] === "ebay" && !saved.ebayOnly.includes(banner)) {
+      images = images.filter((n) => n !== banner);
+      delete only[banner];
+    }
+    main.ebay = saved.ebayOnly[0];
+  }
+  db().prepare(`UPDATE products SET images = ?, channel_main = ?, colour_photos = ?, channel_only = ? WHERE id = ?`).run(
+    JSON.stringify(images), JSON.stringify(main), Object.keys(map).length ? JSON.stringify(map) : null, JSON.stringify(only), p.id);
 
   set(id, { step: "Checking" });
   await check(rowOf(id)!, true);
@@ -425,7 +448,7 @@ async function savePictures(p: Pictures) {
 
 // ---------- Checking ----------
 
-type Shop = ShopListing & { channelKey: string; colourPhotos: Record<string, string[]> };
+type Shop = ShopListing & { channelKey: string; photoUrls: string[]; colourPhotos: Record<string, string[]> };
 
 /** Every shop this product would go to and is not on yet, with exactly what would be sent. */
 async function look(productId: number, cost: number | null): Promise<{ shops: Shop[]; version: string; problems: Check[]; live: LiveShop[] }> {
@@ -448,7 +471,7 @@ async function look(productId: number, cost: number | null): Promise<{ shops: Sh
       const prices = (i.variants ?? []).map((x) => x.price);
       shops.push({
         accountId: a.id, shop: shopName(a), channel: a.channel, channelKey: key, title: String(i.listing.title ?? ""), titleMax: titleMax(key),
-        price: i.price, prices, photos: i.imageUrls.length, variants: i.variants?.length ?? 0,
+        price: i.price, prices, photos: i.imageUrls.length, photoUrls: i.imageUrls, variants: i.variants?.length ?? 0,
         text: flatText([i.listing, i.extra.Brand, i.extra.Manufacturer]), written: flatText(listings[key]?.parsed), profit: profitAt(a.id, [i.price, ...prices]),
         colourPhotos: Object.fromEntries((i.variants ?? []).filter((x) => colourOf(x.options)).map((x) => [colourOf(x.options), x.imageUrls ?? []])),
       });
@@ -586,7 +609,7 @@ export async function describe(id: number) {
     ...summary(rowOf(id)!),
     version, checks,
     choices: kids.length, sizes_and_colours: kids.map((k) => `${Object.values(k.options).join(" / ")} (${k.sku}), stock ${listedQty(k)}`),
-    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photos, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
+    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photoUrls, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
   };
 }
 

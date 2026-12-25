@@ -66,7 +66,7 @@ async function warmPhotos(urls: string[]) {
 function basicsWithDefaults(raw: string | null | undefined): PublishInput["basics"] {
   const b = parseJson<Basics>(raw ?? null) ?? {};
   const d = productDefaults();
-  return { material: b.material || d.material, origin: b.origin || d.origin, care: b.care || d.care, target: b.target || d.target, features: b.features, size: b.size };
+  return { material: b.material || d.material, origin: b.origin || (b.no_origin ? "" : d.origin), care: b.care || d.care, target: b.target || d.target, features: b.features, size: b.size };
 }
 
 /** What is sent to one account for a product. check: only to look at its values, so approvals are not needed. */

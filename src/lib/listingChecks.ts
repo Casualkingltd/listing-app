@@ -122,6 +122,8 @@ export type CheckFacts = {
   coloursNotWhite: string[];
   live: LiveShop[];
   weightKnown: boolean;
+  fromDefaults?: string[];
+  noOrigin?: boolean;
   category: string | null;
   needsChecking: string[];
   sameTitleAllowed: boolean;
@@ -159,6 +161,8 @@ export function checkListing(f: CheckFacts, shops: ShopListing[]): Check[] {
     if (site) add("stop", "website_text", `${at}supplier website wording is in the listing: "${site.trim().slice(0, 120)}".`);
     for (const [n, shown] of standardsIn(s.written)) if (!allowed.has(n)) add("stop", "standard_not_given", `${at}the listing claims ${shown}, which the supplier's details do not give.`);
     for (const w of f.mustMention) if (!s.text.toLowerCase().includes(w.toLowerCase())) add("stop", "not_mentioned", `${at}the listing must say "${w}" but does not.`);
+    const madeIn = f.noOrigin && s.written.match(/\b(?:made|manufactured|produced) in (?:the )?[A-Z][\w ]{1,30}|\bcountry(?:\/region)? of (?:origin|manufacture)\b[^\n]*(?:\n[^\n]*)?/i);
+    if (madeIn) add("stop", "origin_shown", `${at}the listing says "${madeIn[0].replace(/\s+/g, " ").trim()}", but the country of origin is not known.`);
     const pct = [...new Set([...s.written.matchAll(/(\d{1,3})\s?%/g)].map((m) => m[1]))].filter((x) => !percents.has(x));
     if (pct.length) add("ask", "percent_not_given", `${at}the listing says ${pct.map((x) => `${x}%`).join(", ")}, which the supplier's details do not give.`);
   }
@@ -176,6 +180,8 @@ export function checkListing(f: CheckFacts, shops: ShopListing[]): Check[] {
   for (const s of f.live) if (s.profit != null && s.profit < f.minProfit) add("note", "live_low_profit", `${s.shop} is live and ${s.profit < 0 ? `loses £${Math.abs(s.profit).toFixed(2)}` : `makes only £${s.profit.toFixed(2)}`} on each one, under your lowest of £${f.minProfit.toFixed(2)}.`);
   if (f.coloursWithoutPhoto.length) add("ask", "colour_photos", `No photo of its own for: ${f.coloursWithoutPhoto.join(", ")}.`);
   if (f.coloursNotWhite.length) add("stop", "colour_not_white", `The main photo is not on a pure white background for: ${f.coloursNotWhite.join(", ")}.`);
+  if (f.noOrigin) add("note", "no_origin", "The country of origin is not known, so it is left out. Amazon may ask for it.");
+  if (f.fromDefaults?.length) add("ask", "from_defaults", `The folder does not say it, so your Product defaults were used: ${f.fromDefaults.join(", ")}. Is that right for this product?`);
   if (!f.category) add("ask", "no_category", "No ListFlow category fits, so each marketplace picks its own.");
   if (!f.weightKnown) add("ask", "no_weight", "There is no weight or parcel size, so postage is worked out from the default.");
   if (f.cost == null) add("note", "no_cost", "The supplier cost is missing. Add it on the Stock page so the profit is right.");

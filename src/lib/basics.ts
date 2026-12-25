@@ -48,6 +48,8 @@ export type Basics = {
   features?: string;
   care?: string;
   origin?: string;
+  /** The country of origin is not known: the one in Product defaults is not used for this product. */
+  no_origin?: boolean;
   handling_days?: string;
 };
 export type Package = { l: string; w: string; h: string; unit: string; weight: string; weight_unit: string };
@@ -64,6 +66,7 @@ export function readBasics(f: FormData): Basics {
     const v = str(f, `b_${k}`);
     if (v) b[k] = v;
   }
+  if (!b.origin && str(f, "b_no_origin")) b.no_origin = true;
   const [l, w, h] = ["l", "w", "h"].map((x) => str(f, `b_size_${x}`));
   const size = { l, w, h, unit: str(f, "b_size_unit") || "cm" };
   // A picked parcel type is the packet's largest size, not the product's: it is kept for shipping (readPackage) only,
