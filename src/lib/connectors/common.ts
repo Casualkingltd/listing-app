@@ -68,6 +68,11 @@ export function saveCreds(accountId: number, creds: Creds, connected = true) {
   db().prepare(`UPDATE accounts SET credentials = ?, connected = ?, sync_error = NULL WHERE id = ?`).run(encrypt(creds), connected ? 1 : 0, accountId);
 }
 
+/** Keeps the marketplace username with the sign-in, without touching anything else about the account. */
+export function setLogin(accountId: number, login: string) {
+  db().prepare(`UPDATE accounts SET credentials = ? WHERE id = ?`).run(encrypt({ ...readCreds(accountId), login }), accountId);
+}
+
 export function log(accountId: number | null, kind: string, message: string, ok = true) {
   db().prepare(`INSERT INTO sync_log (account_id, kind, message, ok) VALUES (?, ?, ?, ?)`).run(accountId, kind, message.slice(0, 1000), ok ? 1 : 0);
   if (!ok && accountId) db().prepare(`UPDATE accounts SET sync_error = ? WHERE id = ?`).run(message.slice(0, 500), accountId);
