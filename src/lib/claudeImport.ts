@@ -448,7 +448,7 @@ async function savePictures(p: Pictures) {
 
 // ---------- Checking ----------
 
-type Shop = ShopListing & { channelKey: string; photoUrls: string[]; colourPhotos: Record<string, string[]> };
+type Shop = ShopListing & { channelKey: string; brand: string | null; photoUrls: string[]; colourPhotos: Record<string, string[]> };
 
 /** Every shop this product would go to and is not on yet, with exactly what would be sent. */
 async function look(productId: number, cost: number | null): Promise<{ shops: Shop[]; version: string; problems: Check[]; live: LiveShop[] }> {
@@ -470,7 +470,7 @@ async function look(productId: number, cost: number | null): Promise<{ shops: Sh
       const i = await previewInput(productId, a.id);
       const prices = (i.variants ?? []).map((x) => x.price);
       shops.push({
-        accountId: a.id, shop: shopName(a), channel: a.channel, channelKey: key, title: String(i.listing.title ?? ""), titleMax: titleMax(key),
+        accountId: a.id, shop: shopName(a), channel: a.channel, channelKey: key, title: String(i.listing.title ?? ""), titleMax: titleMax(key), brand: brandOf(i),
         price: i.price, prices, photos: i.imageUrls.length, photoUrls: i.imageUrls, variants: i.variants?.length ?? 0,
         text: flatText([i.listing, i.extra.Brand, i.extra.Manufacturer]), written: flatText(listings[key]?.parsed), profit: profitAt(a.id, [i.price, ...prices]),
         colourPhotos: Object.fromEntries((i.variants ?? []).filter((x) => colourOf(x.options)).map((x) => [colourOf(x.options), x.imageUrls ?? []])),
@@ -598,6 +598,20 @@ function need(id: number): Row {
   return row;
 }
 
+/** The brand buyers see on a listing: its Brand detail (item specifics), else the one the shop's settings give. */
+function brandOf(i: Awaited<ReturnType<typeof previewInput>>): string | null {
+  const details = [i.listing.item_specifics, i.listing.attributes].flatMap((x) => (Array.isArray(x) ? (x as { name?: string; value?: string }[]) : []));
+  const written = details.find((x) => x.name?.toLowerCase() === "brand")?.value;
+  return String(i.extra.Brand || written || "").trim() || null;
+}
+
+async function brandsNow(productId: number): Promise<Record<string, string | null>> {
+  const targets = getTargets(productId);
+  const out: Record<string, string | null> = {};
+  for (const a of claudeShops().filter((x) => targets[x.id])) out[shopName(a)] = await previewInput(productId, a.id).then(brandOf, () => null);
+  return out;
+}
+
 /** Everything about one product, checked again now. */
 export async function describe(id: number) {
   const row = need(id);
@@ -608,8 +622,10 @@ export async function describe(id: number) {
   return {
     ...summary(rowOf(id)!),
     version, checks,
+    // The brand each shop sends now, also where the product is live already.
+    brands: await brandsNow(row.product_id),
     choices: kids.length, sizes_and_colours: kids.map((k) => `${Object.values(k.options).join(" / ")} (${k.sku}), stock ${listedQty(k)}`),
-    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photoUrls, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
+    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, brand: x.brand, price: x.price, photos: x.photoUrls, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
   };
 }
 
@@ -634,10 +650,10 @@ export function discard(id: number, who: ClaudeCaller) {
 // ---------- Publishing ----------
 
 /**
- * Sends one checked product to every shop it is not on yet. `version` is the one that was looked at, and
- * `accepted` names the "ask" checks the seller said yes to. Anything else and nothing is sent.
+ * Sends one checked product to the shops named, and to no others: the rest keep their listing here for later.
+ * `version` is the one that was looked at, and `accepted` names the "ask" checks the seller said yes to.
+ * Anything else and nothing is sent.
  */
-/** Publishes to the shops named, and to no others. The rest keep their listing here for later. */
 export async function publish(id: number, version: string, names: string[], accepted: string[], who: ClaudeCaller) {
   if (!who.publish) throw new ImportError("This key can add drafts only. An admin can turn publishing on in Settings → Claude.", 403);
   const row = need(id);
