@@ -56,6 +56,8 @@ type Meta = {
   weightKnown: boolean;
   /** Facts the folder did not give, filled in from Settings → Product defaults. */
   fromDefaults?: string[];
+  /** Neither the folder nor the seller gave a country of origin. */
+  noOrigin?: boolean;
 };
 type Row = { id: number; ref: string; product_id: number | null; state: "working" | "ready" | "failed"; step: string; error: string | null; meta: string; photo_hash: string | null; checks: string | null; version: string | null; created_at: string };
 
@@ -265,7 +267,7 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   jobs.active.add(id);
   // One product at a time: each has several long AI calls and pictures to make.
   jobs.turn = jobs.turn.then(() =>
-    write(id, meta, pictures, { cost, price, weight, parcel, stock }, who.user.id)
+    write(id, meta, pictures, { cost, price, weight, parcel, stock, origin: text(f, "origin").slice(0, 60) }, who.user.id)
       .catch((e) => {
         console.error(`[claude] ${ref}:`, e);
         set(id, { state: "failed", step: "", error: e instanceof Error ? e.message : String(e) });
@@ -319,11 +321,13 @@ async function shopPrices(shops: Account[], given: number | null, product: strin
   return { base, own };
 }
 
-async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null }, userId: number) {
+async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null; origin: string }, userId: number) {
   set(id, { step: "Reading the product" });
   const forAi = async (p: Photo, px: number) => ({ type: "image/jpeg", data: (await sharp(p.data).rotate().resize(px, px, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64") });
+  // A country of origin is only ever stated when the seller or the folder gives it: the one in Product defaults may be wrong for this supplier.
   const notes = [
     meta.notes,
+    v.origin ? `Country of origin: ${v.origin}` : "",
     ...meta.mustMention.map((m) => `Every listing's description must tell the buyer this, using these exact words: ${m}`),
     ...meta.hidden.map((h) => `${SUPPLIER_BRAND_LABEL}: ${h}`),
   ].filter(Boolean).join("\n");
@@ -335,6 +339,7 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
     prompts: listCategories().map((p) => ({ id: p.id, name: p.name })),
     ownBrands: ownBrandNames(),
   });
+  const origin = v.origin || read.form.origin;
   const categoryId = read.s.category_id || null;
   const shops = claudeShops(categoryId);
 
@@ -361,7 +366,7 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   put("supplier_sku", meta.model);
   // The supplier's number goes in the SKU after the shop code (SW-HV325). Without one the AI picks the words.
   put(meta.model ? "sku" : "ai_sku", meta.model || read.variations.product_words);
-  put("notes", notes);
+  put("notes", origin ? notes : `${notes}\nThe country of origin is not known. Do not say where it is made in any listing, and leave out every country of origin or manufacture detail.`.trim());
   put("ref_text", meta.details);
   put("b_cost", v.cost);
   put("b_price", prices.base);
@@ -370,13 +375,13 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   put("b_material", read.form.material ?? d.material);
   put("b_target", read.s.target || d.target);
   put("b_care", read.form.care ?? d.care);
-  put("b_origin", read.form.origin ?? d.origin);
+  put(origin ? "b_origin" : "b_no_origin", origin || "1");
   put("b_handling_days", d.handling_days);
   put("b_features", read.form.features.join("\n"));
   // The buyer is told these as facts, so the seller is asked when they come from the settings and not from this product's folder.
-  const fromDefaults = ([["country of origin", read.form.origin, d.origin], ["care", read.form.care, d.care], ["material", read.form.material, d.material]] as const)
+  const fromDefaults = ([["care", read.form.care, d.care], ["material", read.form.material, d.material]] as const)
     .filter(([, given, usual]) => !given && usual).map(([what, , usual]) => `${what} "${usual}"`);
-  db().prepare(`UPDATE claude_imports SET meta = ? WHERE id = ?`).run(JSON.stringify({ ...meta, fromDefaults }), id);
+  db().prepare(`UPDATE claude_imports SET meta = ? WHERE id = ?`).run(JSON.stringify({ ...meta, fromDefaults, noOrigin: !origin }), id);
   put("pkg_weight", v.weight ?? d.weight.value);
   put("pkg_weight_unit", v.weight != null ? "g" : d.weight.unit);
   if (size) for (const [k, x] of Object.entries(size)) put(`pkg_${k}`, x);
