@@ -55,14 +55,31 @@ export async function ebayFinishAuth(accountId: number, code: string) {
       body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: ebayKeys().runame }).toString(),
     },
   );
+  const { checkNewLogin, moveListingsToOwner, shopSharingListings, shopWithLogin } = await import("../ebayStores");
+  const { before, now } = await checkNewLogin(accountId, t.access_token);
+  // The shop whose eBay account this one was signed in to until now (after Disconnect, its listings still tell).
+  const owner = !now || before === now ? null : before ? await shopWithLogin(before, accountId) : shopSharingListings(accountId);
   saveCreds(accountId, {
+    ...(now ? { login: now } : {}),
     access_token: t.access_token,
     access_expires: Date.now() + (t.expires_in - 120) * 1000,
     refresh_token: t.refresh_token,
     refresh_expires: Date.now() + t.refresh_token_expires_in * 1000,
     scopes: SCOPES.join(" "),
   });
+  return owner ? moveListingsToOwner(accountId, owner) : null;
 }
+
+/** The eBay username behind an access token (Trading API GetUser, which takes the same sign-in). */
+export async function ebayLoginOfToken(accessToken: string): Promise<string | null> {
+  const xml = await api<unknown>(`${API}/ws/api.dll`, {
+    method: "POST",
+    headers: { "content-type": "text/xml", "x-ebay-api-call-name": "GetUser", "x-ebay-api-siteid": "3", "x-ebay-api-compatibility-level": "1193", "x-ebay-api-iaf-token": accessToken },
+    body: `<?xml version="1.0" encoding="utf-8"?><GetUserRequest xmlns="urn:ebay:apis:eBLBaseComponents"/>`,
+  });
+  return (typeof xml === "string" && xml.match(/<UserID>([^<]+)<\/UserID>/)?.[1].trim()) || null;
+}
+export const ebayLoginOf = async (accountId: number) => ebayLoginOfToken(await token(accountId));
 
 async function token(accountId: number): Promise<string> {
   const c = readCreds(accountId);
