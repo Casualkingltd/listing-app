@@ -1,0 +1,499 @@
+import crypto from "node:crypto";
+import sharp from "sharp";
+import { getAccountSettings, applyPrice, priceGap } from "./accountSettings";
+import { addAudit } from "./audit";
+import { skipBacklog, suitsAccount } from "./backlog";
+import { categoryPath, listProductCategories } from "./categories";
+import { listingKeyFor, marketplaceLabel } from "./channels";
+import type { ClaudeCaller } from "./claudeKey";
+import { checkValues, isConnectable, previewInput, startPublishTo } from "./connectors";
+import { ebayMarketPrices } from "./connectors/ebay";
+import { db, type Account } from "./db";
+import { imagePath } from "./images";
+import { ownBrandNames } from "./listingDefaults";
+import { checkListing, flatText, hasWord, type Check, type Options, type ShopListing } from "./listingChecks";
+import { makeProduct } from "./makeProduct";
+import { missingBarcodes } from "./onbuyBarcodes";
+import { researchPrices } from "./priceResearch";
+import { calcProfit, feesFor, productProfit } from "./profit";
+import { withGap } from "./profitCalc";
+import { categoryTexts, getPrompt, listCategories, listingChannels, type PromptChoice } from "./prompts";
+import { getListings, getProduct, getTargets, listSuppliers } from "./products";
+import { readEverything } from "./readAll";
+import { getSettings, productDefaults } from "./settings";
+import { approveSkus } from "./skus";
+import { SUPPLIER_BRAND_LABEL } from "./supplierBrand";
+import { titleMax } from "./titleVariants";
+import { listVariants } from "./variants";
+
+// Products Claude adds from folders, through /api/claude. Adding makes a draft and checks it; nothing is sent to a shop
+// until a separate publish request, which checks everything again and refuses if anything changed since it was looked at.
+
+/** A problem with the request itself, told to Claude as it is. */
+export class ImportError extends Error {
+  constructor(message: string, public status = 400, public more: Record<string, unknown> = {}) {
+    super(message);
+  }
+}
+
+type Meta = {
+  supplierId: number;
+  model: string;
+  details: string;
+  notes: string;
+  hidden: string[];
+  mustMention: string[];
+  hold: string | null;
+  folderNote: string | null;
+  options: Options;
+  photosSent: number;
+  smallestPhoto: number;
+  weightKnown: boolean;
+};
+type Row = { id: number; ref: string; product_id: number | null; state: "working" | "ready" | "failed"; step: string; error: string | null; meta: string; photo_hash: string | null; checks: string | null; version: string | null; created_at: string };
+
+const MAX_WAITING = 5;
+const MAX_PHOTOS = 12;
+// Shared by every copy of this module Next.js makes.
+const g = globalThis as unknown as { __claudeJobs?: { active: Set<number>; turn: Promise<unknown>; publishing: Set<number> } };
+const jobs = (g.__claudeJobs ??= { active: new Set(), turn: Promise.resolve(), publishing: new Set() });
+
+const rowOf = (id: number) => db().prepare(`SELECT * FROM claude_imports WHERE id = ?`).get(id) as Row | undefined;
+const set = (id: number, v: Partial<Record<"state" | "step" | "error" | "checks" | "version", string | null>> & { product_id?: number }) => {
+  const keys = Object.keys(v) as (keyof typeof v)[];
+  db().prepare(`UPDATE claude_imports SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ?`).run(...keys.map((k) => v[k] ?? null), id);
+};
+const shopName = (a: Pick<Account, "channel" | "name">) => `${marketplaceLabel(a.channel)}: ${a.name}`;
+
+/** The shops Claude lists on: every connected one, never Etsy (own designs only). */
+export function claudeShops(categoryId?: number | null): Account[] {
+  return (db().prepare(`SELECT * FROM accounts WHERE active = 1 AND connected = 1 ORDER BY channel, id`).all() as Account[])
+    .filter((a) => isConnectable(a.channel) && a.channel !== "etsy" && (categoryId === undefined || suitsAccount(a.id, categoryId)));
+}
+
+// ---------- Adding ----------
+
+const text = (f: FormData, k: string) => {
+  const v = f.get(k);
+  return typeof v === "string" ? v.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trim() : "";
+};
+const list = (f: FormData, k: string) => text(f, k).split(/[\n;]/).map((x) => x.trim()).filter(Boolean);
+function money(f: FormData, k: string): number | null {
+  const v = text(f, k).replace(/[£,\s]/g, "");
+  if (!v) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0 || n > 10000) throw new ImportError(`${k} "${text(f, k)}" is not a price.`);
+  return Math.round(n * 100) / 100;
+}
+
+function readOptions(raw: string): Options {
+  if (!raw) return [];
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new ImportError('options must be JSON, e.g. [{"name":"Size","values":["S","M"]}].');
+  }
+  if (!Array.isArray(v)) throw new ImportError("options must be a list.");
+  const out = v.map((o: { name?: unknown; values?: unknown }) => {
+    const name = String(o?.name ?? "").trim();
+    const values = Array.isArray(o?.values) ? o.values.map((x) => String(x).trim()) : [];
+    if (!name || !values.length || values.some((x) => !x)) throw new ImportError("Every option needs a name and at least one value, with none left empty.");
+    if (new Set(values.map((x) => x.toLowerCase())).size !== values.length) throw new ImportError(`${name} has the same value twice.`);
+    const range = values.find((x) => /^\w+\s*(-|–|to)\s*\w+$/i.test(x) && /size|waist|leg/i.test(name));
+    if (range) throw new ImportError(`"${range}" is a range. Send every size on its own.`);
+    return { name, values };
+  });
+  if (new Set(out.map((o) => o.name.toLowerCase())).size !== out.length) throw new ImportError("The same option is there twice.");
+  const n = out.reduce((a, o) => a * o.values.length, 1);
+  if (n > 100) throw new ImportError(`That makes ${n} size and colour choices. The most is 100.`);
+  return out;
+}
+
+type Photo = { name: string; type: string; data: Buffer };
+async function readPhotos(f: FormData, k: string): Promise<{ photos: Photo[]; smallest: number }> {
+  const all = f.getAll(k).filter((x): x is File => typeof x !== "string");
+  if (all.length > MAX_PHOTOS) throw new ImportError(`At most ${MAX_PHOTOS} photos.`);
+  let smallest = Infinity;
+  const photos: Photo[] = [];
+  for (const file of all) {
+    const data = Buffer.from(await file.arrayBuffer());
+    try {
+      const m = await sharp(data).metadata();
+      smallest = Math.min(smallest, Math.max(m.width ?? 0, m.height ?? 0));
+      // Reads the whole picture, so one that was cut off on the way is refused here.
+      await sharp(data, { failOn: "truncated" }).resize(8, 8).raw().toBuffer();
+    } catch {
+      throw new ImportError(`"${file.name}" could not be read as a picture. It may be damaged or cut off.`);
+    }
+    photos.push({ name: file.name, type: file.type || "image/jpeg", data });
+  }
+  return { photos, smallest: Number.isFinite(smallest) ? smallest : 0 };
+}
+
+export async function addProduct(f: FormData, who: ClaudeCaller) {
+  const ref = text(f, "ref").replace(/\s+/g, " ");
+  if (!ref || ref.length > 120) throw new ImportError('ref is needed: the supplier and folder, e.g. "Kapton/1".');
+  const model = text(f, "model");
+  if (!model) throw new ImportError("model is needed: the supplier's model number.");
+  const details = text(f, "details");
+  if (details.length < 20) throw new ImportError("details is needed: the text of description.txt.");
+  if (details.length > 20000) throw new ImportError("details is too long.");
+  const supplierText = text(f, "supplier");
+  const suppliers = listSuppliers();
+  const supplier = suppliers.find((s) => s.name.trim().toLowerCase() === supplierText.toLowerCase());
+  if (!supplier) throw new ImportError(`There is no supplier called "${supplierText}" in ListFlow. Add it on Suppliers first, or use one of the names in suppliers.`, 400, { suppliers: suppliers.map((s) => s.name) });
+  // Asked for every time, so a supplier's brand is never left out by accident.
+  if (!text(f, "hide")) throw new ImportError('hide is needed: the brand names to keep out of the listings, one to a line, or "none".');
+  const hidden = list(f, "hide").filter((x) => x.toLowerCase() !== "none");
+  const shown = hidden.find((h) => hasWord(details, h));
+  if (shown) throw new ImportError(`The details mention "${shown}", which must stay out of listings. Take it out of details first.`);
+  const own = ownBrandNames();
+  const mine = hidden.find((h) => own.some((o) => o.toLowerCase() === h.toLowerCase()));
+  if (mine) throw new ImportError(`"${mine}" is one of the seller's own brands, so it cannot be hidden.`);
+  const options = readOptions(text(f, "options"));
+  const cost = money(f, "cost");
+  const price = money(f, "price");
+  const weight = text(f, "weight_g") ? Number(text(f, "weight_g")) : null;
+  if (weight != null && !(Number.isInteger(weight) && weight > 0 && weight <= 30000)) throw new ImportError("weight_g must be whole grams.");
+  const { photos, smallest } = await readPhotos(f, "photo");
+  if (!photos.length) throw new ImportError("photo is needed: the product picture.");
+  const { photos: refs } = await readPhotos(f, "reference");
+  const hash = crypto.createHash("sha256").update(photos[0].data).digest("hex");
+  const defaults = productDefaults();
+
+  const meta: Meta = {
+    supplierId: supplier.id, model, details, notes: text(f, "notes"), hidden, mustMention: list(f, "must_mention"),
+    hold: text(f, "hold") || null, folderNote: text(f, "folder_note") || null, options,
+    photosSent: photos.length, smallestPhoto: smallest, weightKnown: weight != null || !!defaults.weight.value,
+  };
+
+  // Looked up and saved in one step, so the same folder sent twice at once is still added once.
+  const id = db().transaction(() => {
+    const again = db().prepare(`SELECT * FROM claude_imports WHERE ref = ?`).get(ref) as Row | undefined;
+    if (again) throw new ImportError(`${ref} was added before.`, 409, { product: summary(again) });
+    const twin = db().prepare(`SELECT id, sku, title FROM products WHERE parent_id IS NULL AND supplier_id = ? AND trim(supplier_sku) = ? COLLATE NOCASE`).get(supplier.id, model) as { id: number; sku: string; title: string | null } | undefined;
+    if (twin) throw new ImportError(`${supplier.name} ${model} is already in ListFlow as ${twin.sku}.`, 409, { listflow_product: twin.id });
+    // Ones still being added have no product yet.
+    const coming = (db().prepare(`SELECT ref, meta FROM claude_imports WHERE product_id IS NULL`).all() as { ref: string; meta: string }[]).find((r) => {
+      const m = JSON.parse(r.meta) as Meta;
+      return m.supplierId === supplier.id && m.model.toLowerCase() === model.toLowerCase();
+    });
+    if (coming) throw new ImportError(`${supplier.name} ${model} is already being added as ${coming.ref}.`, 409);
+    const samePhoto = db().prepare(`SELECT ref FROM claude_imports WHERE photo_hash = ?`).get(hash) as { ref: string } | undefined;
+    if (samePhoto) meta.folderNote = [meta.folderNote, `Its photo is the same as ${samePhoto.ref}'s.`].filter(Boolean).join(" ");
+    if (jobs.active.size >= MAX_WAITING) throw new ImportError("Five products are being written already. Wait for one to finish.", 429);
+    return Number(db().prepare(`INSERT INTO claude_imports (ref, step, meta, photo_hash, user_id) VALUES (?, 'Waiting', ?, ?, ?)`).run(ref, JSON.stringify(meta), hash, who.user.id).lastInsertRowid);
+  })();
+  addAudit("claude_added", who.user, ref, "", { page: "/api/claude" });
+  jobs.active.add(id);
+  // One product at a time: each has several long AI calls and pictures to make.
+  jobs.turn = jobs.turn.then(() =>
+    write(id, meta, photos, refs, { cost, price, weight }, who.user.id)
+      .catch((e) => {
+        console.error(`[claude] ${ref}:`, e);
+        set(id, { state: "failed", step: "", error: e instanceof Error ? e.message : String(e) });
+      })
+      .finally(() => jobs.active.delete(id)),
+  );
+  return summary(rowOf(id)!);
+}
+
+/** The price each shop starts at: one looked up for each marketplace (or the one given), with the shops of one marketplace 5p apart. */
+async function shopPrices(shops: Account[], given: number | null, product: string, words: string, target: string, cost: number | null): Promise<{ base: number | null; own: Record<number, number> }> {
+  const own: Record<number, number> = {};
+  let base = given;
+  const start = new Map<number, number>();
+  if (given != null) for (const a of shops) start.set(a.id, applyPrice(given, getAccountSettings(a.id))!);
+  else if (shops.length) {
+    const channels = [...new Set(shops.map((a) => a.channel))];
+    const ebayAcc = shops.find((a) => a.channel === "ebay");
+    const ebay = ebayAcc ? await ebayMarketPrices(ebayAcc.id, words || product).catch(() => null) : null;
+    const found = await researchPrices({
+      product, target, cost, ebay,
+      channels: channels.map((c) => {
+        const f = feesFor(shops.find((a) => a.channel === c)!);
+        return { key: c, label: marketplaceLabel(c), marketplace: marketplaceLabel(c), feePct: Math.round(((Number(f.fee_pct) || 0) + (Number(f.payment_pct) || 0) + (Number(f.ads_pct) || 0)) * 10) / 10 };
+      }),
+    });
+    base = found.ebay?.price ?? Object.values(found)[0]?.price ?? null;
+    for (const a of shops) {
+      const p = found[a.channel]?.price ?? base;
+      if (p != null) start.set(a.id, withGap(p, priceGap(getAccountSettings(a.id))));
+    }
+  }
+  for (const a of shops) {
+    let p = start.get(a.id);
+    if (p == null) continue;
+    const before = shops.filter((b) => b.channel === a.channel && b.id < a.id).map((b) => own[b.id] ?? start.get(b.id));
+    while (before.includes(p) && p > 0.1) p = Math.round((p - 0.05) * 100) / 100;
+    // A given price that needs no change follows the shop's own markup from then on.
+    if (given == null || p !== start.get(a.id)) own[a.id] = p;
+  }
+  return { base, own };
+}
+
+async function write(id: number, meta: Meta, photos: Photo[], refs: Photo[], v: { cost: number | null; price: number | null; weight: number | null }, userId: number) {
+  set(id, { step: "Reading the product" });
+  const forAi = async (p: Photo, px: number) => ({ type: "image/jpeg", data: (await sharp(p.data).rotate().resize(px, px, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64") });
+  const notes = [
+    meta.notes,
+    ...meta.mustMention.map((m) => `Every listing's description must tell the buyer this, using these exact words: ${m}`),
+    ...meta.hidden.map((h) => `${SUPPLIER_BRAND_LABEL}: ${h}`),
+  ].filter(Boolean).join("\n");
+  const read = await readEverything({
+    photos: await Promise.all(photos.slice(0, 4).map((p) => forAi(p, 1200))),
+    shots: await Promise.all(refs.slice(0, 8).map((p) => forAi(p, 1568))),
+    pageText: null, url: "", typed: notes, pasted: meta.details,
+    categories: listProductCategories().map((c) => ({ id: c.id, path: c.path })),
+    prompts: listCategories().map((p) => ({ id: p.id, name: p.name })),
+    ownBrands: ownBrandNames(),
+  });
+  const categoryId = read.s.category_id || null;
+  const shops = claudeShops(categoryId);
+
+  set(id, { step: "Looking up prices" });
+  // A failed look-up leaves the price empty, which the checks stop.
+  const prices = await shopPrices(shops, v.price, read.s.product_name, read.s.search_words, read.s.target, v.cost).catch((e) => {
+    console.error("[claude] prices:", e);
+    return { base: v.price, own: {} as Record<number, number> };
+  });
+
+  set(id, { step: "Writing the listings" });
+  const d = productDefaults();
+  const f = new FormData();
+  const put = (k: string, x: string | number | null | undefined) => {
+    if (x != null && String(x).trim()) f.append(k, String(x));
+  };
+  put("supplier_id", meta.supplierId);
+  put("supplier_sku", meta.model);
+  put("ai_sku", read.variations.product_words);
+  put("notes", notes);
+  put("ref_text", meta.details);
+  put("b_cost", v.cost);
+  put("b_price", prices.base);
+  put("photo_mode", d.photo_mode);
+  put("b_condition", read.form.condition ?? d.condition);
+  put("b_material", read.form.material ?? d.material);
+  put("b_target", read.s.target || d.target);
+  put("b_care", read.form.care ?? d.care);
+  put("b_origin", read.form.origin ?? d.origin);
+  put("b_handling_days", d.handling_days);
+  put("b_features", read.form.features.join("\n"));
+  put("pkg_weight", v.weight ?? d.weight.value);
+  put("pkg_weight_unit", v.weight != null ? "g" : d.weight.unit);
+  if (d.size.l && d.size.w && d.size.h) for (const [k, x] of Object.entries(d.size)) put(`pkg_${k}`, x);
+  for (const a of shops) f.append("account_ids", String(a.id));
+  put("target_prices", JSON.stringify(Object.fromEntries(Object.entries(prices.own).map(([k, price]) => [k, { price }]))));
+  const file = (p: Photo) => new File([new Uint8Array(p.data)], p.name, { type: p.type });
+  for (const p of photos) f.append("photos", file(p));
+  for (const p of refs) f.append("ref_shots", file(p));
+  if (meta.options.length) {
+    let rows: Record<string, string>[] = [{}];
+    for (const o of meta.options) rows = rows.flatMap((r) => o.values.map((x) => ({ ...r, [o.name]: x })));
+    put("var_rows", JSON.stringify(rows.map((options) => ({ options, supplier_sku: "", sku: "", price: "", qty: "" }))));
+  }
+  const prompt = getPrompt(read.s.prompt_id || null) ?? listCategories()[0] ?? null;
+  const texts = categoryTexts(prompt?.id);
+  const choice: PromptChoice | null = prompt
+    ? { category: { id: prompt.id, text: prompt.body }, channels: Object.fromEntries(listingChannels().filter((c) => texts[c.key]?.trim()).map((c) => [c.key, { id: null, text: texts[c.key] }])) }
+    : null;
+  const made = await makeProduct(f, { id: userId }, { categoryId, choice, made: (productId) => set(id, { product_id: productId }) });
+  if ("error" in made) throw new Error(made.error);
+  // Etsy is for the seller's own designs, so an Etsy shop that fills itself leaves these alone too.
+  for (const e of db().prepare(`SELECT id FROM accounts WHERE channel = 'etsy'`).all() as { id: number }[]) skipBacklog(e.id, [made.id]);
+  const p = getProduct(made.id)!;
+  if (p.status !== "ready") throw new Error(p.ai_error || "The listings were not written.");
+
+  set(id, { step: "Checking" });
+  await check(rowOf(id)!, true);
+  set(id, { state: "ready", step: "" });
+}
+
+// ---------- Checking ----------
+
+type Shop = ShopListing & { channelKey: string };
+
+/** Every shop this product would go to and is not on yet, with exactly what would be sent. */
+async function look(productId: number): Promise<{ shops: Shop[]; version: string; problems: Check[] }> {
+  const p = getProduct(productId)!;
+  const targets = getTargets(productId);
+  const listings = getListings(productId);
+  const profits = productProfit(p as Parameters<typeof productProfit>[0]);
+  const shops: Shop[] = [];
+  const problems: Check[] = [];
+  const sent: unknown[] = [];
+  for (const a of claudeShops().filter((x) => targets[x.id] && targets[x.id].status !== "listed")) {
+    const key = listingKeyFor(a.channel);
+    try {
+      const i = await previewInput(productId, a.id);
+      const prices = (i.variants ?? []).map((x) => x.price);
+      const calc = profits.find((x) => x.account.id === a.id);
+      const low = Math.min(...[i.price, ...prices].filter((x): x is number => x != null));
+      const line = calc && calc.calc.cost != null && calc.line?.profit != null && calc.price != null && Number.isFinite(low) ? calcAt(calc.calc, low) : null;
+      shops.push({
+        accountId: a.id, shop: shopName(a), channel: a.channel, channelKey: key, title: String(i.listing.title ?? ""), titleMax: titleMax(key),
+        price: i.price, prices, photos: i.imageUrls.length, variants: i.variants?.length ?? 0,
+        text: flatText([i.listing, i.extra.Brand, i.extra.Manufacturer]), written: flatText(listings[key]?.parsed), profit: line,
+      });
+      // Stock moves by itself and is not something the seller looks over, so it is left out of the version.
+      sent.push([a.id, i.listing, i.price, i.extra, i.imageUrls, (i.variants ?? []).map(({ quantity: _q, ...x }) => x)]);
+    } catch (e) {
+      problems.push({ code: "not_ready", level: "stop", message: `${shopName(a)}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+  return { shops, problems, version: crypto.createHash("sha256").update(JSON.stringify(sent)).digest("hex").slice(0, 16) };
+}
+
+/** Profit at a price, from the same costs the product page uses. */
+function calcAt(calc: ReturnType<typeof productProfit>[number]["calc"], price: number) {
+  return calcProfit({ price, ...calc }).profit;
+}
+
+/** Checks the product again and keeps what was found. `values` also asks eBay and Amazon whether they take its details. */
+async function check(row: Row, values: boolean): Promise<{ checks: Check[]; version: string; shops: Shop[] }> {
+  const meta = JSON.parse(row.meta) as Meta;
+  const p = getProduct(row.product_id!)!;
+  const { shops, version, problems } = await look(p.id);
+  const kids = listVariants(p.id);
+  const live = Object.values(getTargets(p.id)).some((t) => t.status === "listed");
+  const costs = kids.length ? kids.map((k) => k.cost_price ?? p.cost_price) : [p.cost_price];
+  const checks = [
+    ...problems,
+    ...checkListing(
+      {
+        ...meta,
+        // Pictures ListFlow made itself for one channel (colour grid, banner) are not the ones that were sent.
+        photosKept: await photosThere(p.images.filter((n) => !ownPicture(p.channel_only, n))),
+        cost: costs.some((c) => c == null) ? null : Math.max(...(costs as number[])),
+        category: categoryPath(p.category_id) || null,
+        needsChecking: p.master?.needs_checking ?? [],
+        sameTitleAllowed: getSettings().vary_titles === "0",
+      },
+      shops,
+    ).filter((c) => !((problems.length || live) && c.code === "no_shops")),
+  ];
+  if (p.status !== "ready") checks.push({ code: "not_written", level: "stop", message: p.ai_error || "The listings are not written yet." });
+  else if (p.ai_error) checks.push({ code: "writing_note", level: "ask", message: p.ai_error });
+  if (shops.some((s) => s.channel === "onbuy") && missingBarcodes(p.id).length) checks.push({ code: "onbuy_waits", level: "note", message: "OnBuy waits until barcodes are added, then lists it by itself." });
+  // Asking the marketplaces takes a while, so it is done once and its answers kept with the version they are for.
+  const before = row.checks ? (JSON.parse(row.checks) as Check[]).filter((c) => c.code === "value_refused") : [];
+  if (values)
+    for (const a of await checkValues(p.id)) {
+      if (a.error) checks.push({ code: "value_refused", level: "ask", message: `${a.account} could not be asked about the details: ${a.error}` });
+      for (const r of a.rows.filter((x) => x.mustMatch && x.sentAs == null)) checks.push({ code: "value_refused", level: "ask", message: `${a.account} does not take ${r.field} "${r.value}".` });
+    }
+  else checks.push(...before);
+  set(row.id, { checks: JSON.stringify(checks), version });
+  return { checks, version, shops };
+}
+
+const ownPicture = (only: string | null, name: string) => !!only && name in (JSON.parse(only) as Record<string, string>);
+
+/** How many of the product's photos are really on disk. */
+async function photosThere(names: string[]) {
+  const ok = await Promise.all(names.map((n) => sharp(imagePath(n)).metadata().then(() => true, () => false)));
+  return ok.filter(Boolean).length;
+}
+
+// ---------- What Claude sees ----------
+
+function shopStates(productId: number) {
+  const t = getTargets(productId);
+  return claudeShops().filter((a) => t[a.id]).map((a) => {
+    const x = t[a.id];
+    const state = x.publishing ? "publishing" : x.status === "listed" ? "live" : x.status === "error" || x.error ? "failed" : x.queued ? "waiting" : "draft";
+    return { shop: shopName(a), state, error: x.error, listing: x.external_id };
+  });
+}
+
+/** A short line for a list. */
+export function summary(row: Row) {
+  // ListFlow restarted while it was being written: say so instead of waiting for ever.
+  if (row.state === "working" && !jobs.active.has(row.id)) {
+    set(row.id, { state: "failed", step: "", error: "ListFlow restarted while this was being written. Remove it and add it again." });
+    row = rowOf(row.id)!;
+  }
+  const p = row.product_id ? getProduct(row.product_id) : null;
+  const checks = row.checks ? (JSON.parse(row.checks) as Check[]) : [];
+  return {
+    id: row.id, ref: row.ref, state: row.state, step: row.step || undefined, error: row.error ?? undefined,
+    title: p?.master?.product_name ?? p?.title ?? undefined, sku: p?.sku, listflow_page: p ? `/products/${p.id}` : undefined,
+    stops: checks.filter((c) => c.level === "stop").length, asks: checks.filter((c) => c.level === "ask").length,
+    shops: p ? shopStates(p.id) : [],
+  };
+}
+
+export const listImports = () => (db().prepare(`SELECT * FROM claude_imports ORDER BY id`).all() as Row[]).map(summary);
+
+function need(id: number): Row {
+  const row = Number.isInteger(id) ? rowOf(id) : undefined;
+  if (!row) throw new ImportError("There is no such product.", 404);
+  return row;
+}
+
+/** Everything about one product, checked again now. */
+export async function describe(id: number) {
+  const row = need(id);
+  const s = summary(row);
+  if (s.state !== "ready" || !row.product_id) return s;
+  const { checks, version, shops } = await check(row, false);
+  const kids = listVariants(row.product_id);
+  return {
+    ...summary(rowOf(id)!),
+    version, checks,
+    choices: kids.length, sizes_and_colours: kids.map((k) => `${Object.values(k.options).join(" / ")} (${k.sku})`),
+    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
+  };
+}
+
+/** Removes a draft that never reached a shop, so its folder can be corrected and added again. */
+export function discard(id: number, who: ClaudeCaller) {
+  const row = need(id);
+  if (jobs.active.has(id)) throw new ImportError("It is still being written. Wait for it to finish.", 409);
+  if (jobs.publishing.has(id)) throw new ImportError("It is being published.", 409);
+  if (row.product_id) {
+    const used = db().prepare(`SELECT 1 FROM listing_targets WHERE product_id = ? AND (status IN ('listed','error') OR external_id IS NOT NULL OR publishing_at IS NOT NULL OR queued = 1)`).get(row.product_id);
+    const sold = db().prepare(`SELECT 1 FROM order_items WHERE product_id = ? OR product_id IN (SELECT id FROM products WHERE parent_id = ?)`).get(row.product_id, row.product_id);
+    if (used || sold) throw new ImportError("It has been sent to a shop, so it can only be removed in ListFlow.", 409);
+  }
+  db().transaction(() => {
+    db().prepare(`DELETE FROM claude_imports WHERE id = ?`).run(id);
+    if (row.product_id) db().prepare(`DELETE FROM products WHERE id = ?`).run(row.product_id);
+  })();
+  addAudit("claude_discarded", who.user, row.ref, "", { page: "/api/claude" });
+  return { removed: row.ref };
+}
+
+// ---------- Publishing ----------
+
+/**
+ * Sends one checked product to every shop it is not on yet. `version` is the one that was looked at, and
+ * `accepted` names the "ask" checks the seller said yes to. Anything else and nothing is sent.
+ */
+export async function publish(id: number, version: string, accepted: string[], who: ClaudeCaller) {
+  if (!who.publish) throw new ImportError("This key can add drafts only. An admin can turn publishing on in Settings → Claude.", 403);
+  const row = need(id);
+  if (summary(row).state !== "ready" || !row.product_id) throw new ImportError("This product is not ready.", 409, { product: summary(rowOf(id)!) });
+  if (jobs.publishing.has(id)) throw new ImportError("It is being published already.", 409);
+  jobs.publishing.add(id);
+  try {
+    const now = await check(row, false);
+    if (Object.values(getTargets(row.product_id)).some((t) => t.publishing)) throw new ImportError("It is being published already.", 409);
+    if (!now.shops.length && !now.checks.some((c) => c.level === "stop")) throw new ImportError("It is live on every shop already.", 409);
+    const stops = now.checks.filter((c) => c.level === "stop");
+    if (stops.length) throw new ImportError("Not published: these must be put right first.", 409, { checks: stops });
+    if (version !== now.version) throw new ImportError("Not published: the listing changed since it was looked at. Look at it again.", 409, { version_now: now.version });
+    const open = now.checks.filter((c) => c.level === "ask" && !accepted.includes(c.code));
+    if (open.length) throw new ImportError("Not published: the seller has not said yes to these.", 409, { checks: open });
+    const p = getProduct(row.product_id)!;
+    if (p.sku_ok === 0) approveSkus(p.id, p.sku, {});
+    const ok = db().prepare(`UPDATE listings SET status = 'approved', updated_at = datetime('now') WHERE product_id = ? AND channel = ? AND status != 'approved'`);
+    for (const k of new Set(now.shops.map((s) => s.channelKey))) ok.run(p.id, k);
+    const n = startPublishTo(p.id, now.shops.map((s) => s.accountId));
+    addAudit("claude_published", who.user, `${row.ref} (${p.sku})`, "", { page: "/api/claude", request: accepted.length ? `Accepted: ${accepted.join(", ")}` : "", result: now.shops.map((s) => `${s.shop} £${s.price?.toFixed(2)}`).join("; ") });
+    return { publishing_to: n, product: summary(rowOf(id)!) };
+  } finally {
+    jobs.publishing.delete(id);
+  }
+}
