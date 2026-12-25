@@ -99,6 +99,9 @@ export type ShopListing = {
   profit: number | null;
 };
 
+/** A shop the product is live on already, with its profit at the lowest price. */
+export type LiveShop = { shop: string; profit: number | null };
+
 export type CheckFacts = {
   details: string;
   /** The seller's own notes, which can also give a fact. */
@@ -112,6 +115,12 @@ export type CheckFacts = {
   photosKept: number;
   smallestPhoto: number;
   cost: number | null;
+  /** The least the seller wants to make on each one sold, in pounds. */
+  minProfit: number;
+  /** Colours with no main photo of their own, and those whose main photo is not on white. */
+  coloursWithoutPhoto: string[];
+  coloursNotWhite: string[];
+  live: LiveShop[];
   weightKnown: boolean;
   category: string | null;
   needsChecking: string[];
@@ -142,6 +151,7 @@ export function checkListing(f: CheckFacts, shops: ShopListing[]): Check[] {
     const all = [s.price, ...s.prices];
     if (all.some((p) => p == null || !(p > 0))) add("stop", "no_price", `${at}there is no selling price.`);
     if (s.profit != null && s.profit < 0) add("stop", "at_a_loss", `${at}it would sell at a loss of £${Math.abs(s.profit).toFixed(2)}.`);
+    else if (s.profit != null && s.profit < f.minProfit) add("stop", "low_profit", `${at}the profit would be £${s.profit.toFixed(2)}, under your lowest of £${f.minProfit.toFixed(2)}.`);
     if (!s.photos) add("stop", "no_photo", `${at}no photo would be sent.`);
     if (s.variants !== combos) add("stop", "sizes_missing", `${at}${s.variants} size and colour choices would be sent instead of ${combos}.`);
     for (const h of f.hidden) if (hasWord(s.text, h)) add("stop", "brand_shown", `${at}the listing mentions "${h}".`);
@@ -162,8 +172,10 @@ export function checkListing(f: CheckFacts, shops: ShopListing[]): Check[] {
       }),
     );
   }
-  const colours = valuesOf(f.options, /colou?r/i).length;
-  if (colours > 1 && f.photosSent < colours) add("ask", "colour_photos", `There are ${colours} colours but ${f.photosSent} photo${f.photosSent === 1 ? "" : "s"}, so buyers do not see each colour on its own.`);
+  // Already live: the price stays as it was set, so the seller is only told.
+  for (const s of f.live) if (s.profit != null && s.profit < f.minProfit) add("note", "live_low_profit", `${s.shop} is live and ${s.profit < 0 ? `loses £${Math.abs(s.profit).toFixed(2)}` : `makes only £${s.profit.toFixed(2)}`} on each one, under your lowest of £${f.minProfit.toFixed(2)}.`);
+  if (f.coloursWithoutPhoto.length) add("ask", "colour_photos", `No photo of its own for: ${f.coloursWithoutPhoto.join(", ")}.`);
+  if (f.coloursNotWhite.length) add("stop", "colour_not_white", `The main photo is not on a pure white background for: ${f.coloursNotWhite.join(", ")}.`);
   if (!f.category) add("ask", "no_category", "No ListFlow category fits, so each marketplace picks its own.");
   if (!f.weightKnown) add("ask", "no_weight", "There is no weight or parcel size, so postage is worked out from the default.");
   if (f.cost == null) add("note", "no_cost", "The supplier cost is missing. Add it on the Stock page so the profit is right.");

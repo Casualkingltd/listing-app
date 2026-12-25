@@ -95,7 +95,7 @@ export function addLastPhoto(id: number, name: string | null) {
  * `preset` is for products that do not come from the form: the category and AI prompt are given, and the choices
  * the form remembers for next time stay as they are. `made` is told the product's id before the long AI writing starts.
  */
-export async function makeProduct(f: FormData, user: { id: number }, preset?: { categoryId: number | null; choice: PromptChoice | null; made?: (id: number) => void }): Promise<{ error: string } | { id: number }> {
+export async function makeProduct(f: FormData, user: { id: number }, preset?: { categoryId: number | null; choice: PromptChoice | null; /** Photos saved already, in order. */ photos?: string[]; made?: (id: number) => void }): Promise<{ error: string } | { id: number }> {
   // A typed SKU is used as typed (with the shop code in front). Otherwise the AI picks the words
   // after the shop code (SW-Hoodie-BLK) once it has read the product; the seller approves them later.
   // Variations checked on the page (typed, or read by the AI) come with their own main SKU.
@@ -148,7 +148,7 @@ export async function makeProduct(f: FormData, user: { id: number }, preset?: { 
     if (c) madeMap[n] = c;
   }
   const order = String(f.get("photo_order") ?? "").split(",").filter(Boolean);
-  const images: string[] = [];
+  const images: string[] = [...(preset?.photos ?? [])];
   // An empty order means every photo was marked Reference only: none are listed.
   if (order.length || f.has("photo_order")) {
     for (const o of order) {

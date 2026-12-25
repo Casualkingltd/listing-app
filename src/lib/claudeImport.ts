@@ -3,25 +3,29 @@ import sharp from "sharp";
 import { getAccountSettings, applyPrice, priceGap } from "./accountSettings";
 import { addAudit } from "./audit";
 import { skipBacklog, suitsAccount } from "./backlog";
+import { PARCEL_TYPES, toGrams } from "./basics";
+import { COLOUR_PHOTO_MAX, colourOf, parseColourPhotos, skuPhotosByColour, type ColourPhotos } from "./colourPhotos";
 import { categoryPath, listProductCategories } from "./categories";
 import { listingKeyFor, marketplaceLabel } from "./channels";
 import type { ClaudeCaller } from "./claudeKey";
+import { repriceSettings } from "./competitors";
 import { checkValues, isConnectable, previewInput, startPublishTo } from "./connectors";
 import { ebayMarketPrices } from "./connectors/ebay";
 import { db, type Account } from "./db";
-import { imagePath } from "./images";
+import { imagePath, saveImage } from "./images";
 import { ownBrandNames } from "./listingDefaults";
-import { checkListing, flatText, hasWord, type Check, type Options, type ShopListing } from "./listingChecks";
+import { checkListing, flatText, hasWord, type Check, type LiveShop, type Options, type ShopListing } from "./listingChecks";
 import { makeProduct } from "./makeProduct";
 import { missingBarcodes } from "./onbuyBarcodes";
 import { researchPrices } from "./priceResearch";
-import { calcProfit, feesFor, productProfit } from "./profit";
+import { calcProfit, feesFor, priceForProfit, productProfit, skuPriceOn } from "./profit";
 import { withGap } from "./profitCalc";
 import { categoryTexts, getPrompt, listCategories, listingChannels, type PromptChoice } from "./prompts";
 import { getListings, getProduct, getTargets, listSuppliers } from "./products";
 import { readEverything } from "./readAll";
 import { getSettings, productDefaults } from "./settings";
 import { approveSkus } from "./skus";
+import { listedQty } from "./stockControl";
 import { SUPPLIER_BRAND_LABEL } from "./supplierBrand";
 import { titleMax } from "./titleVariants";
 import { listVariants } from "./variants";
@@ -63,6 +67,8 @@ const set = (id: number, v: Partial<Record<"state" | "step" | "error" | "checks"
   const keys = Object.keys(v) as (keyof typeof v)[];
   db().prepare(`UPDATE claude_imports SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ?`).run(...keys.map((k) => v[k] ?? null), id);
 };
+/** The least to make on each one sold: the same number the price check goes down to (£2 unless changed). */
+const minProfit = () => repriceSettings().minProfit;
 const shopName = (a: Pick<Account, "channel" | "name">) => `${marketplaceLabel(a.channel)}: ${a.name}`;
 
 /** The shops Claude lists on: every connected one, never Etsy (own designs only). */
@@ -131,6 +137,58 @@ async function readPhotos(f: FormData, k: string): Promise<{ photos: Photo[]; sm
   return { photos, smallest: Number.isFinite(smallest) ? smallest : 0 };
 }
 
+type Pictures = {
+  /** The main photo first. Without one, the first colour's own photo is used (`mainIsColour`). */
+  main: Photo[];
+  mainIsColour: boolean;
+  colours: Map<string, Photo[]>;
+  infographics: Photo[];
+  /** Pictures with a flag, delivery or shop badges, which only eBay shows. */
+  ebayOnly: Photo[];
+  /** For the AI to read, never listed. */
+  refs: Photo[];
+  count: number;
+  smallest: number;
+};
+
+async function readPictures(f: FormData, options: Options): Promise<Pictures> {
+  const known = options.filter((o) => /colou?r/i.test(o.name)).flatMap((o) => o.values);
+  const colours = new Map<string, Photo[]>();
+  const sizes: number[] = [];
+  const read = async (k: string) => {
+    const r = await readPhotos(f, k);
+    if (r.photos.length) sizes.push(r.smallest);
+    return r.photos;
+  };
+  for (const k of new Set([...f.keys()].filter((x) => x.startsWith("colour_photo")))) {
+    const colour = known.find((c) => c.toLowerCase() === k.slice("colour_photo:".length).trim().toLowerCase());
+    if (!colour) throw new ImportError(`"${k}" does not name one of the colours sent. Use colour_photo: and then the colour.`);
+    const l = await read(k);
+    if (l.length) colours.set(colour, [...(colours.get(colour) ?? []), ...l]);
+  }
+  // In the order of the colours, whichever way they were sent.
+  const ordered = new Map(known.filter((c) => colours.has(c)).map((c) => [c, colours.get(c)!]));
+  const main = await read("photo");
+  const infographics = await read("infographic");
+  const ebayOnly = await read("ebay_only");
+  const first = [...ordered.values()][0]?.[0];
+  if (!main.length && !first) throw new ImportError("photo is needed: the product picture.");
+  // The same picture for two colours would show a buyer the wrong one.
+  const seen = new Map<string, string>();
+  for (const [c, l] of ordered)
+    for (const x of l) {
+      const h = crypto.createHash("sha256").update(x.data).digest("hex");
+      if (seen.has(h) && seen.get(h) !== c) throw new ImportError(`"${x.name}" was sent for both ${seen.get(h)} and ${c}.`);
+      seen.set(h, c);
+    }
+  const refs = (await readPhotos(f, "reference")).photos;
+  return {
+    main: main.length ? main : [first], mainIsColour: !main.length, colours: ordered, infographics, ebayOnly, refs,
+    count: main.length + infographics.length + ebayOnly.length + [...ordered.values()].reduce((n, l) => n + l.length, 0),
+    smallest: Math.min(...sizes),
+  };
+}
+
 export async function addProduct(f: FormData, who: ClaudeCaller) {
   const ref = text(f, "ref").replace(/\s+/g, " ");
   if (!ref || ref.length > 120) throw new ImportError('ref is needed: the supplier and folder, e.g. "Kapton/1".');
@@ -156,16 +214,20 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   const price = money(f, "price");
   const weight = text(f, "weight_g") ? Number(text(f, "weight_g")) : null;
   if (weight != null && !(Number.isInteger(weight) && weight > 0 && weight <= 30000)) throw new ImportError("weight_g must be whole grams.");
-  const { photos, smallest } = await readPhotos(f, "photo");
-  if (!photos.length) throw new ImportError("photo is needed: the product picture.");
-  const { photos: refs } = await readPhotos(f, "reference");
-  const hash = crypto.createHash("sha256").update(photos[0].data).digest("hex");
+  const parcelText = text(f, "parcel");
+  const parcel = parcelText ? PARCEL_TYPES.find((t) => t.key === parcelText) : undefined;
+  if (parcelText && !parcel) throw new ImportError(`parcel must be one of: ${PARCEL_TYPES.map((t) => t.key).join(", ")}.`);
+  if (parcel && weight != null && weight > parcel.maxG) throw new ImportError(`A ${parcel.label} takes up to ${parcel.maxG}g, but weight_g is ${weight}.`);
+  const stock = text(f, "stock") ? Number(text(f, "stock")) : null;
+  if (stock != null && !(Number.isInteger(stock) && stock > 0 && stock <= 1000)) throw new ImportError("stock must be a whole number from 1 to 1000.");
+  const pictures = await readPictures(f, options);
+  const hash = crypto.createHash("sha256").update(pictures.main[0].data).digest("hex");
   const defaults = productDefaults();
 
   const meta: Meta = {
     supplierId: supplier.id, model, details, notes: text(f, "notes"), hidden, mustMention: list(f, "must_mention"),
     hold: text(f, "hold") || null, folderNote: text(f, "folder_note") || null, options,
-    photosSent: photos.length, smallestPhoto: smallest, weightKnown: weight != null || !!defaults.weight.value,
+    photosSent: pictures.count, smallestPhoto: pictures.smallest, weightKnown: weight != null || !!defaults.weight.value,
   };
 
   // Looked up and saved in one step, so the same folder sent twice at once is still added once.
@@ -189,7 +251,7 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   jobs.active.add(id);
   // One product at a time: each has several long AI calls and pictures to make.
   jobs.turn = jobs.turn.then(() =>
-    write(id, meta, photos, refs, { cost, price, weight }, who.user.id)
+    write(id, meta, pictures, { cost, price, weight, parcel, stock }, who.user.id)
       .catch((e) => {
         console.error(`[claude] ${ref}:`, e);
         set(id, { state: "failed", step: "", error: e instanceof Error ? e.message : String(e) });
@@ -199,8 +261,9 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   return summary(rowOf(id)!);
 }
 
-/** The price each shop starts at: one looked up for each marketplace (or the one given), with the shops of one marketplace 5p apart. */
-async function shopPrices(shops: Account[], given: number | null, product: string, words: string, target: string, cost: number | null): Promise<{ base: number | null; own: Record<number, number> }> {
+/** The price each shop starts at: one looked up for each marketplace (or the one given), with the shops of one marketplace 5p apart.
+ *  With the supplier cost known, a looked-up price is never under the one that leaves the lowest profit. A price that was given is left alone. */
+async function shopPrices(shops: Account[], given: number | null, product: string, words: string, target: string, sku: { cost_price: number | null; weight_g: number | null; package: string | null }): Promise<{ base: number | null; own: Record<number, number> }> {
   const own: Record<number, number> = {};
   let base = given;
   const start = new Map<number, number>();
@@ -210,7 +273,7 @@ async function shopPrices(shops: Account[], given: number | null, product: strin
     const ebayAcc = shops.find((a) => a.channel === "ebay");
     const ebay = ebayAcc ? await ebayMarketPrices(ebayAcc.id, words || product).catch(() => null) : null;
     const found = await researchPrices({
-      product, target, cost, ebay,
+      product, target, cost: sku.cost_price, ebay,
       channels: channels.map((c) => {
         const f = feesFor(shops.find((a) => a.channel === c)!);
         return { key: c, label: marketplaceLabel(c), marketplace: marketplaceLabel(c), feePct: Math.round(((Number(f.fee_pct) || 0) + (Number(f.payment_pct) || 0) + (Number(f.ads_pct) || 0)) * 10) / 10 };
@@ -225,15 +288,24 @@ async function shopPrices(shops: Account[], given: number | null, product: strin
   for (const a of shops) {
     let p = start.get(a.id);
     if (p == null) continue;
+    const floor = given == null ? priceForProfit(a, sku, { gbp: minProfit() }) ?? 0 : 0;
+    p = Math.max(p, floor);
     const before = shops.filter((b) => b.channel === a.channel && b.id < a.id).map((b) => own[b.id] ?? start.get(b.id));
-    while (before.includes(p) && p > 0.1) p = Math.round((p - 0.05) * 100) / 100;
+    const from = p;
+    const step = (by: number) => {
+      p = from;
+      while (before.includes(p)) p = Math.round((p! + by) * 100) / 100;
+    };
+    // 5p under the other shop, or 5p over it when under would leave too little.
+    step(-0.05);
+    if (p < Math.max(floor, 0.1)) step(0.05);
     // A given price that needs no change follows the shop's own markup from then on.
     if (given == null || p !== start.get(a.id)) own[a.id] = p;
   }
   return { base, own };
 }
 
-async function write(id: number, meta: Meta, photos: Photo[], refs: Photo[], v: { cost: number | null; price: number | null; weight: number | null }, userId: number) {
+async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null }, userId: number) {
   set(id, { step: "Reading the product" });
   const forAi = async (p: Photo, px: number) => ({ type: "image/jpeg", data: (await sharp(p.data).rotate().resize(px, px, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64") });
   const notes = [
@@ -242,8 +314,8 @@ async function write(id: number, meta: Meta, photos: Photo[], refs: Photo[], v: 
     ...meta.hidden.map((h) => `${SUPPLIER_BRAND_LABEL}: ${h}`),
   ].filter(Boolean).join("\n");
   const read = await readEverything({
-    photos: await Promise.all(photos.slice(0, 4).map((p) => forAi(p, 1200))),
-    shots: await Promise.all(refs.slice(0, 8).map((p) => forAi(p, 1568))),
+    photos: await Promise.all([...new Set([...pictures.main, ...[...pictures.colours.values()].map((x) => x[0])])].slice(0, 4).map((p) => forAi(p, 1200))),
+    shots: await Promise.all(pictures.refs.slice(0, 8).map((p) => forAi(p, 1568))),
     pageText: null, url: "", typed: notes, pasted: meta.details,
     categories: listProductCategories().map((c) => ({ id: c.id, path: c.path })),
     prompts: listCategories().map((p) => ({ id: p.id, name: p.name })),
@@ -252,15 +324,21 @@ async function write(id: number, meta: Meta, photos: Photo[], refs: Photo[], v: 
   const categoryId = read.s.category_id || null;
   const shops = claudeShops(categoryId);
 
+  const d = productDefaults();
+  const size = v.parcel ? { l: String(v.parcel.cm[0]), w: String(v.parcel.cm[1]), h: String(v.parcel.cm[2]), unit: "cm" } : d.size.l && d.size.w && d.size.h ? d.size : null;
+  const weightG = v.weight ?? (d.weight.value ? toGrams(d.weight.value, d.weight.unit) : null);
+
   set(id, { step: "Looking up prices" });
   // A failed look-up leaves the price empty, which the checks stop.
-  const prices = await shopPrices(shops, v.price, read.s.product_name, read.s.search_words, read.s.target, v.cost).catch((e) => {
+  const prices = await shopPrices(shops, v.price, read.s.product_name, read.s.search_words, read.s.target, { cost_price: v.cost, weight_g: weightG, package: size ? JSON.stringify(size) : null }).catch((e) => {
     console.error("[claude] prices:", e);
     return { base: v.price, own: {} as Record<number, number> };
   });
 
+  set(id, { step: "Saving the photos" });
+  const saved = await savePictures(pictures);
+
   set(id, { step: "Writing the listings" });
-  const d = productDefaults();
   const f = new FormData();
   const put = (k: string, x: string | number | null | undefined) => {
     if (x != null && String(x).trim()) f.append(k, String(x));
@@ -282,44 +360,71 @@ async function write(id: number, meta: Meta, photos: Photo[], refs: Photo[], v: 
   put("b_features", read.form.features.join("\n"));
   put("pkg_weight", v.weight ?? d.weight.value);
   put("pkg_weight_unit", v.weight != null ? "g" : d.weight.unit);
-  if (d.size.l && d.size.w && d.size.h) for (const [k, x] of Object.entries(d.size)) put(`pkg_${k}`, x);
+  if (size) for (const [k, x] of Object.entries(size)) put(`pkg_${k}`, x);
+  put("stock_qty", v.stock);
   for (const a of shops) f.append("account_ids", String(a.id));
   put("target_prices", JSON.stringify(Object.fromEntries(Object.entries(prices.own).map(([k, price]) => [k, { price }]))));
   const file = (p: Photo) => new File([new Uint8Array(p.data)], p.name, { type: p.type });
-  for (const p of photos) f.append("photos", file(p));
-  for (const p of refs) f.append("ref_shots", file(p));
+  for (const p of pictures.refs) f.append("ref_shots", file(p));
   if (meta.options.length) {
     let rows: Record<string, string>[] = [{}];
     for (const o of meta.options) rows = rows.flatMap((r) => o.values.map((x) => ({ ...r, [o.name]: x })));
-    put("var_rows", JSON.stringify(rows.map((options) => ({ options, supplier_sku: "", sku: "", price: "", qty: "" }))));
+    put("var_rows", JSON.stringify(rows.map((options) => ({ options, supplier_sku: "", sku: "", price: "", qty: v.stock ? String(v.stock) : "", image: saved.colours[colourOf(options)]?.[0] ?? "" }))));
   }
   const prompt = getPrompt(read.s.prompt_id || null) ?? listCategories()[0] ?? null;
   const texts = categoryTexts(prompt?.id);
   const choice: PromptChoice | null = prompt
     ? { category: { id: prompt.id, text: prompt.body }, channels: Object.fromEntries(listingChannels().filter((c) => texts[c.key]?.trim()).map((c) => [c.key, { id: null, text: texts[c.key] }])) }
     : null;
-  const made = await makeProduct(f, { id: userId }, { categoryId, choice, made: (productId) => set(id, { product_id: productId }) });
+  const made = await makeProduct(f, { id: userId }, { categoryId, choice, photos: [...saved.main, ...saved.infographics, ...saved.ebayOnly], made: (productId) => set(id, { product_id: productId }) });
   if ("error" in made) throw new Error(made.error);
   // Etsy is for the seller's own designs, so an Etsy shop that fills itself leaves these alone too.
   for (const e of db().prepare(`SELECT id FROM accounts WHERE channel = 'etsy'`).all() as { id: number }[]) skipBacklog(e.id, [made.id]);
   const p = getProduct(made.id)!;
   if (p.status !== "ready") throw new Error(p.ai_error || "The listings were not written.");
+  // Each colour shows its own photos first, then the infographics, then the photo of all the colours, as on Photos → Variation photos.
+  const general = [...saved.infographics, ...saved.ebayOnly, ...(pictures.mainIsColour ? [] : saved.main)];
+  const map: ColourPhotos = Object.fromEntries(Object.entries(saved.colours).map(([c, own]) => [c, [...own, ...general].slice(0, COLOUR_PHOTO_MAX)]));
+  const only = { ...(p.channel_only ? (JSON.parse(p.channel_only) as Record<string, string>) : {}), ...Object.fromEntries(saved.ebayOnly.map((n) => [n, "ebay"])) };
+  db().prepare(`UPDATE products SET colour_photos = ?, channel_only = ? WHERE id = ?`).run(Object.keys(map).length ? JSON.stringify(map) : null, JSON.stringify(only), p.id);
 
   set(id, { step: "Checking" });
   await check(rowOf(id)!, true);
   set(id, { state: "ready", step: "" });
 }
 
+/** Keeps the pictures as files, by what each one is for. */
+async function savePictures(p: Pictures) {
+  const save = async (x: Photo) => {
+    const name = await saveImage(x.data);
+    if (!name) throw new Error(`The picture "${x.name}" could not be saved.`);
+    return name;
+  };
+  const all = async (l: Photo[]) => {
+    const out: string[] = [];
+    for (const x of l) out.push(await save(x));
+    return out;
+  };
+  const colours: Record<string, string[]> = {};
+  for (const [c, l] of p.colours) colours[c] = await all(l);
+  return { main: p.mainIsColour ? [Object.values(colours)[0][0]] : await all(p.main), colours, infographics: await all(p.infographics), ebayOnly: await all(p.ebayOnly) };
+}
+
 // ---------- Checking ----------
 
-type Shop = ShopListing & { channelKey: string };
+type Shop = ShopListing & { channelKey: string; colourPhotos: Record<string, string[]> };
 
 /** Every shop this product would go to and is not on yet, with exactly what would be sent. */
-async function look(productId: number): Promise<{ shops: Shop[]; version: string; problems: Check[] }> {
+async function look(productId: number, cost: number | null): Promise<{ shops: Shop[]; version: string; problems: Check[]; live: LiveShop[] }> {
   const p = getProduct(productId)!;
   const targets = getTargets(productId);
   const listings = getListings(productId);
   const profits = productProfit(p as Parameters<typeof productProfit>[0]);
+  const profitAt = (accountId: number, prices: (number | null | undefined)[]) => {
+    const calc = profits.find((x) => x.account.id === accountId)?.calc;
+    const low = Math.min(...prices.filter((x): x is number => x != null));
+    return calc && cost != null && Number.isFinite(low) ? calcProfit({ ...calc, cost, price: low }).profit : null;
+  };
   const shops: Shop[] = [];
   const problems: Check[] = [];
   const sent: unknown[] = [];
@@ -328,13 +433,11 @@ async function look(productId: number): Promise<{ shops: Shop[]; version: string
     try {
       const i = await previewInput(productId, a.id);
       const prices = (i.variants ?? []).map((x) => x.price);
-      const calc = profits.find((x) => x.account.id === a.id);
-      const low = Math.min(...[i.price, ...prices].filter((x): x is number => x != null));
-      const line = calc && calc.calc.cost != null && calc.line?.profit != null && calc.price != null && Number.isFinite(low) ? calcAt(calc.calc, low) : null;
       shops.push({
         accountId: a.id, shop: shopName(a), channel: a.channel, channelKey: key, title: String(i.listing.title ?? ""), titleMax: titleMax(key),
         price: i.price, prices, photos: i.imageUrls.length, variants: i.variants?.length ?? 0,
-        text: flatText([i.listing, i.extra.Brand, i.extra.Manufacturer]), written: flatText(listings[key]?.parsed), profit: line,
+        text: flatText([i.listing, i.extra.Brand, i.extra.Manufacturer]), written: flatText(listings[key]?.parsed), profit: profitAt(a.id, [i.price, ...prices]),
+        colourPhotos: Object.fromEntries((i.variants ?? []).filter((x) => colourOf(x.options)).map((x) => [colourOf(x.options), x.imageUrls ?? []])),
       });
       // Stock moves by itself and is not something the seller looks over, so it is left out of the version.
       sent.push([a.id, i.listing, i.price, i.extra, i.imageUrls, (i.variants ?? []).map(({ quantity: _q, ...x }) => x)]);
@@ -342,30 +445,33 @@ async function look(productId: number): Promise<{ shops: Shop[]; version: string
       problems.push({ code: "not_ready", level: "stop", message: `${shopName(a)}: ${e instanceof Error ? e.message : String(e)}` });
     }
   }
-  return { shops, problems, version: crypto.createHash("sha256").update(JSON.stringify(sent)).digest("hex").slice(0, 16) };
-}
-
-/** Profit at a price, from the same costs the product page uses. */
-function calcAt(calc: ReturnType<typeof productProfit>[number]["calc"], price: number) {
-  return calcProfit({ price, ...calc }).profit;
+  const kids = listVariants(productId);
+  const live = claudeShops().filter((x) => targets[x.id]?.status === "listed").map((a) => ({
+    shop: shopName(a),
+    profit: profitAt(a.id, (kids.length ? kids : [p]).map((k) => skuPriceOn(productId, a, { ...k, cost_price: k.cost_price ?? p.cost_price, package: p.package, ship_cost: p.ship_cost }).price)),
+  }));
+  return { shops, problems, live, version: crypto.createHash("sha256").update(JSON.stringify(sent)).digest("hex").slice(0, 16) };
 }
 
 /** Checks the product again and keeps what was found. `values` also asks eBay and Amazon whether they take its details. */
 async function check(row: Row, values: boolean): Promise<{ checks: Check[]; version: string; shops: Shop[] }> {
   const meta = JSON.parse(row.meta) as Meta;
   const p = getProduct(row.product_id!)!;
-  const { shops, version, problems } = await look(p.id);
   const kids = listVariants(p.id);
-  const live = Object.values(getTargets(p.id)).some((t) => t.status === "listed");
   const costs = kids.length ? kids.map((k) => k.cost_price ?? p.cost_price) : [p.cost_price];
+  // The dearest size decides the profit.
+  const cost = costs.some((c) => c == null) ? null : Math.max(...(costs as number[]));
+  const { shops, version, problems, live: liveShops } = await look(p.id, cost);
+  const mains = await colourMains(p, kids);
+  const live = Object.values(getTargets(p.id)).some((t) => t.status === "listed");
   const checks = [
     ...problems,
     ...checkListing(
       {
         ...meta,
-        // Pictures ListFlow made itself for one channel (colour grid, banner) are not the ones that were sent.
-        photosKept: await photosThere(p.images.filter((n) => !ownPicture(p.channel_only, n))),
-        cost: costs.some((c) => c == null) ? null : Math.max(...(costs as number[])),
+        photosKept: p.images.length ? Math.max(0, meta.photosSent - (await photosGone([...p.images, ...Object.values(parseColourPhotos(p.colour_photos)).flat()]))) : 0,
+        cost, minProfit: minProfit(), live: liveShops,
+        coloursWithoutPhoto: mains.without, coloursNotWhite: mains.notWhite,
         category: categoryPath(p.category_id) || null,
         needsChecking: p.master?.needs_checking ?? [],
         sameTitleAllowed: getSettings().vary_titles === "0",
@@ -388,12 +494,36 @@ async function check(row: Row, values: boolean): Promise<{ checks: Check[]; vers
   return { checks, version, shops };
 }
 
-const ownPicture = (only: string | null, name: string) => !!only && name in (JSON.parse(only) as Record<string, string>);
+/** Each colour's main picture must show that colour alone on pure white. Which colours have none of their own, and whose is not on white. */
+async function colourMains(p: { colour_photos?: string | null }, kids: ReturnType<typeof listVariants>) {
+  const map = parseColourPhotos(p.colour_photos);
+  const sku = skuPhotosByColour(kids);
+  const colours = [...new Set(kids.map((k) => colourOf(k.options)).filter(Boolean))];
+  const main = Object.fromEntries(colours.map((c) => [c, (Array.isArray(map[c]) ? map[c][0] : map[c]) || sku[c] || ""]));
+  const own = colours.filter((c) => main[c] && !colours.some((d) => d !== c && main[d] === main[c]));
+  const white = await Promise.all(own.map((c) => onWhite(imagePath(main[c] as string)).catch(() => true)));
+  return { without: colours.length > 1 ? colours.filter((c) => !own.includes(c)) : [], notWhite: own.filter((_, i) => !white[i]) };
+}
 
-/** How many of the product's photos are really on disk. */
-async function photosThere(names: string[]) {
-  const ok = await Promise.all(names.map((n) => sharp(imagePath(n)).metadata().then(() => true, () => false)));
-  return ok.filter(Boolean).length;
+/** Whether a picture's background is white: nearly all of its outer edge is (a sleeve or hem may touch it). */
+async function onWhite(file: string) {
+  const n = 200;
+  const px = await sharp(file).rotate().flatten({ background: "#ffffff" }).resize(n, n, { fit: "fill" }).removeAlpha().toColourspace("srgb").raw().toBuffer();
+  let edge = 0, white = 0;
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      if (x > 1 && x < n - 2 && y > 1 && y < n - 2) continue;
+      const k = (y * n + x) * 3;
+      edge++;
+      if (Math.min(px[k], px[k + 1], px[k + 2]) >= 248) white++;
+    }
+  return white / edge >= 0.85;
+}
+
+/** How many of these photos are no longer on disk. */
+async function photosGone(names: string[]) {
+  const ok = await Promise.all([...new Set(names)].map((n) => sharp(imagePath(n)).metadata().then(() => true, () => false)));
+  return ok.filter((x) => !x).length;
 }
 
 // ---------- What Claude sees ----------
@@ -442,8 +572,8 @@ export async function describe(id: number) {
   return {
     ...summary(rowOf(id)!),
     version, checks,
-    choices: kids.length, sizes_and_colours: kids.map((k) => `${Object.values(k.options).join(" / ")} (${k.sku})`),
-    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
+    choices: kids.length, sizes_and_colours: kids.map((k) => `${Object.values(k.options).join(" / ")} (${k.sku}), stock ${listedQty(k)}`),
+    to_publish: shops.map((x) => ({ shop: x.shop, title: x.title, price: x.price, photos: x.photos, colour_photos: x.colourPhotos, profit: x.profit ?? undefined, text: x.written.slice(0, 6000) })),
   };
 }
 
