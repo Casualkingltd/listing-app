@@ -766,6 +766,23 @@ const MIGRATIONS: string[] = [
    END;
    UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = order_items.product_id)
      WHERE unit_cost IS NULL AND product_id IS NOT NULL;`,
+  // Products Claude added from folders (Settings → Claude, src/lib/claudeImport.ts). ref: the folder ("Kapton/1"), once only.
+  // meta: what was sent with it; checks and version: what was found the last time the listings were checked.
+  `CREATE TABLE claude_imports (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     ref TEXT NOT NULL COLLATE NOCASE UNIQUE,
+     product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
+     state TEXT NOT NULL DEFAULT 'working',      -- working, ready or failed
+     step TEXT NOT NULL DEFAULT '',
+     error TEXT,
+     meta TEXT NOT NULL,
+     photo_hash TEXT,
+     checks TEXT,
+     version TEXT,
+     user_id INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
 ];
 
 function migrate(db: Database.Database) {

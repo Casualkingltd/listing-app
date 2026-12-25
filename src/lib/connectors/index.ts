@@ -287,6 +287,28 @@ export function startPublishAll(productId: number) {
   return rows.length;
 }
 
+/** Exactly what one account would be sent for a product, without sending it (approvals are not needed). */
+export const previewInput = async (productId: number, accountId: number) => (await buildInput(productId, accountId, true)).input;
+
+let turn: Promise<unknown> = Promise.resolve();
+/** Starts publishing to these accounts only, in the background, after anything started here before. Returns how many. */
+export function startPublishTo(productId: number, accountIds: number[]) {
+  const ids = accountIds.filter((a) => !running.has(`${productId}:${a}`));
+  const mark = db().prepare(`UPDATE listing_targets SET publishing_at = datetime('now'), error = NULL WHERE product_id = ? AND account_id = ?`);
+  for (const a of ids) {
+    running.add(`${productId}:${a}`);
+    mark.run(productId, a);
+  }
+  turn = turn.then(async () => {
+    for (const a of ids) {
+      await publishTarget(productId, a).catch((e) => saveStartError(productId, a, e));
+      running.delete(`${productId}:${a}`);
+      db().prepare(`UPDATE listing_targets SET publishing_at = NULL WHERE product_id = ? AND account_id = ?`).run(productId, a);
+    }
+  }).catch((e) => console.error("[publish]", e));
+  return ids.length;
+}
+
 /** Publishes a product to every selected, connected account. */
 export async function publishAll(productId: number) {
   // Ticked accounts that are not live yet (not connected, or switched off) wait in a queue

@@ -50,6 +50,12 @@ function categoryFilter(accountId: number): Set<number> | null {
   return out;
 }
 
+/** Whether this account sells products of this category (accounts with no categories picked sell everything). */
+export function suitsAccount(accountId: number, categoryId: number | null): boolean {
+  const cats = categoryFilter(accountId);
+  return !cats || cats.has(categoryId ?? NO_CATEGORY);
+}
+
 export function skipBacklog(accountId: number, productIds: number[]) {
   const ins = db().prepare(`INSERT OR IGNORE INTO backlog_skips (account_id, product_id) VALUES (?, ?)`);
   for (const id of productIds) ins.run(accountId, id);

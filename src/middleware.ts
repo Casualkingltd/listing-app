@@ -3,8 +3,8 @@ import { COOKIE, verifyToken } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { lookOnly, movedTo, paused } from "@/lib/moveMode";
 
-// Pages anyone can open without signing in. /move/export checks its own token.
-const OPEN = /^\/(login|files|privacy|ebay-deletion|healthz|move\/export)/;
+// Pages anyone can open without signing in. /move/export and /api/claude check their own key.
+const OPEN = /^\/(login|files|privacy|ebay-deletion|healthz|move\/export|api\/claude(\/|$))/;
 
 export async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;
