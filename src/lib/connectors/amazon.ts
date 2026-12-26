@@ -672,6 +672,30 @@ export function pickTheme(dims: string[], allowed: string[]): string | null {
   return [...dims].sort((a, b) => (order.indexOf(a) + 1 || 9) - (order.indexOf(b) + 1 || 9)).join("/");
 }
 
+const WAIST = /^waist( size)?$/i;
+const LEG = /^(inside |inner )?leg( length)?$|^inseam( length)?$/i;
+/** "30W x 29L": the waist and the leg. Null for any other size. */
+export function waistLeg(size: string): { waist: string; leg: string } | null {
+  const m = size.trim().match(/^(\d+(?:\.\d+)?)W x (\d+(?:\.\d+)?)L$/i);
+  return m ? { waist: m[1], leg: m[2] } : null;
+}
+/**
+ * Amazon's trousers vary by Colour and Size, with the waist and leg both inside Size. A product with a Waist and a
+ * Leg choice is sent with one Size, "30W x 29L". Every other product is left as it is.
+ */
+export function joinWaistLeg<T extends { options: Record<string, string> }>(variants: T[]): T[] {
+  const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
+  const w = names.find((n) => WAIST.test(n.trim()));
+  const l = names.find((n) => LEG.test(n.trim()));
+  if (!w || !l || names.some((n) => dimOf(n) === "SIZE")) return variants;
+  const num = (x: string) => x.match(/\d+(?:\.\d+)?/)?.[0];
+  if (!variants.every((v) => num(v.options[w] ?? "") && num(v.options[l] ?? ""))) return variants;
+  return variants.map((v) => {
+    const { [w]: waist, [l]: leg, ...rest } = v.options;
+    return { ...v, options: { ...rest, Size: `${num(waist)}W x ${num(leg)}L` } };
+  });
+}
+
 type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumNames?: string[] }> } };
 
 /**
@@ -696,19 +720,22 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
     const codes = props.size!.enum ?? [];
     const names = props.size!.enumNames?.length === codes.length ? props.size!.enumNames! : codes;
     const nameOf = (c: string, extra: Record<string, string>) => extra[c] ?? names[codes.indexOf(c)] ?? c;
-    const values = [...new Set(variants.map((v) => v.options[sizeName]).filter(Boolean))];
+    const values = [...new Set(variants.map((v) => v.options[sizeName]).filter(Boolean).map((x) => waistLeg(x)?.waist ?? x))];
     // Match against the names Amazon shows ("XX-Large", "5-6 Years") and the codes ("xx_l", "5_6_years").
     const byName = codes.length ? await toAccepted("amazon", productType, `${key}.size`, values, [...names, ...codes]) : {};
     const classes = props.size_class?.enum ?? [];
     const systems = props.size_system?.enum ?? [];
     for (const [i, v] of variants.entries()) {
-      const raw = v.options[sizeName];
-      if (!raw) continue;
+      const full = v.options[sizeName];
+      if (!full) continue;
+      // A waist and leg size: the waist is matched as the size, the leg goes in its own part.
+      const wl = waistLeg(full);
+      const raw = wl?.waist ?? full;
       const hit = byName[raw];
       const idx = names.indexOf(hit) >= 0 ? names.indexOf(hit) : codes.indexOf(hit);
       const old = ((children[i].attrs[key] as Record<string, unknown>[] | undefined)?.[0] ?? {}) as Record<string, unknown>;
       const label = idx >= 0 ? names[idx] + codes[idx] : raw;
-      const cls = /year|month|age/i.test(label) ? "age" : /^(uk\s*)?\d+(\.\d+)?$/i.test(String(raw).trim()) ? "numeric" : "alpha";
+      const cls = wl ? (classes.find((x) => /waist.*inseam/i.test(x)) ?? classes.find((x) => /waist/i.test(x)) ?? "numeric") : /year|month|age/i.test(label) ? "age" : /^(uk\s*)?\d+(\.\d+)?$/i.test(String(raw).trim()) ? "numeric" : "alpha";
       const next: Record<string, unknown> = { ...old, marketplace_id: mk.id };
       delete next.size;
       delete next.size_to;
@@ -765,6 +792,21 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
       const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
       // Every other size code that is the same Size (4XL: 4x_l, 4x...), with each size system and class, in case
       // Amazon refuses the first: its rules can depend on details only it knows, so the next one is tried then.
+      if (chosen && wl && props.inseam_size) {
+        const all = props.inseam_size.enum ?? [];
+        const shown = props.inseam_size.enumNames?.length === all.length ? props.inseam_size.enumNames! : all;
+        const rule = ts.root ? allowedFor(ts.root, { ...children[i].attrs, [key]: [chosen] }, key, "inseam_size") : null;
+        const list = rule?.codes ?? all;
+        const labels = list.map((x) => rule?.names?.[x] ?? shown[all.indexOf(x)] ?? x);
+        const m = matchByRules(wl.leg, [...labels, ...list], false);
+        const leg = !list.length ? wl.leg : m === null ? null : list.includes(m) ? m : list[labels.indexOf(m)];
+        if (leg) chosen = { ...chosen, inseam_size: leg };
+        else {
+          problems[v.sku] = `Amazon has no leg length "${wl.leg}" for this item. It takes: ${labels.slice(0, 30).join(", ")}.`;
+          const aspect = `${key}.inseam_size`;
+          if (!checks.some((c) => c.value === wl.leg && c.aspect === aspect)) checks.push({ ...check, field: "Leg", value: wl.leg, aspect, sentAs: null, options: labels });
+        }
+      }
       if (chosen) {
         const alts = [chosen];
         const seen = new Set([JSON.stringify(chosen)]);
@@ -775,7 +817,7 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
         for (const sys of sysTry) {
           for (const c of clsTry) {
             const { tryItem, allowed, extra } = listFor(sys, c);
-            for (const code of allowed) if (sameSize(raw, code) || sameSize(raw, nameOf(code, extra))) add({ ...tryItem, size: code });
+            for (const code of allowed) if (sameSize(raw, code) || sameSize(raw, nameOf(code, extra))) add({ ...tryItem, size: code, ...(chosen.inseam_size ? { inseam_size: chosen.inseam_size } : {}) });
           }
         }
         for (const code of codes) if (sameSize(raw, code) || sameSize(raw, nameOf(code, {}))) add({ ...(chosen as Record<string, unknown>), size: code });
@@ -801,10 +843,11 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
 }
 
 /** The parent and child items of a variation family, with every detail worked out, ready to send. */
-async function buildFamily(p: PublishInput) {
+async function buildFamily(input: PublishInput) {
+  const p = { ...input, variants: joinWaistLeg(input.variants!) };
   const mk = market(p.accountId);
   const mp = mk.id;
-  const variants = p.variants!;
+  const variants = p.variants;
   const names = [...new Set(variants.flatMap((x) => Object.keys(x.options)))];
   const { productType, ts } = await resolveProductType(p, mk, names.map(dimOf));
   const theme = pickTheme(names.map(dimOf), ts.themes);
