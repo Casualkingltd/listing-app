@@ -48,6 +48,12 @@ function ageForm(v: string): string | null {
   return null;
 }
 
+/** Shoe and other number sizes: "UK 6", "6 UK" and "6" are all "6"; "UK 6.5" is "6.5". Null for other values (EU 39, 6-7). */
+function ukNumber(v: string): string | null {
+  const m = v.trim().match(/^(?:uk\s*)?(\d{1,2}(?:\.5)?)(?:\s*uk)?$/i);
+  return m ? String(Number(m[1])) : null;
+}
+
 const COLOUR_SYNONYMS: Record<string, string[]> = {
   grey: ["gray", "charcoal", "grey marl", "heather grey"],
   navy: ["navy blue", "dark blue"],
@@ -75,6 +81,11 @@ export function matchByRules(value: string, allowed: string[], loose = true): st
   const age = ageForm(value);
   if (age) {
     const hit = allowed.find((a) => ageForm(a) === age || flat(a) === age);
+    if (hit) return hit;
+  }
+  const uk = ukNumber(value);
+  if (uk) {
+    const hit = allowed.find((a) => ukNumber(a) === uk);
     if (hit) return hit;
   }
   if (!loose) return null;

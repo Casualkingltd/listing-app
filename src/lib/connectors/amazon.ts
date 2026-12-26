@@ -708,7 +708,7 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
       const idx = names.indexOf(hit) >= 0 ? names.indexOf(hit) : codes.indexOf(hit);
       const old = ((children[i].attrs[key] as Record<string, unknown>[] | undefined)?.[0] ?? {}) as Record<string, unknown>;
       const label = idx >= 0 ? names[idx] + codes[idx] : raw;
-      const cls = /year|month|age/i.test(label) ? "age" : /^\d+(\.\d+)?$/.test(String(raw).trim()) ? "numeric" : "alpha";
+      const cls = /year|month|age/i.test(label) ? "age" : /^(uk\s*)?\d+(\.\d+)?$/i.test(String(raw).trim()) ? "numeric" : "alpha";
       const next: Record<string, unknown> = { ...old, marketplace_id: mk.id };
       delete next.size;
       delete next.size_to;
