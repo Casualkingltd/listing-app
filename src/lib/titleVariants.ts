@@ -27,7 +27,7 @@ export function cutTitle(title: string, max: number): string {
   if (!/\s/.test(chars[max])) t = t.replace(/\s+\S*$/, "");
   for (let was = ""; was !== t; ) {
     was = t;
-    t = t.replace(/[\s,;:&+\/|(-]+$/, "").replace(/\s+(EN(\s+ISO)?|ISO|BS|with|for|and|in|to|of|the|a|by)$/i, "");
+    t = t.replace(/[\s,;:&+\/|(-]+$/, "").replace(/\s+(EN(\s+ISO)?|ISO|BS|class|size|sizes|with|for|and|in|to|of|the|a|by)$/i, "");
   }
   return t;
 }
