@@ -74,7 +74,7 @@ const set = (id: number, v: Partial<Record<"state" | "step" | "error" | "checks"
 };
 /** The least to make on each one sold: the same number the price check goes down to (£2 unless changed). */
 const minProfit = () => repriceSettings().minProfit;
-const shopName = (a: Pick<Account, "channel" | "name">) => `${marketplaceLabel(a.channel)}: ${a.name}`;
+export const shopName = (a: Pick<Account, "channel" | "name">) => `${marketplaceLabel(a.channel)}: ${a.name}`;
 
 /** The shops Claude lists on: every connected one, never Etsy (own designs only). */
 export function claudeShops(categoryId?: number | null): Account[] {
@@ -592,6 +592,8 @@ export function summary(row: Row) {
 
 export const listImports = () => (db().prepare(`SELECT * FROM claude_imports ORDER BY id`).all() as Row[]).map(summary);
 
+export const importRow = (id: number) => need(id);
+
 function need(id: number): Row {
   const row = Number.isInteger(id) ? rowOf(id) : undefined;
   if (!row) throw new ImportError("There is no such product.", 404);
@@ -612,12 +614,12 @@ async function brandsNow(productId: number): Promise<Record<string, string | nul
   return out;
 }
 
-/** Everything about one product, checked again now. */
-export async function describe(id: number) {
+/** Everything about one product, checked again now. `askShops` also asks eBay and Amazon again whether they take its details. */
+export async function describe(id: number, askShops = false) {
   const row = need(id);
   const s = summary(row);
   if (s.state !== "ready" || !row.product_id) return s;
-  const { checks, version, shops } = await check(row, false);
+  const { checks, version, shops } = await check(row, askShops);
   const kids = listVariants(row.product_id);
   return {
     ...summary(rowOf(id)!),
