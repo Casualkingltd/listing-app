@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { isWeightName, listingKeyFor } from "./channels";
 import { withGap } from "./profitCalc";
-import { storedTitle, titleMax } from "./titleVariants";
+import { cutTitle, storedTitle, titleMax } from "./titleVariants";
 
 // Default settings for each selling account, applied to every product listed
 // on it. Any of them can be changed for one product on one account.
@@ -137,7 +137,7 @@ export function listingForAccount(opts: {
   const listingTitle = String(out.title ?? "");
   const own = storedTitle(opts.productId, opts.accountId, listingTitle.trim());
   let title = s.title || [s.title_prefix, own ?? listingTitle, s.title_suffix].filter(Boolean).join(" ");
-  if ([...title].length > max) title = [...title].slice(0, max).join("").replace(/\s+\S*$/, "");
+  title = cutTitle(title, max);
   out.title = title;
   const titleSource: "account" | "varied" | "listing" = s.title ? "account" : own ? "varied" : "listing";
 

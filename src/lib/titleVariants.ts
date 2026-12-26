@@ -18,6 +18,20 @@ export function varyTitlesOn() {
   return getSettings().vary_titles !== "0";
 }
 
+/** A title within the limit, cut at a whole word and without half a phrase at its end ("... EN ISO", "... Top with"). */
+export function cutTitle(title: string, max: number): string {
+  if ([...title].length <= max) return title;
+  // Cut inside a word: the part word goes. Cut exactly between two words: the last one is whole and stays.
+  const chars = [...title];
+  let t = chars.slice(0, max).join("");
+  if (!/\s/.test(chars[max])) t = t.replace(/\s+\S*$/, "");
+  for (let was = ""; was !== t; ) {
+    was = t;
+    t = t.replace(/[\s,;:&+\/|(-]+$/, "").replace(/\s+(EN(\s+ISO)?|ISO|BS|with|for|and|in|to|of|the|a|by)$/i, "");
+  }
+  return t;
+}
+
 /** Characters a channel allows in a title. Your own channels use their own limit when set. */
 export function titleMax(listingKey: string): number {
   if (listingKey.startsWith("c_")) {
@@ -143,7 +157,7 @@ export function pickVariants(titles: string[], n: number, max: number, taken: st
   const out: string[] = [];
   for (const raw of titles) {
     let t = raw.replace(/\s+/g, " ").trim();
-    if (len(t) > max) t = [...t].slice(0, max).join("").replace(/\s+\S*$/, "").trim();
+    t = cutTitle(t, max);
     const k = norm(t);
     if (!t || !k || len(t) < min || seen.has(k)) continue;
     seen.add(k);
