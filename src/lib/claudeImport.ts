@@ -523,7 +523,7 @@ async function check(row: Row, values: boolean): Promise<{ checks: Check[]; vers
   if (values)
     for (const a of await checkValues(p.id)) {
       if (a.error) checks.push({ code: "value_refused", level: "ask", message: `${a.account} could not be asked about the details: ${a.error}` });
-      for (const r of a.rows.filter((x) => x.mustMatch && x.sentAs == null)) checks.push({ code: "value_refused", level: "ask", message: `${a.account} does not take ${r.field} "${r.value}".` });
+      for (const r of a.rows.filter((x) => x.mustMatch && x.sentAs == null)) checks.push({ code: "value_refused", level: "ask", message: `${a.account} does not take ${r.field} "${r.value}".${r.options?.length ? ` It takes: ${r.options.slice(0, 80).join(", ")}${r.options.length > 80 ? "..." : ""}.` : ""}` });
     }
   else checks.push(...before);
   set(row.id, { checks: JSON.stringify(checks), version });
