@@ -186,9 +186,14 @@ async function resolveProductType(p: PublishInput, mk: Market, dims?: string[]):
     }
     return null;
   };
+  // A type ListFlow found itself came from another product in the category or the one above it: a cap filed under
+  // Men makes every sub-category without its own type a HAT. It goes first only when it suits this product too.
+  const hints = TYPE_HINTS.filter(([re]) => re.test(title)).flatMap(([, t]) => t);
+  const doubtful = !!p.category?.found && ![p.listing.product_type_suggestion, ...hints].map(typeName).includes(typeName(p.category.marketplace));
   const sources: (() => Promise<unknown[]> | unknown[])[] = [
-    () => [p.category?.marketplace],
+    () => (doubtful ? [] : [p.category?.marketplace]),
     () => [p.listing.product_type_suggestion, p.extra.Category],
+    ...(doubtful ? [() => [...hints, p.category?.marketplace]] : []),
     () => amazonTypeSearch(p.accountId, mk, { itemName: title }),
     () => TYPE_HINTS.filter(([re]) => re.test(words)).flatMap(([, t]) => t),
     () => amazonTypeSearch(p.accountId, mk, { keywords: path.split(">").pop() ?? "" }),
@@ -199,8 +204,8 @@ async function resolveProductType(p: PublishInput, mk: Market, dims?: string[]):
     // Remember it on the product's category when that category (and the one above it) has no Amazon type yet.
     if (!p.category?.marketplace && p.category?.categoryId) {
       try {
-        const { saveChannelMap } = await import("../categories");
-        saveChannelMap(p.category.categoryId, { amazon: { value: found.productType, label: "Found by ListFlow" } });
+        const { saveChannelMap, FOUND_LABEL } = await import("../categories");
+        saveChannelMap(p.category.categoryId, { amazon: { value: found.productType, label: FOUND_LABEL } });
       } catch {}
     }
     return found;

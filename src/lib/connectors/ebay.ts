@@ -886,12 +886,19 @@ async function acceptedAspects(meta: EbayAspect[], cat: string, aspects: Record<
   return out;
 }
 
+/** eBay's detail for a variation name. Where eBay needs a Size and the product has a Waist instead, the waist is the Size. */
+function optionAspect(meta: EbayAspect[], names: string[], n: string): EbayAspect | undefined {
+  const size = meta.find((a) => sameName(a.localizedAspectName, "Size"));
+  if (size?.aspectConstraint?.aspectRequired && /^waist( size)?$/i.test(n.trim()) && !names.some((x) => sameName(x, "Size"))) return size;
+  return aspectFor(meta, n);
+}
+
 /** Variation options with eBay's names and accepted values. Two variations never end up the same. */
 async function acceptedOptions(meta: EbayAspect[], cat: string, variants: { options: Record<string, string> }[]): Promise<Record<string, string>[]> {
   const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
   const maps: Record<string, { to: string; values: Record<string, string> }> = {};
   for (const n of names) {
-    const m = aspectFor(meta, n);
+    const m = optionAspect(meta, names, n);
     const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
     const vals = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
     maps[n] = { to: m?.localizedAspectName ?? n, values: m && allowed.length ? await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strictAspect(m, cat)) : {} };
@@ -913,7 +920,7 @@ export async function ebayCheckValues(p: PublishInput): Promise<ValueCheck[]> {
   const { cat, meta } = await fitCategory(p);
   const variants = p.variants ?? [];
   const optionNames = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
-  const isOption = (k: string) => optionNames.some((n) => sameName(n, k) || sameName(aspectFor(meta, n)?.localizedAspectName ?? n, k));
+  const isOption = (k: string) => optionNames.some((n) => sameName(n, k) || sameName(optionAspect(meta, optionNames, n)?.localizedAspectName ?? n, k));
   const fields: Record<string, string[]> = {};
   for (const n of optionNames) fields[n] = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
   const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
@@ -921,7 +928,7 @@ export async function ebayCheckValues(p: PublishInput): Promise<ValueCheck[]> {
   for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim() && !isOption(k)) fields[k] = [String(v).trim()];
   const rows: ValueCheck[] = [];
   for (const [name, vals] of Object.entries(fields)) {
-    const m = aspectFor(meta, name);
+    const m = optionNames.includes(name) ? optionAspect(meta, optionNames, name) : aspectFor(meta, name);
     const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
     if (!m || !allowed.length) continue;
     const strict = strictAspect(m, cat);
