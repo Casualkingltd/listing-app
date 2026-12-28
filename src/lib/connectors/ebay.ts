@@ -7,6 +7,7 @@ import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
 import { ebayKeys } from "../ebayKeys";
+import { COLOUR_PHOTO_MAX } from "../colourPhotos";
 
 // eBay Sell APIs (Inventory, Fulfillment, Account, Taxonomy), eBay UK.
 // App keys: Settings → Channels and integration → eBay keys (stored encrypted), or Railway Variables.
@@ -476,6 +477,19 @@ export function cleanAspects(a: Record<string, string[]>): Record<string, string
   return out;
 }
 
+/**
+ * The photos eBay gets for each variation, and the choice they change with (its name for Colour).
+ * eBay shows a variation's photos only when the group says which choice they belong to, and then adds them to the
+ * listing's own photos. So a variation sends its main photo, then only photos the listing does not show already.
+ * Without a colour, or with the same main photo for every colour, there is nothing to change between.
+ */
+export function variationPhotos(shared: string[], variants: NonNullable<PublishInput["variants"]>, options: Record<string, string>[]): { variesBy: string | null; photos: string[][] } {
+  const all = variants.map((v) => (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl] : shared));
+  const colour = options.flatMap((o) => Object.keys(o)).find((n) => /colou?r/i.test(n)) ?? null;
+  const variesBy = colour && new Set(all.map((x) => x[0])).size > 1 ? colour : null;
+  return { variesBy, photos: all.map((x) => (variesBy ? x.filter((u, i) => i === 0 || !shared.includes(u)).slice(0, COLOUR_PHOTO_MAX) : x.slice(0, 24))) };
+}
+
 /** A product with variations: one inventory item per variation, grouped, then published as one listing. */
 async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const l = p.listing;
@@ -495,6 +509,8 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const condition = conditionEnum(l.condition ?? p.extra.Condition);
   const title = String(l.title).slice(0, 80);
   const description = String(l.description_html ?? "");
+  const shared = p.imageUrls.slice(0, 24);
+  const { variesBy, photos } = variationPhotos(shared, variants, ebayOpts);
 
   for (const [i, v] of variants.entries()) {
     if (v.price == null) throw new Error(`Set a price for variation ${v.sku}.`);
@@ -507,7 +523,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
         product: {
           title,
           description: itemDescription(description),
-          imageUrls: (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)] : p.imageUrls).slice(0, 24),
+          imageUrls: photos[i],
           aspects: cleanAspects({ ...fixed, ...Object.fromEntries(Object.entries(ebayOpts[i]).map(([k, x]) => [k, [x]])) }),
           ean: [eanFor(v.ean ?? p.ean, null)],
         },
@@ -519,10 +535,10 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
     json: {
       title,
       description,
-      imageUrls: p.imageUrls.slice(0, 24),
+      imageUrls: shared,
       aspects: fixed,
       variantSKUs: variants.map((v) => v.sku),
-      variesBy: { specifications: names.map((n) => ({ name: n, values: [...new Set(ebayOpts.map((o) => o[n]).filter(Boolean))] })) },
+      variesBy: { ...(variesBy ? { aspectsImageVariesBy: [variesBy] } : {}), specifications: names.map((n) => ({ name: n, values: [...new Set(ebayOpts.map((o) => o[n]).filter(Boolean))] })) },
     },
   }));
 
