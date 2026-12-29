@@ -11,7 +11,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
+import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -216,7 +216,7 @@ export async function saveSettingsAction(f: FormData) {
   // Each settings page saves only its own boxes; tick boxes only when the page shows them.
   for (const k of SETTING_KEYS) {
     if (k === "erase_months" || k === "temu_erase_days" || k === "privacy_email") continue; // admins only, on My data
-    if (k === "po_auto_send" || k === "shipping_auto" || k === "vary_titles" || k === "stock_auto" || k === "stock_alert_email") {
+    if (k === "shipping_auto" || k === "vary_titles" || k === "stock_auto" || k === "stock_alert_email") {
       if (f.has(`has_${k}`)) setSetting(k, f.get(k) === "on" ? "1" : "0");
     } else {
       const v = f.get(k);
@@ -598,18 +598,33 @@ export async function savePrivacyEmailAction(f: FormData) {
   redirect("/settings/data?privacy=1#privacy");
 }
 
+/** The Auto / Manual button for one supplier's purchase orders. */
+export async function setAutoSendAction(supplierId: number, on: boolean) {
+  await requireUser();
+  setAutoSend(Number(supplierId), on === true);
+  revalidatePath("/purchasing");
+  revalidatePath("/suppliers");
+  revalidatePath(`/suppliers/${Number(supplierId)}`);
+}
+
 /** Cut-off time and when-to-send for every supplier, from the Purchase orders page. */
 export async function saveCutoffsAction(f: FormData) {
   await requireUser();
   const d = db();
   const up = d.prepare(`UPDATE suppliers SET cutoff_time = ?, order_mode = ? WHERE id = ?`);
+  const get = d.prepare(`SELECT name, cutoff_time, order_mode, auto_send FROM suppliers WHERE id = ?`);
+  const tomorrow: string[] = [];
   d.transaction(() => {
     for (const id of f.getAll("sid").map(Number).filter(Boolean)) {
       const t = String(f.get(`cut_${id}`) ?? "").trim();
-      up.run(/^\d{2}:\d{2}$/.test(t) ? t : null, f.get(`mode_${id}`) === "instant" ? "instant" : "cutoff", id);
+      const old = get.get(id) as { name: string; cutoff_time: string | null; order_mode: string; auto_send: number } | undefined;
+      const cut = /^\d{2}:\d{2}$/.test(t) ? t : null;
+      const mode = f.get(`mode_${id}`) === "instant" ? "instant" : "cutoff";
+      up.run(cut, mode, id);
+      if (old?.auto_send && mode === "cutoff" && (cut !== old.cutoff_time || old.order_mode === "instant") && skipPassedCutoff(id)) tomorrow.push(old.name);
     }
   })();
-  redirect("/purchasing" + q({ msg: "Cut-off times saved." }) + "#cutoffs");
+  redirect("/purchasing" + q({ msg: `Cut-off times saved.${tomorrow.length ? ` That time has already passed today for ${tomorrow.join(", ")}, so automatic orders start tomorrow. To order today, use the buttons under To order now.` : ""}` }) + "#cutoffs");
 }
 
 // ---------- Stock control ----------

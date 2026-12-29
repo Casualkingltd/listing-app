@@ -783,6 +783,13 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL DEFAULT (datetime('now')),
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  // Purchase orders: Auto or Manual for each supplier, in place of one switch for all of them (Settings → Miscellaneous).
+  // Daily cut-off suppliers keep what that switch said. "Straight away" ones start on Manual: they now also order when
+  // a shop's own orders come in (it was CSV imports only), so that waits until the seller presses Auto.
+  `ALTER TABLE suppliers ADD COLUMN auto_send INTEGER NOT NULL DEFAULT 0;
+   UPDATE suppliers SET auto_send = 1 WHERE order_mode != 'instant' AND EXISTS (SELECT 1 FROM settings WHERE key = 'po_auto_send' AND value = '1');
+   DELETE FROM settings WHERE key = 'po_auto_send';
+   INSERT INTO job_runs (key, last_date) SELECT 'po-last-order', COALESCE(MAX(id), 0) FROM orders WHERE 1 ON CONFLICT(key) DO NOTHING;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -823,6 +830,7 @@ export type Supplier = {
   basket_mode: string;
   basket_url: string | null;
   fulfilment: string; // collection | delivery
+  auto_send: number; // 1: purchase orders are made and sent by themselves; 0: only when the seller presses a button
 };
 
 export type ProductRow = {

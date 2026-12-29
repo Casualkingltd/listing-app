@@ -11,7 +11,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
   const { saved } = await searchParams;
   const s = getSettings();
   const now = ukNow();
-  const check = (k: "po_auto_send" | "shipping_auto" | "vary_titles" | "stock_auto" | "stock_alert_email", label: string, on = s[k] === "1") => (
+  const check = (k: "shipping_auto" | "vary_titles" | "stock_auto" | "stock_alert_email", label: string, on = s[k] === "1") => (
     <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
       <input type="hidden" name={`has_${k}`} value="1" />
       <input type="checkbox" name={k} defaultChecked={on} style={{ width: "auto" }} /> {label}
@@ -23,8 +23,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
         <input type="hidden" name="back" value="/settings/misc" />
         <div className="card stack">
           <h2 style={{ marginTop: 0 }}>Daily workflow</h2>
-          <p className="hint">UK time now: {now.time}. Each supplier&apos;s order cut-off is set on the Suppliers page.</p>
-          {check("po_auto_send", "Create and email each supplier's purchase order automatically at its cut-off time")}
+          <p className="hint">UK time now: {now.time}. Each supplier&apos;s order cut-off, and its Auto or Manual button, are on <a href="/purchasing#cutoffs">Purchase orders</a>.</p>
           {!emailConfigured() && <p className="warn">Email is not set up yet, so purchase orders will be created but not sent. Add the SMTP settings in your hosting variables.</p>}
           {check("shipping_auto", "Create the shipping file automatically at the dispatch cut-off")}
           <div className="grid2">

@@ -1,6 +1,6 @@
 import { db, type Supplier } from "./db";
 import { getSettings, ukNow } from "./settings";
-import { autoSend, createPurchaseOrder } from "./purchasing";
+import { autoSend, createPurchaseOrder, sendInstantForNewOrders } from "./purchasing";
 import { createShippingBatch } from "./shipping";
 import { pushStockAll, syncAll } from "./connectors";
 import { applyDefaultLevels, applySpeedLevels, emailAlerts } from "./stockControl";
@@ -28,15 +28,16 @@ export async function tick(now = new Date()) {
   const filled = applyDefaultLevels(moveStock);
   if (filled) console.log(`[scheduler] ${filled} SKU(s) now kept at the default stock level`);
 
-  if (s.po_auto_send === "1") {
-    const suppliers = db().prepare(`SELECT * FROM suppliers WHERE order_mode != 'instant' AND cutoff_time IS NOT NULL AND cutoff_time != ''`).all() as Supplier[];
-    for (const sup of suppliers) {
-      const key = `po:${sup.id}`;
-      if (sup.cutoff_time! > time || ranToday(key, date)) continue;
-      markRan(key, date);
-      const id = createPurchaseOrder(sup.id);
-      if (id && (await autoSend(id)) === "failed") console.error(`[scheduler] PO ${id} email failed`);
-    }
+  // Suppliers set to Auto. On Manual nothing is made or sent until the seller presses a button.
+  const suppliers = db().prepare(`SELECT * FROM suppliers WHERE auto_send = 1 AND order_mode != 'instant' AND cutoff_time IS NOT NULL AND cutoff_time != ''`).all() as Supplier[];
+  for (const sup of suppliers) {
+    const key = `po:${sup.id}`;
+    if (sup.cutoff_time! > time || ranToday(key, date)) continue;
+    // Read again: an earlier supplier's email can take a while, and Manual may have been pressed meanwhile.
+    if (!(db().prepare(`SELECT auto_send FROM suppliers WHERE id = ?`).get(sup.id) as { auto_send: number } | undefined)?.auto_send) continue;
+    markRan(key, date);
+    const id = createPurchaseOrder(sup.id);
+    if (id && (await autoSend(id)) === "failed") console.error(`[scheduler] PO ${id} email failed`);
   }
 
   // Stock levels that follow sales speed: once a day, early, before the first purchase orders.
@@ -87,6 +88,7 @@ export async function syncTick() {
     } else {
       await pushStockAll();
     }
+    await sendInstantForNewOrders();
   } finally {
     g.__syncing = false;
   }

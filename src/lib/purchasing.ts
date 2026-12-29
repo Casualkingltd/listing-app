@@ -277,10 +277,30 @@ async function poThumbnails(lines: POLine[]): Promise<Map<number, { cid: string;
   return out;
 }
 
-/** For suppliers set to "send straight away": order any shortfall now. */
+/** Auto or Manual for one supplier's purchase orders. */
+export function setAutoSend(supplierId: number, on: boolean) {
+  const old = db().prepare(`SELECT auto_send FROM suppliers WHERE id = ?`).get(supplierId) as { auto_send: number } | undefined;
+  if (!old || !!old.auto_send === on) return;
+  if (on) skipPassedCutoff(supplierId);
+  db().prepare(`UPDATE suppliers SET auto_send = ? WHERE id = ?`).run(on ? 1 : 0, supplierId);
+}
+
+/** When Auto is pressed, or a cut-off is typed, after that time has gone today, the first automatic order is tomorrow's.
+ *  Otherwise the supplier would be emailed within a minute, before the seller could look at it. */
+export function skipPassedCutoff(supplierId: number): boolean {
+  const { date, time } = ukNow();
+  const s = db().prepare(`SELECT cutoff_time FROM suppliers WHERE id = ?`).get(supplierId) as { cutoff_time: string | null } | undefined;
+  if (!s?.cutoff_time || s.cutoff_time > time) return false;
+  db()
+    .prepare(`INSERT INTO job_runs (key, last_date) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET last_date = excluded.last_date`)
+    .run(`po:${supplierId}`, date);
+  return true;
+}
+
+/** For suppliers on Auto set to "send straight away": order any shortfall now. */
 export async function sendInstantOrders(): Promise<number[]> {
   const ids: number[] = [];
-  const sups = db().prepare(`SELECT id, send_via FROM suppliers WHERE order_mode = 'instant'`).all() as { id: number; send_via: string }[];
+  const sups = db().prepare(`SELECT id, send_via FROM suppliers WHERE order_mode = 'instant' AND auto_send = 1`).all() as { id: number; send_via: string }[];
   for (const s of sups) {
     const id = createPurchaseOrder(s.id);
     if (!id) continue;
@@ -293,6 +313,17 @@ export async function sendInstantOrders(): Promise<number[]> {
     }
   }
   return ids;
+}
+
+/** Runs after every sync: when customer orders have come in since last time (a shop, a CSV or typed by hand),
+ *  suppliers on Auto and "straight away" are ordered from. */
+export async function sendInstantForNewOrders(): Promise<number[]> {
+  const d = db();
+  const last = (d.prepare(`SELECT COALESCE(MAX(id), 0) n FROM orders`).get() as { n: number }).n;
+  const seen = Number((d.prepare(`SELECT last_date FROM job_runs WHERE key = 'po-last-order'`).get() as { last_date: string } | undefined)?.last_date ?? 0);
+  if (last <= seen) return [];
+  d.prepare(`INSERT INTO job_runs (key, last_date) VALUES ('po-last-order', ?) ON CONFLICT(key) DO UPDATE SET last_date = excluded.last_date`).run(String(last));
+  return sendInstantOrders();
 }
 
 /** Book goods in: adds received units to stock. Closes the PO when everything has arrived. */

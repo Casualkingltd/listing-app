@@ -7,7 +7,6 @@ export const SETTING_KEYS = [
   "business_phone",
   "vat_number",
   "dispatch_cutoff", // HH:MM, UK time
-  "po_auto_send", // "1" to email POs automatically at each supplier's cut-off
   "shipping_auto", // "1" to create the shipping file automatically at the dispatch cut-off
   "default_service", // Click & Drop service, e.g. "Royal Mail Tracked 48"
   "default_weight_g",

@@ -1,14 +1,28 @@
 import Link from "next/link";
-import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
-import { getSettings, ukNow, ukToUtc } from "@/lib/settings";
+import { allShortfalls, getPO, listPOs, sendsByEmail } from "@/lib/purchasing";
+import { ukNow, ukToUtc } from "@/lib/settings";
 import { listSuppliers } from "@/lib/products";
 import { initials } from "@/lib/skus";
 import { emailConfigured } from "@/lib/email";
 import { createAllPOsAction, createPOAction, deletePOAction, doneOrderingAction, restorePOAction, saveCutoffsAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Queues } from "./Queues";
+import { AutoSend } from "./AutoSend";
+import type { Supplier } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
+
+/** What will happen by itself for this supplier, and what is still missing for it. */
+function sendNote(x: Supplier): { text: string; missing?: boolean } {
+  if (!x.auto_send) return { text: "Nothing goes until you press send." };
+  const instant = x.order_mode === "instant";
+  if (!instant && !x.cutoff_time) return { text: "Set a daily cut-off. Until then nothing goes by itself.", missing: true };
+  const when = instant ? "when customer orders come in" : `at ${x.cutoff_time} every day`;
+  if (!sendsByEmail(x.send_via))
+    return { text: `Order made ready ${when}. ${x.send_via === "webstore" ? "You pay on their website." : "You press send in WhatsApp."}` };
+  if (!x.email?.trim()) return { text: `No email address, so orders are made ${when} but wait in Ready to send.`, missing: true };
+  return { text: `Emailed ${when}.` };
+}
 
 export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; d?: string; t?: string; deleted?: string }> }) {
   const { msg, d, t, deleted } = await searchParams;
@@ -23,7 +37,6 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const seen = (lines: { product_id: number; need: number }[]) => lines.map((l) => `${l.product_id}:${l.need}`).join(",");
   const doneText = upTo ? `Done up to ${upToText}` : "Done till now";
   const pos = listPOs();
-  const s = getSettings();
   return (
     <>
       <div className="spread">
@@ -32,23 +45,26 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       </div>
       {msg && <p className="warn" id="notice">{msg}</p>}
       <p className="muted">
-        {s.po_auto_send === "1"
-          ? "Automatic: at each supplier's cut-off time, the app creates the purchase order for what you have sold beyond your stock and emails it."
-          : "Automatic sending is off. Turn it on in Settings → Miscellaneous, or create and send the orders here."}
+        Choose Auto or Manual for each supplier below. <strong>Auto</strong>: the purchase order for what you have sold beyond your stock is made and emailed by itself.
+        {" "}<strong>Manual</strong>: nothing is made or sent until you press a button under To order now.
         {!emailConfigured() && " Email is not set up yet, so orders are created but not emailed."}
       </p>
 
-      <h2 id="cutoffs">Daily order cut-off times</h2>
-      <p className="hint">One place for every supplier. At each cut-off time (UK time) the app gathers what you have sold and makes that supplier&apos;s purchase order.</p>
+      <h2 id="cutoffs">Auto or manual sending, and cut-off times</h2>
+      <p className="hint">Auto and Manual are saved as soon as you press them. Times are UK time. If you press Auto after today&apos;s cut-off, the first order goes tomorrow. &quot;Straight away&quot; suppliers on Auto are sent everything on their To order list each time new customer orders come in.</p>
       {suppliers.length === 0 ? <p className="muted">No suppliers yet. <a href="/suppliers?add=1">Add a supplier</a>.</p> : (
         <form action={saveCutoffsAction} className="card">
           <table className="po-cut">
-            <thead><tr><th>Code</th><th>Supplier</th><th>When to send</th><th>Daily cut-off</th><th>Sends by</th></tr></thead>
+            <thead><tr><th>Code</th><th>Supplier</th><th>Sending</th><th>When to send</th><th>Daily cut-off</th><th>Sends by</th></tr></thead>
             <tbody>
               {suppliers.map((x) => (
                 <tr key={x.id}>
                   <td><span className="sup-code">{code(x)}</span><input type="hidden" name="sid" value={x.id} /></td>
                   <td><a href={`/suppliers/${x.id}`}>{x.name}</a></td>
+                  <td className="po-send">
+                    <AutoSend id={x.id} name={x.name} on={!!x.auto_send} />
+                    <div className={sendNote(x).missing ? "error" : "hint"}>{sendNote(x).text}</div>
+                  </td>
                   <td>
                     <select name={`mode_${x.id}`} defaultValue={x.order_mode}>
                       <option value="cutoff">Once a day at the cut-off</option>
@@ -85,7 +101,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
             <div className="card" key={supplier.id}>
               <div className="spread">
                 <h3 style={{ margin: 0 }}>
-                  {supplier.name} <span className="muted">cut-off {supplier.cutoff_time || "not set"}</span>
+                  {supplier.name} <span className="muted">{supplier.auto_send ? "Auto" : "Manual"}, {supplier.order_mode === "instant" ? "straight away" : `cut-off ${supplier.cutoff_time || "not set"}`}</span>
                 </h3>
                 <div className="row">
                 <form action={doneOrderingAction}>

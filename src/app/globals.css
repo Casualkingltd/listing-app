@@ -512,6 +512,13 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .po-cut td { vertical-align: middle; }
 .po-cut input[type=time] { width: 150px; }
 .po-cut select { max-width: 280px; }
+.po-send { min-width: 210px; max-width: 280px; }
+.po-send .hint, .po-send .error { font-size: 12px; margin-top: 4px; }
+.seg { display: inline-flex; border: 1px solid #d0d5dd; border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; box-shadow: none; background: #fff; color: #475467; padding: 6px 14px; }
+.seg button:hover { background: #f2f4f7; }
+.seg button[aria-pressed=true] { background: #475467; color: #fff; }
+.seg button.auto[aria-pressed=true] { background: #128c4a; }
 
 /* Home dashboard */
 .dash-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 18px 0; }
