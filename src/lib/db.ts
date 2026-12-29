@@ -792,6 +792,24 @@ const MIGRATIONS: string[] = [
    INSERT INTO job_runs (key, last_date) SELECT 'po-last-order', COALESCE(MAX(id), 0) FROM orders WHERE 1 ON CONFLICT(key) DO NOTHING;`,
   // When the order was ticked off the packing list (src/lib/packingList.ts).
   `ALTER TABLE orders ADD COLUMN packed_at TEXT;`,
+  // Orders CSV files, downloaded and imported, with the order lines in each (src/lib/orderFiles.ts).
+  // A file for one supplier holds only that supplier's lines. item_id is 0 for an order that came in without items. cut: the cut-off used (src/lib/cutoff.ts).
+  `CREATE TABLE order_files (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     kind TEXT NOT NULL,                         -- export (downloaded) or import
+     name TEXT,
+     cut TEXT NOT NULL DEFAULT 'none',
+     user_id INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE order_file_items (
+     file_id INTEGER NOT NULL REFERENCES order_files(id) ON DELETE CASCADE,
+     order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+     item_id INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (file_id, order_id, item_id)
+   ) WITHOUT ROWID;
+   CREATE INDEX order_file_items_order ON order_file_items(order_id);
+   ALTER TABLE purchase_orders ADD COLUMN cut TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

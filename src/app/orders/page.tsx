@@ -12,6 +12,7 @@ import { addOrderGroupAction, deleteOrderGroupAction, importOrdersAction } from 
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { SubmitButton } from "@/components/SubmitButton";
 import { db } from "@/lib/db";
+import { ukNow } from "@/lib/settings";
 import { OrdersList } from "./OrdersList";
 
 export const dynamic = "force-dynamic";
@@ -24,13 +25,14 @@ const TABS = [
   ["all", "All"],
 ] as const;
 
-export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string; view?: string; period?: string; by?: string; sort?: string; page?: string }> }) {
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string; view?: string; period?: string; by?: string; sort?: string; page?: string; csv?: string; file?: string }> }) {
   const sp = await searchParams;
   const user = await requireUser();
   // One set of filters for both layouts; the layout (list or table) is only how the rows look.
   const layout = sp.view === "table" ? "table" : "list";
-  const { status, period, by, sort, orders: found, raw, groups, current, want } = findOrders(user, sp);
+  const { status, period, by, sort, csv, file, orders: found, raw, groups, current, want } = findOrders(user, sp);
   const accounts = listAccounts();
+  const now = ukNow();
   const serviceOpts = serviceChoices();
   // 200 orders a page.
   const PER = 200;
@@ -42,7 +44,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     const search = want ? `search by ${by === "any" ? "any detail" : by}: ${found.length && ["ref", "sku", "title", "item", "tracking"].includes(by) ? `"${want}"` : `text of ${want.length} characters (not kept)`}` : "no search";
     await auditOrdersList(
       user,
-      [`Orders list: ${status}`, period === "all" ? "all dates" : `last ${period} days`, ...(current ? [`group ${current.label}`] : []), search, `page ${pageNo} of ${pages}`].join(", "),
+      [`Orders list: ${status}`, period === "all" ? "all dates" : `last ${period} days`, ...(current ? [`group ${current.label}`] : []), ...(csv ? [`CSV: ${csv}`] : []), ...(file ? [`orders file ${file}`] : []), search, `page ${pageNo} of ${pages}`].join(", "),
       shown(pageRows.map((o) => raw.get(o.id)!)),
     );
   }
@@ -53,7 +55,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     counts.all += r.n;
   }
   const query: Record<string, string> = Object.fromEntries(
-    Object.entries({ status, period, by, q: sp.q ?? "", sort, group: current?.key ?? "", view: layout === "table" ? "table" : "" }).filter(([, v]) => v),
+    Object.entries({ status, period, by, q: sp.q ?? "", sort, csv, file: file ? String(file) : "", group: current?.key ?? "", view: layout === "table" ? "table" : "" }).filter(([, v]) => v),
   );
   const viewHref = (v: string) => {
     const u = new URLSearchParams(v === "table" ? { view: "table", ...(current ? { group: current.key } : {}) } : query);
@@ -69,6 +71,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <div className="row" style={{ gap: 8 }}>
           <UndoBar {...undoState(user.id)} />
           <RefreshButton />
+          <Link className="button secondary" href="/orders/files">Orders files (CSV)</Link>
           <Link className="button secondary" href="/settings/shipping-accounts">Shipping integration</Link>
         </div>
       </div>
@@ -91,6 +94,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               </select>
             </label>
           </div>
+          <div className="row">
+            <b>Take orders:</b>
+            <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="radio" name="take" value="none" defaultChecked style={{ width: "auto" }} /> No cut-off time: every order in the file, till now</label>
+            <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="radio" name="take" value="time" style={{ width: "auto" }} /> Only orders placed up to</label>
+            <input type="date" name="d" defaultValue={now.date} aria-label="Date" style={{ width: 160 }} />
+            <input type="time" name="t" defaultValue={now.time} aria-label="Time (UK)" style={{ width: 120 }} />
+          </div>
           <div><SubmitButton pending="Importing...">Import orders</SubmitButton></div>
         </form>
       </details>
@@ -107,7 +117,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       )}
       <OrdersList
         layout={layout}
-        filters={{ status, period, by, q: sp.q ?? "", counts, group: current?.key }}
+        filters={{ status, period, by, q: sp.q ?? "", counts, group: current?.key, csv, file }}
         orders={pageRows}
         total={found.length}
         sum={sum}

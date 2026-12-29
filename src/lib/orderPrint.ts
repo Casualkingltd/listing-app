@@ -10,22 +10,22 @@ import type { OrderRow } from "./shipping";
 // The orders list to print or download as a CSV file. Both come from here, so they always hold the same orders
 // in the same groups and order.
 
-export type PrintLine = Sortable["lines"][number] & { supplier: string; variant: string; image: string | null; price: number | null };
+export type PrintLine = { itemId: number } & Sortable["lines"][number] & { supplier: string; variant: string; image: string | null; price: number | null };
 export type PrintOrder = Omit<Sortable, "lines"> & { o: OrderView; raw: OrderRow; lines: PrintLine[] };
 export type OrderParams = OrderFilters & { ids?: string };
 
 const BUYER: OrderShow[] = ["buyer", "address", "contact"];
 const STAGES = ["new", "labelling", "shipped", "cancelled"];
 
-/** Which orders (ticked ones, or everything that matches the Orders page's filters), grouped and sorted. */
-export function ordersToPrint(user: User, sp: OrderParams, view: OrderPrintView) {
+/** Which orders (ticked ones, or everything that matches the Orders page's filters), grouped and sorted. only: order id -> the lines to keep. */
+export function ordersToPrint(user: User, sp: OrderParams, view: OrderPrintView, only?: Map<number, Set<number>>) {
   const ids = sp.ids == null ? undefined : sp.ids.split(",").map(Number).filter((x) => x > 0);
   const f = findOrders(user, sp, ids);
   const orders: PrintOrder[] = f.orders.map((o) => ({
     id: o.id, orderDate: o.dateIso, o, raw: f.raw.get(o.id)!,
     // An order that came in without its items still gets a line.
-    lines: (o.items.length ? o.items : [{ qty: 0, title: "", sku: "", image: null, options: {}, price: null, row: "", supplier: "" }]).map((i) => ({
-      qty: i.qty, title: i.title, sku: i.sku, row: i.row ?? "", supplier: i.supplier ?? "", image: i.image, price: i.price ?? null,
+    lines: (o.items.length ? o.items : [{ itemId: 0, qty: 0, title: "", sku: "", image: null, options: {}, price: null, row: "", supplier: "" }]).filter((i) => !only || only.get(o.id)?.has(i.itemId ?? 0)).map((i) => ({
+      itemId: i.itemId ?? 0, qty: i.qty, title: i.title, sku: i.sku, row: i.row ?? "", supplier: i.supplier ?? "", image: i.image, price: i.price ?? null,
       variant: Object.entries(i.options ?? {}).map(([k, v]) => `${k}: ${v}`).join(", "),
     })),
   }));

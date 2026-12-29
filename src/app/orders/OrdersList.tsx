@@ -27,6 +27,12 @@ export const PERIODS = [
   ["365", "Last 12 months"],
   ["all", "All time"],
 ] as const;
+export const CSV_CHOICES = [
+  ["", "All"],
+  ["no", "Not downloaded yet"],
+  ["yes", "Already downloaded"],
+  ["imported", "Imported from a file"],
+] as const;
 export const SEARCH_BY = [
   ["any", "Anything"],
   ["ref", "Order number (LF or channel)"],
@@ -54,11 +60,11 @@ const STAGE_HINT: Record<string, string> = {
 const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
 
 export function OrdersFilters({
-  status, period, by, q, sort, counts, view, group,
-}: { status: string; period: string; by: string; q: string; sort: string; counts: Record<string, number>; view: string; group?: string }) {
+  status, period, by, q, sort, counts, view, group, csv, file,
+}: { status: string; period: string; by: string; q: string; sort: string; counts: Record<string, number>; view: string; group?: string; csv?: string; file?: number | null }) {
   const router = useRouter();
   const go = (patch: Record<string, string>) => {
-    const u = new URLSearchParams({ status, period, by, q, sort, ...(group ? { group } : {}), ...(view !== "list" ? { view } : {}), ...patch });
+    const u = new URLSearchParams({ status, period, by, q, sort, csv: csv ?? "", file: file ? String(file) : "", ...(group ? { group } : {}), ...(view !== "list" ? { view } : {}), ...patch });
     for (const [k, v] of [...u.entries()]) if (!v) u.delete(k);
     router.push(`/orders?${u}`);
   };
@@ -79,6 +85,13 @@ export function OrdersFilters({
           {PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
       </label>
+      <label className="eo-pill">
+        <span>CSV:</span>
+        <select value={csv ?? ""} onChange={(e) => go({ csv: e.target.value, page: "" })}>
+          {CSV_CHOICES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </label>
+      {file && <button type="button" className="secondary" title="Show every order again" onClick={() => go({ file: "", page: "" })}>Orders file {file} ✕</button>}
       <form className="eo-search" onSubmit={(e) => { e.preventDefault(); go({ q: text.trim(), page: "" }); }}>
         <label className="eo-pill eo-by">
           <span>Search by:</span>
@@ -99,7 +112,7 @@ export function OrdersList({
   layout, filters, orders, total, sum, from, to, page, pages, sort, couriers, groups, query,
 }: {
   layout: "list" | "table";
-  filters: { status: string; period: string; by: string; q: string; counts: Record<string, number>; group?: string };
+  filters: { status: string; period: string; by: string; q: string; counts: Record<string, number>; group?: string; csv?: string; file?: number | null };
   orders: OrderView[];
   total: number;
   sum: number;
@@ -148,7 +161,7 @@ export function OrdersList({
   return (
     <div className="card eo">
       <OrderToast />
-      <OrdersFilters status={filters.status} period={filters.period} by={filters.by} q={filters.q} sort={sort} counts={filters.counts} view={layout} group={filters.group} />
+      <OrdersFilters status={filters.status} period={filters.period} by={filters.by} q={filters.q} sort={sort} counts={filters.counts} view={layout} group={filters.group} csv={filters.csv} file={filters.file} />
       <div className="spread eo-head">
         <div className="eo-results">
           <b>Results: {total ? `${from}-${to}` : 0} of {total}</b>
@@ -166,7 +179,7 @@ export function OrdersList({
             <>
               <a href={`/print?type=orders&${which}`} target="_blank" rel="noreferrer" title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a list. Choose the layout, then print or download it.`}>Print orders{amount}</a>
               <span className="muted">|</span>
-              <a href={`/orders/csv?${which}`} title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a spreadsheet file. The columns are the ones chosen on Print orders.`}>Download CSV{amount}</a>
+              <a href={`/orders/csv?${which}`} title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a spreadsheet file. The orders are marked as downloaded. The columns are the ones chosen on Print orders.`}>Download CSV{amount}</a>
               <span className="muted">|</span>
               <a href={`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`} target="_blank" rel="noreferrer" title="One slip per order, to put in the parcel">Despatch notes{amount}</a>
               <span className="muted">|</span>
@@ -299,6 +312,7 @@ export function OrdersList({
                             </div>
                           )}
                           {n === 0 && <OrderSigns signs={o.signs} />}
+                          {n === 0 && !!o.csvFiles?.length && <div className="csv-marks">{o.csvFiles.slice(0, 2).map((x) => <Link key={x.id} href={`/orders?status=all&period=all&file=${x.id}`} className={`badge${x.kind === "export" ? " listed" : ""}`}>{x.text}</Link>)}{o.csvFiles.length > 2 && <span className="muted"> and {o.csvFiles.length - 2} more</span>}</div>}
                           {i.productId ? <Link href={`/products/${i.productId}`} className="eo-title">{i.title || i.sku}</Link> : <span className="eo-title">{i.title || i.sku}</span>}
                           {i.listingId && <div className="muted">{i.listingId}</div>}
                           {Object.keys(i.options ?? {}).length > 0 && (

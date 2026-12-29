@@ -15,6 +15,8 @@ import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } fro
 import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
+import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
+import { linesOf, recordFile } from "@/lib/orderFiles";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -34,11 +36,15 @@ export async function importOrdersAction(f: FormData) {
   const text = await fileText(f, "file");
   if (!text) redirect("/orders?msg=" + encodeURIComponent("Choose a CSV file first."));
   const account = Number(f.get("account_id")) || null;
-  const r = importOrders(text, account, user.id);
+  const upTo = f.get("take") === "time" ? cutFromDate(String(f.get("d") ?? ""), String(f.get("t") ?? "")) : NO_CUT;
+  if (!upTo) redirect("/orders?msg=" + encodeURIComponent("Choose the date and time to import orders up to. Nothing was imported."));
+  const r = importOrders(text, account, user.id, upTo);
+  const file = f.get("file");
+  recordFile("import", linesOf(r.ids), { cut: upTo, name: file instanceof File ? file.name : null, userId: user.id });
   let msg: string;
   if (r.missing.length) msg = `Could not find these columns in the file: ${r.missing.join(", ")}.`;
   else {
-    msg = `Imported ${r.added} new orders (${r.items} items). ${r.skipped ? `${r.skipped} were already in and were skipped. ` : ""}`;
+    msg = `Imported ${r.added} new orders (${r.items} items). ${r.skipped ? `${r.skipped} were already in and were skipped. ` : ""}${r.later && upTo.mode !== "none" ? `${r.later} placed after ${ukText(upTo.at)} left out: import the file again when you want them. ` : ""}`;
     const instant = r.added ? await sendInstantOrders() : [];
     if (instant.length) msg += `${instant.length} purchase order(s) sent straight away to local suppliers. `;
     if (r.added) assignCouriers();
@@ -73,7 +79,7 @@ export async function adjustStockAction(f: FormData) {
 export async function createPOAction(f: FormData) {
   await requireUser();
   const supplierId = Number(f.get("supplier_id"));
-  const id = createPurchaseOrder(supplierId, String(f.get("upto") ?? "") || null);
+  const id = createPurchaseOrder(supplierId, readCut(f.get("cut")));
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
   if (f.get("send") === "1") await autoSend(id);
   redirect(`/purchasing/${id}`);
@@ -83,11 +89,11 @@ export async function createPOAction(f: FormData) {
  *  so only orders that come in afterwards are collected for the next one. */
 export async function doneOrderingAction(f: FormData) {
   await requireUser();
-  const upTo = String(f.get("upto") ?? "") || null;
+  const cut = readCut(f.get("cut"));
   const only = Number(f.get("supplier_id")) || null;
   const seen = new Map(String(f.get("seen") ?? "").split(",").filter(Boolean).map((x) => x.split(":").map(Number) as [number, number]));
   const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
-  const made = suppliers.filter((id) => createPurchaseOrder(id, upTo, seen)).length;
+  const made = suppliers.filter((id) => createPurchaseOrder(id, cut, seen)).length;
   redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods arrive, open the purchase order below and book them in." : "Nothing left to mark as done." }) + "#notice");
 }
 
@@ -123,7 +129,7 @@ export async function undoPackedAction(f: FormData) {
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
   const send = f.get("send") === "1";
-  const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id, String(f.get("upto") ?? "") || null)).filter((x): x is number => !!x);
+  const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).filter((x): x is number => !!x);
   let failed = 0;
   let emailed = 0;
   if (send) {

@@ -57,7 +57,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
                   <td>{s.email ? <a href={`mailto:${s.email}`}>{s.email}</a> : <span className="muted">-</span>}</td>
                   <td className="sup-addr">{s.address || <span className="muted">-</span>}</td>
                   <td>{s.webstore_url ? <a href={s.webstore_url} target="_blank" rel="noreferrer">Open</a> : <span className="muted">-</span>}</td>
-                  <td><strong>{s.auto_send ? "Auto" : "Manual"}</strong><br />{s.order_mode === "instant" ? "Straight away" : s.cutoff_time ? `Daily at ${s.cutoff_time}` : "Cut-off not set"}<br /><span className="hint">by {({ whatsapp: "WhatsApp", both: "email + WhatsApp", webstore: "their website" } as Record<string, string>)[s.send_via] ?? "email"}</span></td>
+                  <td><strong>{s.auto_send ? "Auto" : "Manual"}</strong><br />{s.order_mode === "instant" ? "No cut-off time (straight away)" : s.cutoff_time ? `Daily at ${s.cutoff_time}` : "Cut-off not set"}<br /><span className="hint">by {({ whatsapp: "WhatsApp", both: "email + WhatsApp", webstore: "their website" } as Record<string, string>)[s.send_via] ?? "email"}</span></td>
                   <td>{counts[s.id] ?? 0}</td>
                 </tr>
               ))}

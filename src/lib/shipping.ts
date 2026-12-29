@@ -45,6 +45,7 @@ export type OrderRow = {
 };
 
 export type ItemRow = {
+  id: number;
   order_id: number;
   order_ref: string;
   product_id: number | null;
@@ -89,7 +90,7 @@ export function itemsFor(orderIds: number[]): ItemRow[] {
   if (!orderIds.length) return [];
   return db()
     .prepare(
-      `SELECT oi.order_id, o.order_ref, oi.product_id, oi.sku, oi.title, oi.qty, oi.price, oi.item_ref, oi.image_url,
+      `SELECT oi.id, oi.order_id, o.order_ref, oi.product_id, oi.sku, oi.title, oi.qty, oi.price, oi.item_ref, oi.image_url,
          p.stock_location, p.weight_g, p.title AS product_title, s.name AS supplier_name
        FROM order_items oi JOIN orders o ON o.id = oi.order_id
        LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id

@@ -2,6 +2,7 @@ import { db, type Supplier } from "./db";
 import { sendEmail } from "./email";
 import { getSettings, ukNow } from "./settings";
 import { moveStock } from "./orders";
+import { afterCutSql, cutArgs, cutText, NO_CUT, type Cut } from "./cutoff";
 import { toCsv } from "./csv";
 import sharp from "sharp";
 import fs from "node:fs";
@@ -27,12 +28,12 @@ export type ShortfallLine = {
  * minus anything already on an open PO. Stock above the level absorbs sales, so nothing is
  * ordered until it drops below it. SKUs whose supplier is out of stock are left off.
  */
-/** What to order from a supplier. With upTo (UTC ISO time), only customer orders placed up to then count:
+/** What to order from a supplier. With a cut-off, only customer orders up to it count:
  *  units sold after it are added back to stock first. */
-export function shortfall(supplierId: number, upTo?: string | null): ShortfallLine[] {
-  const later = upTo
+export function shortfall(supplierId: number, cut: Cut = NO_CUT): ShortfallLine[] {
+  const later = cut.mode !== "none"
     ? `COALESCE((SELECT SUM(i.qty) FROM order_items i JOIN orders o ON o.id = i.order_id
-                 WHERE i.product_id = p.id AND o.status != 'cancelled' AND replace(o.order_date, ' ', 'T') > @upTo), 0)`
+                 WHERE i.product_id = p.id AND (o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND o.shipped_at IS NOT NULL)) AND ${afterCutSql(cut)}), 0)`
     : "0";
   const rows = db()
     .prepare(
@@ -43,23 +44,23 @@ export function shortfall(supplierId: number, upTo?: string | null): ShortfallLi
        FROM products p WHERE p.supplier_id = @sid AND p.supplier_oos = 0 AND p.stock_qty < MAX(COALESCE(p.keep_qty, 0), 0)
          AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)) WHERE stock_qty < level`,
     )
-    .all(upTo ? { sid: supplierId, upTo } : { sid: supplierId }) as (Omit<ShortfallLine, "need"> & { level: number })[];
+    .all({ sid: supplierId, ...cutArgs(cut) }) as (Omit<ShortfallLine, "need"> & { level: number })[];
   return rows
     .map(({ level, ...r }) => ({ ...r, level, need: level - r.stock_qty - r.on_order }))
     .filter((r) => r.need > 0)
     .sort((a, b) => a.sku.localeCompare(b.sku));
 }
 
-export function allShortfalls(upTo?: string | null) {
+export function allShortfalls(cut: Cut = NO_CUT) {
   const suppliers = db().prepare(`SELECT * FROM suppliers ORDER BY name`).all() as Supplier[];
-  return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id, upTo) }));
+  return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id, cut) }));
 }
 
 /** Creates a PO for the current shortfall. Returns the PO id, or null if nothing is needed.
  *  With done (product id -> units shown on the screen), the PO is saved as already ordered: nothing is sent,
  *  and units sold since the page was opened are left for the next order. */
-export function createPurchaseOrder(supplierId: number, upTo?: string | null, done?: Map<number, number>): number | null {
-  let lines = shortfall(supplierId, upTo);
+export function createPurchaseOrder(supplierId: number, cut: Cut = NO_CUT, done?: Map<number, number>): number | null {
+  let lines = shortfall(supplierId, cut);
   if (done) lines = lines.map((l) => ({ ...l, need: Math.min(l.need, done.get(l.product_id) ?? 0) })).filter((l) => l.need > 0);
   if (!lines.length) return null;
   const d = db();
@@ -71,7 +72,7 @@ export function createPurchaseOrder(supplierId: number, upTo?: string | null, do
   d.transaction(() => {
     const sup = d.prepare(`SELECT fulfilment FROM suppliers WHERE id = ?`).get(supplierId) as { fulfilment: string | null } | undefined;
     const ful = sup?.fulfilment === "delivery" ? "delivery" : "collection";
-    id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number, fulfilment) VALUES (?, ?, ?)`).run(supplierId, poNumber, ful).lastInsertRowid);
+    id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number, fulfilment, cut) VALUES (?, ?, ?, ?)`).run(supplierId, poNumber, ful, cutText(cut)).lastInsertRowid);
     if (done) markPO(id, "done");
     const ins = d.prepare(
       `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -108,6 +109,8 @@ export type PO = {
   done_at: string | null;
   /** Last time its items or quantities were changed. */
   edited_at: string | null;
+  /** The cut-off it was made with (src/lib/cutoff.ts); null on ones made before this was kept. */
+  cut: string | null;
 };
 export type POLine = {
   id: number;

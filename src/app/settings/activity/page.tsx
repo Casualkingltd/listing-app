@@ -11,6 +11,7 @@ const PAGES: [RegExp, string][] = [
   [/^\/orders$/, "Orders"],
   [/^\/orders\/labels$/, "Orders, print labels"],
   [/^\/orders\/csv$/, "Orders, CSV file"],
+  [/^\/orders\/files(\/|$)/, "Orders files"],
   [/^\/orders\/\d+$/, "Order details"],
   [/^\/print$/, "Printing: despatch notes, packing and orders lists"],
   [/^\/shipping(\/batch\/\d+)?$/, "Despatch"],

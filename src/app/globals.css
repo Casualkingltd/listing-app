@@ -507,8 +507,15 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .sup-add { margin: 10px 0 18px; }
 .sup-add .card { margin-top: 10px; }
 /* Purchase orders: cut-off times and order-up-to */
-.po-upto { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
-.po-upto label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.cut-pick .row { gap: 10px; }
+.cut-pick .seg form + form { border-left: 1px solid #d0d5dd; }
+.cut-pick .seg button[aria-pressed=true] { background: #1d4ed8; color: #fff; }
+.cut-time input { width: 150px; }
+.cut-time.on input { border-color: #1d4ed8; }
+.of-filter { align-items: end; }
+.of-filter label { width: 210px; }
+.csv-marks { margin: 4px 0; }
+.csv-marks .badge { margin-right: 6px; text-decoration: none; }
 .po-cut td { vertical-align: middle; }
 .po-cut input[type=time] { width: 150px; }
 .po-cut select { max-width: 280px; }

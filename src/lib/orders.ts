@@ -2,6 +2,7 @@ import { idFromOrderNo } from "@/lib/orderNo";
 import { parse } from "csv-parse/sync";
 import { db } from "./db";
 import { afterStockMove } from "./stockControl";
+import { dateAfterCut, NO_CUT, type Cut } from "./cutoff";
 
 // ---------- CSV reading with flexible column names ----------
 
@@ -101,11 +102,11 @@ export function moveStock(productId: number, change: number, reason: string, ref
 
 // ---------- Orders ----------
 
-export type ImportResult = { added: number; skipped: number; items: number; unknownSkus: string[]; missing: string[] };
+export type ImportResult = { added: number; skipped: number; items: number; unknownSkus: string[]; missing: string[]; ids: number[]; later: number };
 
-export function importOrders(text: string, accountId: number | null, userId?: number): ImportResult {
+export function importOrders(text: string, accountId: number | null, userId?: number, cut: Cut = NO_CUT): ImportResult {
   const rows = readCsv(text);
-  const result: ImportResult = { added: 0, skipped: 0, items: 0, unknownSkus: [], missing: [] };
+  const result: ImportResult = { added: 0, skipped: 0, items: 0, unknownSkus: [], missing: [], ids: [], later: 0 };
   if (!rows.length) return result;
   const col = mapColumns(Object.keys(rows[0]));
   for (const f of ["order_ref", "qty"]) if (!col[f]) result.missing.push(f === "order_ref" ? "order number" : "quantity");
@@ -141,8 +142,13 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
       const head = lines.find((l) => get(l, "postcode") || get(l, "address1")) ?? lines[0];
       const items = lines.filter((l) => get(l, "sku") || get(l, "title"));
       if (!items.length) continue;
+      const rawDate = get(head, "order_date");
+      if (dateAfterCut(rawDate, parseDate(rawDate), cut)) {
+        result.later++;
+        continue;
+      }
       const o = insOrder.run(
-        accountId, ref, parseDate(get(head, "order_date")), get(head, "buyer_name") || null,
+        accountId, ref, parseDate(rawDate), get(head, "buyer_name") || null,
         get(head, "address1") || null, get(head, "address2") || null, get(head, "address3") || null,
         get(head, "city") || null, get(head, "county") || null, get(head, "postcode") || null,
         get(head, "country") || "GB", get(head, "phone") || null, get(head, "email") || null,
@@ -150,6 +156,7 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
       );
       const orderId = Number(o.lastInsertRowid);
       result.added++;
+      result.ids.push(orderId);
       for (const l of items) {
         const sku = get(l, "sku");
         const qty = Math.max(1, parseInt(get(l, "qty") || "1", 10) || 1);
@@ -213,13 +220,15 @@ function openUnits() {
   const orders = d.prepare(`SELECT id, order_ref, dec(postcode) AS postcode FROM orders WHERE status IN ('new','labelling')`).all() as { id: number; order_ref: string; postcode: string | null }[];
   const items = d.prepare(`SELECT order_id, qty, sku FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('new','labelling')) ORDER BY id`).all() as { order_id: number; qty: number; sku: string | null }[];
   return orders.map((o) => ({
+    id: o.id,
     order_ref: o.order_ref,
     postcode: (o.postcode ?? "").replace(/\s/g, "").toUpperCase(),
     units: items.filter((i) => i.order_id === o.id).map((i) => `${i.qty}x${i.sku ?? "?"}`).join(",").replace(/\s/g, "").toLowerCase(),
   }));
 }
 
-export function importTracking(text: string): TrackingResult {
+/** With fileId, only orders in that orders file (src/lib/orderFiles.ts) are changed. */
+export function importTracking(text: string, fileId?: number): TrackingResult {
   const rows = readCsv(text);
   const res: TrackingResult = { updated: 0, notFound: [], missing: [] };
   if (!rows.length) return res;
@@ -228,9 +237,10 @@ export function importTracking(text: string): TrackingResult {
   if (!col.tracking) res.missing.push("tracking number");
   if (res.missing.length) return res;
   const d = db();
+  const inFile = fileId == null ? null : new Set((d.prepare(`SELECT order_id FROM order_file_items WHERE file_id = ?`).all(fileId) as { order_id: number }[]).map((r) => r.order_id));
   const upd = d.prepare(
     `UPDATE orders SET tracking_number = ?, carrier = COALESCE(?, carrier, 'Royal Mail'), status = 'shipped',
-     shipped_at = COALESCE(shipped_at, datetime('now')), tracking_sent = 0 WHERE order_ref = ? AND status != 'cancelled'`,
+     shipped_at = COALESCE(shipped_at, datetime('now')), tracking_sent = 0 WHERE order_ref = ? AND status NOT IN ('cancelled','deleted')${fileId == null ? "" : ` AND id IN (SELECT order_id FROM order_file_items WHERE file_id = ${Number(fileId)})`}`,
   );
   d.transaction(() => {
     for (const r of rows) {
@@ -249,7 +259,7 @@ export function importTracking(text: string): TrackingResult {
       // waiting to ship with exactly those items (and the same postcode when the file has one).
       if (!n) {
         const pc = col.postcode ? (r[col.postcode] ?? "").replace(/\s/g, "").toUpperCase() : "";
-        const hits = openUnits().filter((o) => o.units === ref.replace(/\s/g, "").toLowerCase() && (!pc || o.postcode === pc));
+        const hits = openUnits().filter((o) => (!inFile || inFile.has(o.id)) && o.units === ref.replace(/\s/g, "").toLowerCase() && (!pc || o.postcode === pc));
         if (hits.length === 1) n = upd.run(tn, carrier, hits[0].order_ref).changes;
       }
       if (n) res.updated += n;

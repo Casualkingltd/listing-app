@@ -30,6 +30,7 @@ export default async function ShippingPage({ searchParams }: { searchParams: Pro
       <div className="spread">
         <h1>Despatch</h1>
         <div className="row">
+          <Link className="button secondary" href="/orders/files">Orders files (CSV)</Link>
           <Link className="button secondary" href="/print?type=packlist">Packing list</Link>
           <Link className="button secondary" href="/settings/shipping-accounts">Shipping integration</Link>
         </div>

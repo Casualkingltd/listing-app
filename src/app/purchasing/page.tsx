@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { allShortfalls, getPO, listPOs, sendsByEmail } from "@/lib/purchasing";
-import { ukNow, ukToUtc } from "@/lib/settings";
+import { cutText, readCut, ukText } from "@/lib/cutoff";
+import { CutoffPicker } from "@/components/CutoffPicker";
 import { listSuppliers } from "@/lib/products";
 import { initials } from "@/lib/skus";
 import { emailConfigured } from "@/lib/email";
@@ -24,15 +25,23 @@ function sendNote(x: Supplier): { text: string; missing?: boolean } {
   return { text: `Emailed ${when}.` };
 }
 
-export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; d?: string; t?: string; deleted?: string }> }) {
-  const { msg, d, t, deleted } = await searchParams;
+/** With no cut-off, an order took everything up to when it was made. */
+function upToOf(text: string, created: string) {
+  const c = readCut(text);
+  return ukText(c.mode === "none" ? created : c.at);
+}
+
+export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; cut?: string; deleted?: string }> }) {
+  const sp = await searchParams;
+  const { msg, deleted } = sp;
   const gone = deleted ? getPO(Number(deleted)) : null;
-  const now = ukNow();
-  const upTo = d && t ? ukToUtc(d, t) : null;
-  const groups = allShortfalls(upTo);
+  const cut = readCut(sp.cut);
+  const upTo = cut.mode !== "none";
+  const cutQ = upTo ? `cut=${encodeURIComponent(cutText(cut))}` : "";
+  const groups = allShortfalls(cut);
   const suppliers = listSuppliers();
   const code = (x: { short_code: string | null; name: string }) => (x.short_code?.trim() || initials(x.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-  const upToText = upTo ? `${d!.split("-").reverse().join("/")} ${t}` : "";
+  const upToText = cut.mode === "none" ? "" : ukText(cut.at);
   const needed = groups.filter((g) => g.lines.length);
   const seen = (lines: { product_id: number; need: number }[]) => lines.map((l) => `${l.product_id}:${l.need}`).join(",");
   const doneText = upTo ? `Done up to ${upToText}` : "Done till now";
@@ -42,7 +51,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       <div className="spread">
         <h1>Purchase orders</h1>
         <div className="row">
-          <Link className="button secondary" href="/print?type=shortfall&group=supplier">Print what to order</Link>
+          <Link className="button secondary" href={`/print?type=shortfall&group=supplier${cutQ && `&${cutQ}`}`}>Print what to order</Link>
           <Link className="button secondary" href="/print?type=packlist">Packing list</Link>
         </div>
       </div>
@@ -54,7 +63,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       </p>
 
       <h2 id="cutoffs">Auto or manual sending, and cut-off times</h2>
-      <p className="hint">Auto and Manual are saved as soon as you press them. Times are UK time. If you press Auto after today&apos;s cut-off, the first order goes tomorrow. &quot;Straight away&quot; suppliers on Auto are sent everything on their To order list each time new customer orders come in.</p>
+      <p className="hint">Auto and Manual are saved as soon as you press them. Times are UK time. If you press Auto after today&apos;s cut-off, the first order goes tomorrow. &quot;No cut-off time&quot; suppliers on Auto are sent everything on their To order list each time new customer orders come in.</p>
       {suppliers.length === 0 ? <p className="muted">No suppliers yet. <a href="/suppliers?add=1">Add a supplier</a>.</p> : (
         <form action={saveCutoffsAction} className="card">
           <table className="po-cut">
@@ -71,7 +80,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                   <td>
                     <select name={`mode_${x.id}`} defaultValue={x.order_mode}>
                       <option value="cutoff">Once a day at the cut-off</option>
-                      <option value="instant">Straight away (local supplier)</option>
+                      <option value="instant">No cut-off time (straight away)</option>
                     </select>
                   </td>
                   <td><input type="time" name={`cut_${x.id}`} defaultValue={x.cutoff_time ?? ""} /></td>
@@ -88,34 +97,29 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       <Queues />
 
       <h2 id="toorder">To order now</h2>
-      <form method="get" action="/purchasing#toorder" className="po-upto card">
-        <label>Count customer orders up to<input type="date" name="d" defaultValue={d ?? now.date} /></label>
-        <label>Time (UK)<input type="time" name="t" defaultValue={t ?? now.time} /></label>
-        <button type="submit" className="secondary">Show what to order</button>
-        {upTo ? <a href="/purchasing#toorder">Show all orders up to now</a> : <span className="hint">Showing all orders up to now.</span>}
-      </form>
-      {upTo && <p className="hint">Only customer orders placed up to <strong>{upToText}</strong> are counted below. Purchase orders you create here use the same time.</p>}
+      <CutoffPicker cut={cut} back="/purchasing#toorder" />
+      <p className="hint">Purchase orders you create here use this cut-off. <Link href={`/orders/files${cutQ && `?${cutQ}`}#new`}>Download the same customer orders as a CSV file</Link></p>
       {needed.length === 0 ? (
         <p className="muted">Nothing to order{upTo ? ` for orders up to ${upToText}` : ""}. Every sold item is covered by stock or an open purchase order.</p>
       ) : (
         <>
-          <p className="hint">Already ordered these yourself, by phone or in the shop? Press <strong>{doneText}</strong>. Nothing is sent to the supplier, the list is cleared, and orders that come in afterwards start a new list. For an earlier cut-off, choose the date and time above first.</p>
+          <p className="hint">Already ordered these yourself, by phone or in the shop? Press <strong>{doneText}</strong>. Nothing is sent to the supplier, the list is cleared, and orders that come in afterwards start a new list. To stop at an earlier time, choose it above first.</p>
           {needed.map(({ supplier, lines }) => (
             <div className="card" key={supplier.id}>
               <div className="spread">
                 <h3 style={{ margin: 0 }}>
-                  {supplier.name} <span className="muted">{supplier.auto_send ? "Auto" : "Manual"}, {supplier.order_mode === "instant" ? "straight away" : `cut-off ${supplier.cutoff_time || "not set"}`}</span>
+                  {supplier.name} <span className="muted">{supplier.auto_send ? "Auto" : "Manual"}, {supplier.order_mode === "instant" ? "no cut-off, straight away" : `cut-off ${supplier.cutoff_time || "not set"}`}</span>
                 </h3>
                 <div className="row">
                 <form action={doneOrderingAction}>
                   <input type="hidden" name="supplier_id" value={supplier.id} />
                   <input type="hidden" name="seen" value={seen(lines)} />
-                  {upTo && <input type="hidden" name="upto" value={upTo} />}
+                  {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
                   <SubmitButton className="secondary" pending="Saving...">{doneText}</SubmitButton>
                 </form>
                 <form action={createPOAction} className="row">
                   <input type="hidden" name="supplier_id" value={supplier.id} />
-                  {upTo && <input type="hidden" name="upto" value={upTo} />}
+                  {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
                   <button className="secondary" name="send" value="0">Create PO</button>
                   <SubmitButton pending="Sending...">{supplier.send_via === "whatsapp" || supplier.send_via === "webstore" ? "Create and get ready" : "Create and send"}</SubmitButton>
                   <input type="hidden" name="send" value="1" />
@@ -138,12 +142,12 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
           <div className="row">
           <form action={doneOrderingAction}>
             <input type="hidden" name="seen" value={seen(needed.flatMap((g) => g.lines))} />
-            {upTo && <input type="hidden" name="upto" value={upTo} />}
+            {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
             <SubmitButton className="secondary" pending="Saving...">{`${doneText}, all suppliers`}</SubmitButton>
           </form>
           <form action={createAllPOsAction} className="row">
             <input type="hidden" name="send" value="1" />
-            {upTo && <input type="hidden" name="upto" value={upTo} />}
+            {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
             <SubmitButton pending="Creating and sending...">Create all (email ones are sent)</SubmitButton>
           </form>
           </div>
@@ -160,13 +164,14 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       )}
       {pos.length === 0 ? <p className="muted">None yet.</p> : (
         <table>
-          <thead><tr><th>PO</th><th>Supplier</th><th>Created</th><th>Lines</th><th>Units</th><th>Collect / deliver</th><th>Sent</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>PO</th><th>Supplier</th><th>Created</th><th>Customer orders up to</th><th>Lines</th><th>Units</th><th>Collect / deliver</th><th>Sent</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {pos.map((p) => (
               <tr key={p.id}>
                 <td><Link href={`/purchasing/${p.id}`}>{p.po_number}</Link></td>
                 <td>{p.supplier_name}</td>
-                <td>{p.created_at.slice(0, 16)}</td>
+                <td>{ukText(p.created_at)}</td>
+                <td>{p.cut ? upToOf(p.cut, p.created_at) : <span className="muted">-</span>}</td>
                 <td>{p.line_count}</td>
                 <td>{p.units}</td>
                 <td>{p.fulfilment === "delivery" ? "Delivery" : "Collection"}</td>

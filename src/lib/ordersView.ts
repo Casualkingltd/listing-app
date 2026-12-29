@@ -5,6 +5,7 @@ import { marketplaceLabel, shapeOf } from "./channels";
 import { listCouriers } from "./couriers";
 import { db, type User } from "./db";
 import { groupKeys, orderGroups } from "./orderGroups";
+import { filesOf, fullyDownloaded, type InFile } from "./orderFiles";
 import { idFromOrderNo, orderNo } from "./orderNo";
 import { listAccounts } from "./products";
 import { getSettings } from "./settings";
@@ -21,7 +22,7 @@ const shortDate = (s: string) => new Date(s.replace(" ", "T") + (s.includes("Z")
 function signsFor(
   o: OrderRow,
   its: { qty: number }[],
-  x: { late: boolean; service: boolean; unmatched: boolean },
+  x: { files: InFile[]; full: boolean; late: boolean; service: boolean; unmatched: boolean },
 ): Sign[] {
   const out: Sign[] = [];
   const open = o.status === "new" || o.status === "labelling";
@@ -34,6 +35,10 @@ function signsFor(
     out.push({ key: "label", label: o.label_file || o.clickdrop_id ? `Label created${o.carrier ? ` (${o.carrier})` : ""}` : `In shipping file batch ${o.shipping_batch_id ?? ""}: courier file on the Despatch page`, tone: "ok" });
   if (o.label_printed_at) out.push({ key: "printed", label: `Label printed ${shortDate(o.label_printed_at)}`, tone: "ok" });
   if (o.note_printed_at) out.push({ key: "note", label: `Despatch note printed ${shortDate(o.note_printed_at)}`, tone: "info" });
+  const got = x.files.find((f) => f.kind === "export");
+  if (got) out.push({ key: "csv", label: `${x.full ? "Already downloaded" : "Partly downloaded: some items are not in any file yet. Last"} in orders file ${got.id}, ${shortDate(got.created_at)}`, tone: x.full ? "ok" : "warn" });
+  const came = x.files.find((f) => f.kind === "import");
+  if (came) out.push({ key: "csv_in", label: `Imported from a CSV file, ${shortDate(came.created_at)}${came.name ? `: ${came.name}` : ""}`, tone: "info" });
   if (o.tracking_error) out.push({ key: "tracking", label: `Tracking not sent to the marketplace: ${o.tracking_error}`, tone: "bad" });
   else if (o.tracking_number && o.status === "shipped" && o.tracking_sent) out.push({ key: "tracking", label: `Tracking ${o.tracking_number} sent to the marketplace`, tone: "ok" });
   else if (o.tracking_number) out.push({ key: "tracking", label: `Tracking ${o.tracking_number} added${o.status === "shipped" ? ", sending to the marketplace" : ""}`, tone: "info" });
@@ -109,7 +114,7 @@ export function serviceChoices() {
     .map(({ ord: _o, ...s }) => s);
 }
 
-export type OrderFilters = { status?: string; period?: string; by?: string; q?: string; sort?: string; group?: string };
+export type OrderFilters = { status?: string; period?: string; by?: string; q?: string; sort?: string; group?: string; csv?: string; file?: string };
 
 /** Every order that matches, in the chosen order. With ids: just those orders, whatever the filters say. */
 export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
@@ -126,6 +131,14 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
     const since = Date.now() - Number(period) * 864e5;
     allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);
   }
+  // Orders CSV files: not downloaded yet, already downloaded, came in from a file, or the orders of one file.
+  const files = filesOf(allOrders.map((o) => o.id));
+  const inKind = (id: number, kind: string) => !!files.get(id)?.some((x) => x.kind === kind);
+  const full = fullyDownloaded(allOrders.map((o) => o.id));
+  const csv = sp.csv && ["no", "yes", "imported"].includes(sp.csv) ? sp.csv : "";
+  const file = Number(sp.file) || null;
+  if (csv) allOrders = allOrders.filter((o) => (csv === "imported" ? inKind(o.id, "import") : full.has(o.id) === (csv === "yes")));
+  if (file) allOrders = allOrders.filter((o) => files.get(o.id)?.some((x) => x.id === file));
   const keys = groupKeys(allOrders.map((o) => o.id));
   const groups = orderGroups();
   const groupLabel = new Map(groups.map((g) => [g.key, g.label]));
@@ -228,7 +241,7 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
         const inf = i.product_id ? info.get(i.product_id) : lz;
         const pid = i.product_id ?? lz?.id ?? null;
         return {
-          qty: i.qty, title: i.product_title || i.title || "", sku: i.sku ?? "",
+          itemId: i.id, qty: i.qty, title: i.product_title || i.title || "", sku: i.sku ?? "",
           // Your product's photo first, else the marketplace's photo of the listing.
           image: (i.product_id ? photo.get(i.product_id) : lz?.image) || i.image_url || null,
           productId: pid,
@@ -264,7 +277,9 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
       group: groupLabel.get(keys.get(o.id) ?? "misc") ?? "Miscellaneous orders",
       groupManual: !!o.group_key,
       hasLabel: !!(o.label_file || o.clickdrop_id),
+      csvFiles: (files.get(o.id) ?? []).map((x) => ({ id: x.id, kind: x.kind, text: x.kind === "export" ? `${full.has(o.id) ? "Downloaded" : "Partly downloaded"} ${shortDate(x.created_at)}, orders file ${x.id}` : `Imported ${shortDate(x.created_at)}${x.name ? ` from ${x.name}` : ""}` })),
       signs: signsFor(o, its, {
+        files: files.get(o.id) ?? [], full: full.has(o.id),
         late: o.status === "new" && addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1).getTime() < Date.now() - 864e5,
         service: !!(o.courier_id || o.carrier),
         unmatched: its.some((i) => !i.product_id && !(i.sku && loose.get(i.sku))),
@@ -297,5 +312,5 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
     buyer_asc: (a, b) => a.customer.localeCompare(b.customer),
   };
   const found = view.filter(hit).sort(sorters[sort] ?? sorters.paid_desc);
-  return { status, period, by, sort, want, groups, current, orders: found, raw: new Map(allOrders.map((o) => [o.id, o])) };
+  return { status, period, by, sort, csv, file, want, groups, current, orders: found, raw: new Map(allOrders.map((o) => [o.id, o])) };
 }
