@@ -26,7 +26,8 @@ const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?:
   { op: "tag", label: "Add tag…", ask: "tag" },
   { op: "untag", label: "Remove tags" },
   { op: "cancel", label: "Cancel order", when: ["new", "labelling"], confirm: "Cancel {n}? Items go back into stock.", sep: true },
-  { op: "delete", label: "Delete", danger: true, confirm: "Delete {n}? They disappear from every list. Orders not yet despatched put their items back in stock." },
+  { op: "delete", label: "Delete", danger: true, confirm: "Delete {n} from ListFlow only? Nothing changes on your shops: the sale stays there, and stock stays as it is. Tracking not sent yet will not be sent. You can bring it back under Deleted.\n\nIf the sale is not going ahead, use Cancel order instead, so the items go back in stock." },
+  { op: "restore", label: "Restore", when: ["deleted"] },
   { op: "reset", label: "Reset status", danger: true, when: ["labelling", "shipped", "cancelled"], confirm: "Put {n} back to Needs postage? It leaves its batch and tracking is cleared. A cancelled order takes its items off stock again." },
 ];
 
@@ -133,7 +134,7 @@ export function OrderMenu({
       </button>
       {open && (
         <div className="om-box" style={{ top: pos.top, left: pos.left }}>
-          {(only ? only.map((k) => ITEMS.find((x) => x.op === k)!).filter(Boolean).map((x) => ({ ...x, sep: false })) : ITEMS).map((it) => {
+          {(only ? only.map((k) => ITEMS.find((x) => x.op === k)!).filter(Boolean).map((x) => ({ ...x, sep: false })) : ITEMS).filter((x) => (x.op === "restore") === (status === "deleted")).map((it) => {
             if (it.single && ids.length !== 1) return null;
             const off = !!(status && it.when && !it.when.includes(status));
             return (

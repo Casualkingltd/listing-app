@@ -50,9 +50,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   }
   const sum = found.reduce((t, o) => t + (o.value ?? 0), 0);
   const counts: Record<string, number> = { all: 0 };
-  for (const r of db().prepare(`SELECT status, COUNT(*) n FROM orders WHERE status != 'deleted' GROUP BY status`).all() as { status: string; n: number }[]) {
+  for (const r of db().prepare(`SELECT status, COUNT(*) n FROM orders GROUP BY status`).all() as { status: string; n: number }[]) {
     counts[r.status] = r.n;
-    counts.all += r.n;
+    if (r.status !== "deleted") counts.all += r.n;
   }
   const query: Record<string, string> = Object.fromEntries(
     Object.entries({ status, period, by, q: sp.q ?? "", sort, csv, file: file ? String(file) : "", group: current?.key ?? "", view: layout === "table" ? "table" : "" }).filter(([, v]) => v),

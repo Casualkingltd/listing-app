@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { db } from "./db";
 import { imagePath } from "./images";
+import { OFF_STOCK } from "./orders";
 import { PHOTO_SQL } from "./purchasing";
 import { variantLabel } from "./variants";
 
@@ -55,11 +56,11 @@ function allocate(productIds: number[]) {
   const out = new Map<number, { source: Source; qty: number; poLineId?: number }[]>();
   if (!productIds.length) return out;
   const prods = d.prepare(`SELECT id, stock_qty, keep_qty, supplier_oos, supplier_id FROM products WHERE id IN (${marks(productIds)})`).all(...productIds) as Prod[];
-  // A deleted order gave its stock back unless it had already been sent.
+  // Sales that are off stock, deleted ones too when their units were not given back.
   const sales = d
     .prepare(
       `SELECT i.id, i.product_id, i.qty, o.created_at FROM order_items i JOIN orders o ON o.id = i.order_id
-       WHERE i.product_id IN (${marks(productIds)}) AND (o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND o.shipped_at IS NOT NULL))
+       WHERE i.product_id IN (${marks(productIds)}) AND ${OFF_STOCK}
        ORDER BY replace(o.order_date, 'T', ' ') DESC, o.id DESC, i.id DESC`,
     )
     .all(...productIds) as { id: number; product_id: number; qty: number; created_at: string }[];

@@ -475,7 +475,7 @@ export async function markPOAction(f: FormData) {
 export async function deleteOrderAction(f: FormData) {
   const user = await requireUser();
   const id = Number(f.get("id"));
-  deleteOrder(id, user.id);
+  deleteOrder(id);
   const back = String(f.get("back") || "");
   redirect(back.startsWith("/orders") ? back : "/orders");
 }
@@ -517,7 +517,7 @@ export async function bulkOrdersAction(f: FormData) {
       const st = (d.prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status;
       if (st === "new" || st === "labelling") cancelOrder(id, user.id);
     }
-    else if (op === "delete") deleteOrder(id, user.id);
+    else if (op === "delete") deleteOrder(id);
   }
   revalidatePath("/", "layout");
 }

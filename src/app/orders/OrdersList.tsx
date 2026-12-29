@@ -18,6 +18,7 @@ export const STATUS_CHOICES = [
   ["shipped", "3. Dispatched"],
   ["cancelled", "Cancelled"],
   ["all", "All orders"],
+  ["deleted", "Deleted"],
 ] as const;
 export const PERIODS = [
   ["1", "Last 24 hours"],
@@ -55,6 +56,7 @@ export const SORTS = [
 const STAGE_HINT: Record<string, string> = {
   new: "Tick orders, then Generate labels.",
   labelling: "Tick orders to print, dispatch or manifest.",
+  deleted: "Deleted here only. Your shops still have these orders. Tick orders to restore them.",
 };
 
 const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
@@ -73,7 +75,7 @@ export function OrdersFilters({
     <>
     <nav className="eo-stages" aria-label="Order stage">
       {STATUS_CHOICES.map(([k, l]) => (
-        <button key={k} type="button" className={`${status === k ? "on" : ""}${["cancelled", "all"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={status === k ? "page" : undefined}>
+        <button key={k} type="button" className={`${status === k ? "on" : ""}${["cancelled", "all", "deleted"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={status === k ? "page" : undefined}>
           {l} <span className="eo-count">{counts[k] ?? 0}</span>
         </button>
       ))}
@@ -190,7 +192,14 @@ export function OrdersList({
       </div>
       <div className="spread eo-bulk">
         <div className="row" style={{ gap: 8 }}>
-          {none ? (
+          {filters.status === "deleted" ? (
+            none ? <span className="hint">{STAGE_HINT.deleted}</span> : (
+              <>
+                <OrderMenu ids={ids} status="deleted" couriers={couriers} groups={groups} className="eo-btn primary" button={<>Restore</>} direct="restore" onDone={() => setSelected(new Set())} />
+                <span><b>{ids.length}</b> selected</span>
+              </>
+            )
+          ) : none ? (
             <>
               <button type="button" className="eo-btn" disabled>Shipping service ▾</button>
               <span className="eo-split">
@@ -198,6 +207,7 @@ export function OrdersList({
                 <button type="button" className="eo-btn primary" disabled aria-label="More label actions">▾</button>
               </span>
               <button type="button" className="eo-btn" disabled>More ▾</button>
+              <button type="button" className="eo-btn" disabled>Delete</button>
               <span className="hint">{STAGE_HINT[filters.status] ?? "Tick orders to use these."}</span>
             </>
           ) : (
@@ -207,7 +217,8 @@ export function OrdersList({
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<>Generate labels</>} direct="labels" onDone={() => setSelected(new Set())} />
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
               </span>
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "delete", "reset"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "reset"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn danger-text" button={<>Delete</>} direct="delete" onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
               <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>
             </>

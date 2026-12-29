@@ -810,6 +810,8 @@ const MIGRATIONS: string[] = [
    ) WITHOUT ROWID;
    CREATE INDEX order_file_items_order ON order_file_items(order_id);
    ALTER TABLE purchase_orders ADD COLUMN cut TEXT;`,
+  // The status an order had when it was deleted, to bring it back. Empty on orders deleted before this was kept.
+  `ALTER TABLE orders ADD COLUMN deleted_from TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

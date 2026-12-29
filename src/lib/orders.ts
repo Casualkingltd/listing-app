@@ -179,7 +179,7 @@ export function linkUnmatchedItems(productId: number, sku: string) {
   const rows = d
     .prepare(
       `SELECT oi.id, oi.qty, o.order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id
-       WHERE oi.product_id IS NULL AND oi.sku = ? COLLATE NOCASE AND o.status != 'cancelled'`,
+       WHERE oi.product_id IS NULL AND oi.sku = ? COLLATE NOCASE AND ${OFF_STOCK}`,
     )
     .all(sku) as { id: number; qty: number; order_ref: string }[];
   for (const r of rows) {
@@ -200,14 +200,28 @@ export function cancelOrder(orderId: number, userId?: number) {
   })();
 }
 
-/** Removes an order from every list. Stock comes back unless it was already shipped or cancelled.
- *  The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back. */
-export function deleteOrder(orderId: number, userId?: number) {
-  const d = db();
-  const o = d.prepare(`SELECT status FROM orders WHERE id = ?`).get(orderId) as { status: string } | undefined;
-  if (!o || o.status === "deleted") return;
-  if (o.status !== "shipped" && o.status !== "cancelled") cancelOrder(orderId, userId);
-  d.prepare(`UPDATE orders SET status = 'deleted', shipping_batch_id = NULL WHERE id = ?`).run(orderId);
+/** SQL: the units of this order (o) are off stock. Cancelling gives them back; deleting does not.
+ *  Orders deleted before deleted_from was kept had given theirs back, unless already dispatched. */
+export const OFF_STOCK = `(o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND COALESCE(o.deleted_from != 'cancelled', o.shipped_at IS NOT NULL)))`;
+
+/** Removes an order from every list, in ListFlow only: stock stays as it is, so nothing goes to the shops.
+ *  The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back, and it can be restored. */
+export function deleteOrder(orderId: number) {
+  db().prepare(`UPDATE orders SET deleted_from = status, status = 'deleted', shipping_batch_id = NULL WHERE id = ? AND status != 'deleted'`).run(orderId);
+}
+
+/** Brings a deleted order back as it was. Without a label, one that was in a shipping file waits for postage again.
+ *  An order whose stock was given back when it was deleted comes back as cancelled; Reset status takes it off stock again. */
+export function restoreOrder(orderId: number): boolean {
+  return db()
+    .prepare(
+      `UPDATE orders SET status = CASE
+           WHEN deleted_from = 'labelling' AND label_file IS NULL AND clickdrop_id IS NULL THEN 'new'
+           WHEN deleted_from IS NOT NULL THEN deleted_from
+           WHEN shipped_at IS NOT NULL THEN 'shipped' ELSE 'cancelled' END, deleted_from = NULL
+       WHERE id = ? AND status = 'deleted'`,
+    )
+    .run(orderId).changes > 0;
 }
 
 // ---------- Tracking ----------
@@ -393,6 +407,7 @@ export function removeDuplicateOrders(): { removed: string[]; leftAlone: string[
       for (const r of g) {
         if (r.id === keep.id) continue;
         if (r.tags && !keep.tags) d.prepare(`UPDATE orders SET tags = ? WHERE id = ? AND tags IS NULL`).run(r.tags, keep.id);
+        cancelOrder(r.id); // the same sale was taken off stock twice
         deleteOrder(r.id);
         removed.push(r.order_ref);
       }

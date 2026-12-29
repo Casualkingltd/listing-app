@@ -19,7 +19,7 @@ import { ORDER_PRINT_COOKIE, readOrderView, writeOrderView } from "@/lib/orderPr
 const UNDO_LABEL: Record<string, string> = {
   postage: "Apply postage", service: "Set shipping service", batch: "Create batch", despatched: "Mark as dispatched",
   despatched_other: "Mark as dispatched with tracking", group: "Move to group", tag: "Add tag", untag: "Remove tags",
-  cancel: "Cancel order", delete: "Delete", reset: "Reset status",
+  cancel: "Cancel order", delete: "Delete", restore: "Restore", reset: "Reset status",
 };
 const undoLabel = (op: string, ids: number[]) => `${UNDO_LABEL[op] ?? op} (${ids.length === 1 ? "1 order" : `${ids.length} orders`})`;
 
@@ -31,6 +31,12 @@ const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export async function orderAction(op: string, ids: number[], data: Record<string, string> = {}): Promise<ActionResult> {
   const user = await requireUser();
   ids = ids.filter((n) => Number.isInteger(n) && n > 0);
+  if (op !== "restore" && ids.length) {
+    // Nothing is posted, sent or changed for a deleted order: restore it first.
+    const gone = new Set((db().prepare(`SELECT id FROM orders WHERE status = 'deleted' AND id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as { id: number }[]).map((r) => r.id));
+    ids = ids.filter((id) => !gone.has(id));
+    if (!ids.length && op !== "manifest") return { msg: "Deleted orders can only be restored.", ok: false };
+  }
   if (!ids.length && op !== "manifest") return { msg: "Tick at least one order.", ok: false };
   try {
     let r: ActionResult;

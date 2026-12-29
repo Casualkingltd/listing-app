@@ -54,7 +54,7 @@ function signsFor(
   return out;
 }
 
-const STATUS_LABEL: Record<string, string> = { new: "Needs postage", labelling: "Labels created", shipped: "Dispatched", cancelled: "Cancelled" };
+const STATUS_LABEL: Record<string, string> = { new: "Needs postage", labelling: "Labels created", shipped: "Dispatched", cancelled: "Cancelled", deleted: "Deleted" };
 
 const TZ = "Europe/London";
 const dayKey = (d: Date) => d.toLocaleDateString("en-GB", { timeZone: TZ });

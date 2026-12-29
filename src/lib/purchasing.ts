@@ -1,7 +1,7 @@
 import { db, type Supplier } from "./db";
 import { sendEmail } from "./email";
 import { getSettings, ukNow } from "./settings";
-import { moveStock } from "./orders";
+import { moveStock, OFF_STOCK } from "./orders";
 import { afterCutSql, cutArgs, cutText, NO_CUT, type Cut } from "./cutoff";
 import { toCsv } from "./csv";
 import sharp from "sharp";
@@ -33,7 +33,7 @@ export type ShortfallLine = {
 export function shortfall(supplierId: number, cut: Cut = NO_CUT): ShortfallLine[] {
   const later = cut.mode !== "none"
     ? `COALESCE((SELECT SUM(i.qty) FROM order_items i JOIN orders o ON o.id = i.order_id
-                 WHERE i.product_id = p.id AND (o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND o.shipped_at IS NOT NULL)) AND ${afterCutSql(cut)}), 0)`
+                 WHERE i.product_id = p.id AND ${OFF_STOCK} AND ${afterCutSql(cut)}), 0)`
     : "0";
   const rows = db()
     .prepare(

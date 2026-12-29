@@ -599,7 +599,7 @@ export async function clickDropFetchTracking() {
     st.push(...(await clickDropStatus(rows.filter((r) => r.shipping_account_id === acct).map((r) => r.clickdrop_id), clickDropKey(acct))));
   let n = 0;
   const upd = db().prepare(
-    `UPDATE orders SET tracking_number = ?, carrier = 'Royal Mail', status = 'shipped', shipped_at = COALESCE(?, datetime('now')), tracking_sent = 0 WHERE clickdrop_id = ?`,
+    `UPDATE orders SET tracking_number = ?, carrier = 'Royal Mail', status = 'shipped', shipped_at = COALESCE(?, datetime('now')), tracking_sent = 0 WHERE clickdrop_id = ? AND status = 'labelling'`,
   );
   for (const s of st) {
     if (!s.trackingNumber) continue;
