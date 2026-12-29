@@ -124,7 +124,7 @@ export type POLine = {
 };
 
 /** SQL for a product's photo (p = the product, pp = its parent). */
-const PHOTO_SQL = `COALESCE(NULLIF(p.image, ''), json_extract(CASE WHEN json_valid(p.images) THEN p.images END, '$[0]'), json_extract(CASE WHEN json_valid(pp.images) THEN pp.images END, '$[0]'))`;
+export const PHOTO_SQL = `COALESCE(NULLIF(p.image, ''), json_extract(CASE WHEN json_valid(p.images) THEN p.images END, '$[0]'), json_extract(CASE WHEN json_valid(pp.images) THEN pp.images END, '$[0]'))`;
 
 export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   const po = db()

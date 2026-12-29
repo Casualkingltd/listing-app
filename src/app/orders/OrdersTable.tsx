@@ -26,7 +26,7 @@ export type OrderView = {
   email: string;
   postcode: string;
   countryName: string;
-  items: { qty: number; title: string; sku: string; image: string | null; productId: number | null; options?: Record<string, string>; stock?: number | null; listingId?: string | null; price?: number | null }[];
+  items: { qty: number; title: string; sku: string; image: string | null; productId: number | null; options?: Record<string, string>; stock?: number | null; listingId?: string | null; price?: number | null; row?: string; supplier?: string }[];
   packageFormat: string;
   weightG: number;
   courierId: number | null;

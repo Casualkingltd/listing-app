@@ -98,7 +98,7 @@ export function resetStatus(ids: number[], userId?: number) {
         for (const i of items) moveStock(i.product_id, -i.qty, "order reset", o.order_ref, userId);
       }
       d.prepare(
-        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL WHERE id = ?`,
+        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL WHERE id = ?`,
       ).run(id);
     })();
     n++;

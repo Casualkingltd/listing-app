@@ -790,6 +790,8 @@ const MIGRATIONS: string[] = [
    UPDATE suppliers SET auto_send = 1 WHERE order_mode != 'instant' AND EXISTS (SELECT 1 FROM settings WHERE key = 'po_auto_send' AND value = '1');
    DELETE FROM settings WHERE key = 'po_auto_send';
    INSERT INTO job_runs (key, last_date) SELECT 'po-last-order', COALESCE(MAX(id), 0) FROM orders WHERE 1 ON CONFLICT(key) DO NOTHING;`,
+  // When the order was ticked off the packing list (src/lib/packingList.ts).
+  `ALTER TABLE orders ADD COLUMN packed_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

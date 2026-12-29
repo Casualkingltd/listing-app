@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { cloneOrder, createBatchFor, runSimple, updateOrder, type OrderEdit } from "@/lib/orderActions";
@@ -13,6 +14,7 @@ import { stepUndo, withUndo } from "@/lib/undo";
 import { audit } from "@/lib/audit";
 import { canSeeBuyers } from "@/lib/buyerData";
 import { orderNo } from "@/lib/orderNo";
+import { ORDER_PRINT_COOKIE, readOrderView, writeOrderView } from "@/lib/orderPrintView";
 
 const UNDO_LABEL: Record<string, string> = {
   postage: "Apply postage", service: "Set shipping service", batch: "Create batch", despatched: "Mark as dispatched",
@@ -183,4 +185,14 @@ export async function undoAction(dir: "undo" | "redo"): Promise<ActionResult> {
   const r = stepUndo(user.id, dir === "redo" ? "redo" : "undo");
   revalidatePath("/", "layout");
   return r;
+}
+
+/** Saves how this browser prints the orders list and fills its CSV file. */
+export async function orderPrintViewAction(f: FormData) {
+  await requireUser();
+  const text = (k: string) => String(f.get(k) ?? "");
+  const view = readOrderView(new URLSearchParams({ by: text("by"), sort: text("sort"), show: f.getAll("show").join(","), newpage: text("newpage"), rows: text("rows") }).toString());
+  (await cookies()).set(ORDER_PRINT_COOKIE, writeOrderView(view), { path: "/", maxAge: 365 * 24 * 3600, httpOnly: true, sameSite: "lax" });
+  const back = text("back");
+  redirect(back.startsWith("/print?") ? back : "/print?type=orders");
 }
