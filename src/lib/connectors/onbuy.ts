@@ -1,4 +1,4 @@
-import { api, ApiError, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { api, ApiError, type Dispatched, type OpenOrder, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import { db } from "../db";
 import { cleanBarcode } from "../barcode";
 import type { NormalOrder } from "../orders";
@@ -496,6 +496,33 @@ export async function onbuyFetchOrders(accountId: number): Promise<NormalOrder[]
       })),
     };
   });
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+/**
+ * Which of these orders OnBuy already shows as dispatched. OnBuy gives its orders by state, so only the ones no longer
+ * waiting there are looked at one by one, a few each time. Its answers do not say where a tracking number is kept, so none is copied.
+ */
+export async function onbuyDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  const waiting = new Set<string>();
+  const size = 50;
+  for (let page = 0; page < 40; page++) {
+    const r = await call<{ results?: OnbuyOrder[] }>(accountId, "GET", `/orders${query([["filter[status]", "awaiting_dispatch"], ["sort[created]", "asc"], ["limit", size], ["offset", page * size]])}`);
+    for (const o of r?.results ?? []) waiting.add(o.order_id);
+    if ((r?.results?.length ?? 0) < size) break;
+  }
+  const out: Dispatched[] = [];
+  for (const o of orders.filter((x) => !waiting.has(x.order_ref)).slice(0, 25)) {
+    try {
+      const r = await call<{ results?: { status?: string } }>(accountId, "GET", `/orders/${encodeURIComponent(o.order_ref)}${query([])}`);
+      if (/^(dispatched|completed?)$/i.test(r?.results?.status?.trim() ?? "")) out.push({ order_ref: o.order_ref });
+    } catch (e) {
+      // An order number OnBuy does not know, from a file.
+      if (!(e instanceof ApiError) || (e.status !== 400 && e.status !== 404)) throw e;
+    }
+  }
+  return out;
 }
 
 // ---------- Tracking ----------

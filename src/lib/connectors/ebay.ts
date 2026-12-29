@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { getSettings } from "../settings";
 import { matchByRules, toAccepted } from "../valueMatch";
 import { audiencesIn, sameAudience } from "../audience";
-import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type ValueCheck, type PublishResult } from "./common";
+import { api, ApiError, carrierFor, ebayPackage, inGroups, type Dispatched, type OpenOrder, readCreds, saveCreds, type ChannelField, type PublishInput, type ValueCheck, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
@@ -650,6 +650,26 @@ export async function ebayFetchOrders(accountId: number, since: Date): Promise<N
       });
     }
     path = r.next ? r.next.replace(API, "") : "";
+  }
+  return out;
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+/** Which of these orders eBay already shows as fully dispatched, with the tracking number added there. */
+export async function ebayDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  const refs = orders.map((o) => o.order_ref).filter((r) => /^[\d-]+$/.test(r));
+  const done = (await inGroups(refs, 50, async (g) => (await call<{ orders?: EbayOrder[] }>(accountId, `/sell/fulfillment/v1/order?orderIds=${g.map(encodeURIComponent).join(",")}`)).orders ?? []))
+    .filter((o) => o.orderFulfillmentStatus === "FULFILLED" && o.cancelStatus?.cancelState !== "CANCELED");
+  const out: Dispatched[] = [];
+  for (const o of done) {
+    try {
+      const r = await call<{ fulfillments?: { shipmentTrackingNumber?: string; shippingCarrierCode?: string; shippedDate?: string }[] }>(accountId, `/sell/fulfillment/v1/order/${encodeURIComponent(o.orderId)}/shipping_fulfillment`);
+      const f = r.fulfillments?.find((x) => x.shipmentTrackingNumber) ?? r.fulfillments?.[0];
+      out.push({ order_ref: o.orderId, shipped_at: f?.shippedDate, tracking: f?.shipmentTrackingNumber, carrier: f?.shippingCarrierCode });
+    } catch (e) {
+      out.push({ order_ref: o.orderId, problem: e instanceof Error ? e.message : String(e) });
+    }
   }
   return out;
 }

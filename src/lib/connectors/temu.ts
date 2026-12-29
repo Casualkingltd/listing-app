@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { api, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
+import { api, type Dispatched, type OpenOrder, readCreds, saveCreds, type PublishInput, type PublishResult } from "./common";
 import { db } from "../db";
 import type { NormalOrder } from "../orders";
 
@@ -388,6 +388,35 @@ export async function temuFetchOrders(accountId: number): Promise<{ orders: Norm
     });
   }
   return { orders: out, problems };
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+const SHIPPED = 4;
+const DELIVERED = 5;
+
+/** Which of these orders Temu already shows as fully dispatched, with the tracking number added there. */
+export async function temuDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  const out: Dispatched[] = [];
+  for (let i = 0; i < orders.length; i += 20) {
+    const r = await call<{ pageItems?: { parentOrderMap: { parentOrderSn: string; parentOrderStatus?: number; parentShippingTime?: number } }[] }>(accountId, "bg.order.list.v2.get", {
+      parentOrderSnList: orders.slice(i, i + 20).map((o) => o.order_ref),
+      pageNumber: 1,
+      pageSize: 20,
+    });
+    for (const { parentOrderMap: o } of r?.pageItems ?? []) {
+      if (o.parentOrderStatus !== SHIPPED && o.parentOrderStatus !== DELIVERED) continue;
+      const shipped_at = o.parentShippingTime ? new Date(o.parentShippingTime * 1000).toISOString() : null;
+      try {
+        const s = await call<{ shipmentInfoDTO?: { trackingNumber?: string; carrierName?: string }[] }>(accountId, "bg.logistics.shipment.v2.get", { parentOrderSn: o.parentOrderSn });
+        const p = s?.shipmentInfoDTO?.find((x) => x.trackingNumber);
+        out.push({ order_ref: o.parentOrderSn, shipped_at, tracking: p?.trackingNumber, carrier: p?.carrierName });
+      } catch (e) {
+        out.push({ order_ref: o.parentOrderSn, shipped_at, problem: e instanceof Error ? e.message : String(e) });
+      }
+    }
+  }
+  return out;
 }
 
 // ---------- Tracking ----------

@@ -1,4 +1,4 @@
-import { api, ApiError, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
+import { api, ApiError, carrierFor, inGroups, type Dispatched, type OpenOrder, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
@@ -1086,6 +1086,28 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
     }
     next = r.payload.NextToken;
     if (!next) break;
+  }
+  return out;
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+/** Which of these orders Amazon already shows as fully dispatched. The older Orders API has no tracking numbers; the 2026 one gives them per order. */
+export async function amazonDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  const refs = orders.map((o) => o.order_ref).filter((r) => /^\d{3}-\d{7}-\d{7}$/.test(r));
+  const done = (await inGroups(refs, 50, async (g) => (await call<{ payload: { Orders?: AmzOrder[] } }>(accountId, `/orders/v0/orders?MarketplaceIds=${market(accountId).id}&AmazonOrderIds=${g.join(",")}`)).payload.Orders ?? []))
+    .filter((o) => o.OrderStatus === "Shipped");
+  type Package = { trackingNumber?: string; carrier?: string; shipTime?: string; packageStatus?: { status?: string } };
+  const out: Dispatched[] = [];
+  for (const o of done) {
+    try {
+      const r = await call<{ order?: { packages?: Package[] } }>(accountId, `/orders/2026-01-01/orders/${o.AmazonOrderId}?includedData=PACKAGES`);
+      const sent = (r.order?.packages ?? []).filter((p) => p.packageStatus?.status !== "CANCELLED");
+      const p = sent.find((x) => x.trackingNumber) ?? sent[0];
+      out.push({ order_ref: o.AmazonOrderId, shipped_at: p?.shipTime, tracking: p?.trackingNumber, carrier: p?.carrier });
+    } catch (e) {
+      out.push({ order_ref: o.AmazonOrderId, problem: e instanceof Error ? e.message : String(e) });
+    }
   }
   return out;
 }

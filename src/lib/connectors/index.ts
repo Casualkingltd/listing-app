@@ -16,13 +16,13 @@ import { getSettings, productDefaults } from "../settings";
 import { parseJson, type Basics } from "../basics";
 import { productChannelFields } from "../channelFields";
 import { categoryForPublish } from "../categories";
-import { log, appUrl, type AccountValues, type PublishInput, type PublishResult } from "./common";
-import { ebayCheckValues, ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
-import { etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
-import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
-import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
-import { temuCheckNew, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
-import { onbuyCheckNew, onbuyFetchOrders, onbuyPublish, onbuySendTracking, onbuyUpdateStock } from "./onbuy";
+import { log, appUrl, carrierName, type AccountValues, type Dispatched, type OpenOrder, type PublishInput, type PublishResult } from "./common";
+import { ebayCheckValues, ebayConfigured, ebayDispatched, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
+import { etsyDispatched, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
+import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonDispatched, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
+import { tiktokConfigured, tiktokDispatched, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
+import { temuCheckNew, temuDispatched, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
+import { onbuyCheckNew, onbuyDispatched, onbuyFetchOrders, onbuyPublish, onbuySendTracking, onbuyUpdateStock } from "./onbuy";
 import { missingBarcodes, onbuyBarcode, OnStandby } from "../onbuyBarcodes";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys, shippingAccountName } from "../shippingAccounts";
@@ -432,6 +432,73 @@ export async function pullOrders(accountId: number) {
   return added;
 }
 
+const LOOKUP: Record<string, (accountId: number, orders: OpenOrder[]) => Promise<Dispatched[]>> = {
+  ebay: ebayDispatched, etsy: etsyDispatched, amazon: amazonDispatched, tiktok: tiktokDispatched, temu: temuDispatched, onbuy: onbuyDispatched,
+};
+/** Orders looked up on one account each time. With more waiting, the next ones follow on the next sync. */
+const CHECK_MAX = 100;
+const checkedTo = new Map<number, number>();
+const trackingTries = new Map<number, number>();
+
+/** A marketplace time as the database keeps it, or null when it is missing or makes no sense. */
+const dbTime = (s: string | null | undefined) => {
+  const t = s ? new Date(s) : null;
+  return t && Number.isFinite(t.getTime()) && t.getTime() <= Date.now() + 86_400_000 ? t.toISOString().slice(0, 19).replace("T", " ") : null;
+};
+
+/**
+ * Marks orders still to ship as dispatched when they were already dispatched on the marketplace itself (posted from a
+ * courier's website, tracking added there), and copies in the tracking number. Nothing is sent to the marketplace, and stock stays as it is.
+ */
+export async function pullDispatched(accountId: number) {
+  const d = db();
+  const a = d.prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account;
+  const look = LOOKUP[a.channel];
+  if (!look) return 0;
+  const waiting = (after: number) =>
+    d
+      .prepare(
+        `SELECT id, order_ref, order_date FROM orders WHERE account_id = ? AND id > ? AND status IN ('new','labelling') AND clone_of IS NULL AND channel_check = 1
+           AND order_date >= datetime('now', '-90 days') ORDER BY id LIMIT ${CHECK_MAX}`,
+      )
+      .all(accountId, after) as (OpenOrder & { id: number })[];
+  let open = waiting(checkedTo.get(accountId) ?? 0);
+  if (!open.length) open = waiting(0);
+  if (!open.length) return 0;
+  // Moved on first, so a group the marketplace refuses does not hold up the ones after it.
+  checkedTo.set(accountId, open.length < CHECK_MAX ? 0 : open[open.length - 1].id);
+  const found = await look(accountId, open);
+  const byRef = new Map(open.map((o) => [o.order_ref, o.id]));
+  const mark = d.prepare(
+    `UPDATE orders SET status = 'shipped', shipped_at = COALESCE(?, datetime('now')), channel_shipped_at = datetime('now'),
+       carrier = COALESCE(?, carrier), tracking_number = COALESCE(?, tracking_number), tracking_sent = 1, tracking_error = NULL
+     WHERE id = ? AND status IN ('new','labelling')`,
+  );
+  const marked: string[] = [];
+  const noNumber: string[] = [];
+  for (const f of found) {
+    const id = byRef.get(f.order_ref);
+    if (!id) continue;
+    // The tracking number could not be read: tried again on the next two syncs, then marked without it.
+    const tries = (trackingTries.get(id) ?? 0) + 1;
+    if (f.problem && tries < 3) {
+      trackingTries.set(id, tries);
+      continue;
+    }
+    trackingTries.delete(id);
+    if (!mark.run(dbTime(f.shipped_at), carrierName(f.carrier), f.tracking?.trim() || null, id).changes) continue;
+    marked.push(f.order_ref);
+    if (f.problem) noNumber.push(`${f.order_ref}: ${f.problem}`);
+  }
+  const name = marketplaceLabel(a.channel);
+  if (marked.length) {
+    log(accountId, "orders", `${marked.length} order(s) already dispatched on ${name}, now marked as dispatched here: ${marked.join(", ")}`);
+    await auditExternal("ext_orders", name, a.name, "Which orders are already dispatched", allOrders(marked));
+  }
+  if (noNumber.length) log(accountId, "orders", `Marked as dispatched without a tracking number, because ${name} did not give it. ${noNumber.slice(0, 3).join("; ")}`);
+  return marked.length;
+}
+
 export async function pushTracking(accountId: number) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account;
   const orders = db()
@@ -472,6 +539,12 @@ export async function syncAll() {
     } catch (e) {
       failed.add(a.id);
       log(a.id, "orders", e instanceof Error ? e.message : String(e), false);
+    }
+    try {
+      await pullDispatched(a.id);
+    } catch (e) {
+      failed.add(a.id);
+      log(a.id, "orders", `Checking for orders already dispatched: ${e instanceof Error ? e.message : String(e)}`, false);
     }
   }
   for (const a of accounts) {

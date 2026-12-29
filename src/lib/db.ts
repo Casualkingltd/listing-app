@@ -812,6 +812,9 @@ const MIGRATIONS: string[] = [
    ALTER TABLE purchase_orders ADD COLUMN cut TEXT;`,
   // The status an order had when it was deleted, to bring it back. Empty on orders deleted before this was kept.
   `ALTER TABLE orders ADD COLUMN deleted_from TEXT;`,
+  // Set when ListFlow found the order already dispatched on its marketplace. channel_check = 0: put back to To ship by hand, so never marked again.
+  `ALTER TABLE orders ADD COLUMN channel_shipped_at TEXT;
+   ALTER TABLE orders ADD COLUMN channel_check INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 function migrate(db: Database.Database) {
