@@ -165,13 +165,15 @@ export async function saveOrderAction(f: FormData) {
 /** Refresh on the Orders page: pulls new orders from every connected selling account. */
 export async function refreshOrdersAction(): Promise<{ msg: string; ok: boolean }> {
   await requireUser();
-  const { pullOrders } = await import("@/lib/connectors");
+  const { pullDispatched, pullOrders } = await import("@/lib/connectors");
   const accts = db().prepare(`SELECT id, name FROM accounts WHERE connected = 1 AND credentials IS NOT NULL`).all() as { id: number; name: string }[];
   let added = 0;
+  let marked = 0;
   const failed: string[] = [];
   for (const a of accts) {
     try {
       added += await pullOrders(a.id);
+      marked += await pullDispatched(a.id);
       db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(a.id);
     } catch (e) {
       failed.push(`${a.name}: ${msgOf(e)}`);
@@ -180,7 +182,7 @@ export async function refreshOrdersAction(): Promise<{ msg: string; ok: boolean 
   revalidatePath("/", "layout");
   if (!accts.length) return { msg: "List refreshed. No selling accounts are connected yet, so no new orders were fetched.", ok: true };
   return {
-    msg: `Checked ${accts.length} account(s): ${added} new order(s).${failed.length ? ` Failed: ${failed.join(" | ")}` : ""}`,
+    msg: `Checked ${accts.length} account(s): ${added} new order(s).${marked ? ` ${marked} already dispatched on your shops, now marked as dispatched here.` : ""}${failed.length ? ` Failed: ${failed.join(" | ")}` : ""}`,
     ok: !failed.length,
   };
 }

@@ -26,6 +26,8 @@ function signsFor(
 ): Sign[] {
   const out: Sign[] = [];
   const open = o.status === "new" || o.status === "labelling";
+  // Found already dispatched on its marketplace (pullDispatched), not dispatched from here.
+  const elsewhere = o.status === "shipped" && o.channel_shipped_at ? marketplaceLabel(o.account_channel ?? "") : "";
   // The order's stage comes first, on every order: needs postage, label created or dispatched.
   if (o.status === "new" && !o.label_file && !o.clickdrop_id) out.push({ key: "needs", label: "Needs postage: no label yet", tone: "warn" });
   if (x.late) out.push({ key: "late", label: "Late: past its dispatch-by date", tone: "bad" });
@@ -40,9 +42,10 @@ function signsFor(
   const came = x.files.find((f) => f.kind === "import");
   if (came) out.push({ key: "csv_in", label: `Imported from a CSV file, ${shortDate(came.created_at)}${came.name ? `: ${came.name}` : ""}`, tone: "info" });
   if (o.tracking_error) out.push({ key: "tracking", label: `Tracking not sent to the marketplace: ${o.tracking_error}`, tone: "bad" });
+  else if (o.tracking_number && elsewhere) out.push({ key: "tracking", label: `Tracking ${o.tracking_number}. Not sent from ListFlow, because this order was already dispatched on ${elsewhere}`, tone: "ok" });
   else if (o.tracking_number && o.status === "shipped" && o.tracking_sent) out.push({ key: "tracking", label: `Tracking ${o.tracking_number} sent to the marketplace`, tone: "ok" });
   else if (o.tracking_number) out.push({ key: "tracking", label: `Tracking ${o.tracking_number} added${o.status === "shipped" ? ", sending to the marketplace" : ""}`, tone: "info" });
-  if (o.status === "shipped") out.push({ key: "shipped", label: `Dispatched${o.shipped_at ? ` ${shortDate(o.shipped_at)}` : ""}`, tone: "ok" });
+  if (o.status === "shipped") out.push({ key: "shipped", label: `Dispatched${elsewhere ? ` on ${elsewhere} itself` : ""}${o.shipped_at ? ` ${shortDate(o.shipped_at)}` : ""}`, tone: "ok" });
   const qty = its.reduce((t, i) => t + i.qty, 0);
   if (qty > 1) out.push({ key: "multi", label: `${qty} items in this order`, tone: "info" });
   if (x.unmatched) out.push({ key: "sku", label: "A SKU is not in your Products, so stock did not change", tone: "warn" });

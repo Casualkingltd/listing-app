@@ -241,7 +241,7 @@ function openUnits() {
   }));
 }
 
-/** With fileId, only orders in that orders file (src/lib/orderFiles.ts) are changed. */
+/** A number already copied in from the marketplace is not sent back to it. With fileId, only orders in that orders file (src/lib/orderFiles.ts) are changed. */
 export function importTracking(text: string, fileId?: number): TrackingResult {
   const rows = readCsv(text);
   const res: TrackingResult = { updated: 0, notFound: [], missing: [] };
@@ -252,9 +252,12 @@ export function importTracking(text: string, fileId?: number): TrackingResult {
   if (res.missing.length) return res;
   const d = db();
   const inFile = fileId == null ? null : new Set((d.prepare(`SELECT order_id FROM order_file_items WHERE file_id = ?`).all(fileId) as { order_id: number }[]).map((r) => r.order_id));
+  const same = `(channel_shipped_at IS NOT NULL AND status = 'shipped' AND REPLACE(tracking_number, ' ', '') = REPLACE(?, ' ', ''))`;
   const upd = d.prepare(
     `UPDATE orders SET tracking_number = ?, carrier = COALESCE(?, carrier, 'Royal Mail'), status = 'shipped',
-     shipped_at = COALESCE(shipped_at, datetime('now')), tracking_sent = 0 WHERE order_ref = ? AND status NOT IN ('cancelled','deleted')${fileId == null ? "" : ` AND id IN (SELECT order_id FROM order_file_items WHERE file_id = ${Number(fileId)})`}`,
+     shipped_at = COALESCE(shipped_at, datetime('now')),
+     tracking_sent = CASE WHEN ${same} THEN tracking_sent ELSE 0 END, channel_shipped_at = CASE WHEN ${same} THEN channel_shipped_at END
+     WHERE order_ref = ? AND status NOT IN ('cancelled','deleted')${fileId == null ? "" : ` AND id IN (SELECT order_id FROM order_file_items WHERE file_id = ${Number(fileId)})`}`,
   );
   d.transaction(() => {
     for (const r of rows) {
@@ -262,19 +265,19 @@ export function importTracking(text: string, fileId?: number): TrackingResult {
       const tn = (r[col.tracking!] ?? "").trim();
       if (!ref || !tn) continue;
       const carrier = col.carrier ? (r[col.carrier] ?? "").trim() || null : null;
-      let n = upd.run(tn, carrier, ref).changes;
+      let n = upd.run(tn, carrier, tn, tn, ref).changes;
       // Reference 1 on labels is the ListFlow order number (LF00065).
       if (!n) {
         const lf = idFromOrderNo(ref);
         const o = lf ? (d.prepare(`SELECT order_ref FROM orders WHERE id = ?`).get(lf) as { order_ref: string } | undefined) : undefined;
-        if (o) n = upd.run(tn, carrier, o.order_ref).changes;
+        if (o) n = upd.run(tn, carrier, tn, tn, o.order_ref).changes;
       }
       // Labels now carry "units x SKU" (e.g. 1xCK16-BLK-XL) as the reference: match an order
       // waiting to ship with exactly those items (and the same postcode when the file has one).
       if (!n) {
         const pc = col.postcode ? (r[col.postcode] ?? "").replace(/\s/g, "").toUpperCase() : "";
         const hits = openUnits().filter((o) => (!inFile || inFile.has(o.id)) && o.units === ref.replace(/\s/g, "").toLowerCase() && (!pc || o.postcode === pc));
-        if (hits.length === 1) n = upd.run(tn, carrier, hits[0].order_ref).changes;
+        if (hits.length === 1) n = upd.run(tn, carrier, tn, tn, hits[0].order_ref).changes;
       }
       if (n) res.updated += n;
       else res.notFound.push(ref);

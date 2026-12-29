@@ -149,6 +149,45 @@ export function carrierFor(channel: "ebay" | "etsy" | "amazon" | "tiktok", carri
   return carrier || "Other";
 }
 
+/** An order the marketplace already shows as fully dispatched. */
+export type Dispatched = {
+  order_ref: string;
+  shipped_at?: string | null;
+  tracking?: string | null;
+  carrier?: string | null;
+  /** Dispatched for certain, but its tracking number could not be read this time. */
+  problem?: string;
+};
+/** An order still to ship in ListFlow, to look up on its marketplace. */
+export type OpenOrder = { order_ref: string; order_date: string };
+
+/** Runs a lookup on groups of order numbers. One the marketplace refuses (400 or 404) is split, so a single wrong number holds up only itself. */
+export async function inGroups<T>(refs: string[], size: number, get: (group: string[]) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  const run = async (g: string[]): Promise<void> => {
+    try {
+      out.push(...(await get(g)));
+    } catch (e) {
+      if (!(e instanceof ApiError) || (e.status !== 400 && e.status !== 404)) throw e;
+      if (g.length === 1) return;
+      const half = Math.ceil(g.length / 2);
+      await run(g.slice(0, half));
+      await run(g.slice(half));
+    }
+  };
+  for (let i = 0; i < refs.length; i += size) await run(refs.slice(i, i + size));
+  return out;
+}
+
+/** Marketplace courier codes ("RoyalMail", "DPD_UK") as ListFlow writes them. */
+export function carrierName(code: string | null | undefined): string | null {
+  const c = code?.trim();
+  if (!c) return null;
+  const k = c.toLowerCase().replace(/[^a-z]/g, "");
+  const known: [RegExp, string][] = [[/^royalmail/, "Royal Mail"], [/^(evri|hermes|myhermes)/, "Evri"], [/^dpd/, "DPD"], [/^parcelforce/, "Parcelforce"], [/^yodel/, "Yodel"], [/^dhl/, "DHL"], [/^ups/, "UPS"], [/^fedex/, "FedEx"]];
+  return known.find(([re]) => re.test(k))?.[1] ?? c;
+}
+
 /** One detail a marketplace category requires, for the Add product page. */
 export type ChannelField = {
   key: string;

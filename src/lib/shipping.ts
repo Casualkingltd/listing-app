@@ -42,6 +42,7 @@ export type OrderRow = {
   clone_of?: number | null;
   label_printed_at?: string | null;
   note_printed_at?: string | null;
+  channel_shipped_at?: string | null;
 };
 
 export type ItemRow = {
