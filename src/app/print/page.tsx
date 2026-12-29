@@ -9,7 +9,11 @@ import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
 import { getSettings } from "@/lib/settings";
 import { audit, orderList, shown } from "@/lib/audit";
 import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
+import { readCut, ukText } from "@/lib/cutoff";
 import { PrintButton } from "./PrintButton";
+import { PackingList, type PackParams } from "./PackingList";
+import { OrdersPrint } from "./OrdersPrint";
+import type { OrderParams } from "@/lib/orderPrint";
 
 export const dynamic = "force-dynamic";
 
@@ -56,9 +60,11 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
   );
 }
 
-export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string }> }) {
+export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string; cut?: string } & PackParams & OrderParams> }) {
   const sp = await searchParams;
   const type = sp.type ?? "picklist";
+  if (type === "packlist") return <PackingList sp={sp} />;
+  if (type === "orders") return <OrdersPrint sp={sp} />;
   const group = (sp.group && sp.group in GROUPS ? sp.group : "row") as Group;
   const s = getSettings();
   const packer = type === "packing" ? await buyerAccess("Despatch notes") : null;
@@ -122,7 +128,9 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
     }
   } else if (type === "shortfall") {
     title = "What to order";
-    const lines: Line[] = allShortfalls().flatMap(({ supplier, lines }) =>
+    const cut = readCut(sp.cut);
+    if (cut.mode !== "none") title += `, orders up to ${ukText(cut.at)}`;
+    const lines: Line[] = allShortfalls(cut).flatMap(({ supplier, lines }) =>
       lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: supplier.name, qty: l.need, extra: l.supplier_sku ?? "" })),
     );
     body = <Grouped lines={lines} group={group} qtyLabel="Order" />;

@@ -507,11 +507,25 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .sup-add { margin: 10px 0 18px; }
 .sup-add .card { margin-top: 10px; }
 /* Purchase orders: cut-off times and order-up-to */
-.po-upto { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
-.po-upto label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.cut-pick .row { gap: 10px; }
+.cut-pick .seg form + form { border-left: 1px solid #d0d5dd; }
+.cut-pick .seg button[aria-pressed=true] { background: #1d4ed8; color: #fff; }
+.cut-time input { width: 150px; }
+.cut-time.on input { border-color: #1d4ed8; }
+.of-filter { align-items: end; }
+.of-filter label { width: 210px; }
+.csv-marks { margin: 4px 0; }
+.csv-marks .badge { margin-right: 6px; text-decoration: none; }
 .po-cut td { vertical-align: middle; }
 .po-cut input[type=time] { width: 150px; }
 .po-cut select { max-width: 280px; }
+.po-send { min-width: 210px; max-width: 280px; }
+.po-send .hint, .po-send .error { font-size: 12px; margin-top: 4px; }
+.seg { display: inline-flex; border: 1px solid #d0d5dd; border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; box-shadow: none; background: #fff; color: #475467; padding: 6px 14px; }
+.seg button:hover { background: #f2f4f7; }
+.seg button[aria-pressed=true] { background: #475467; color: #fff; }
+.seg button.auto[aria-pressed=true] { background: #128c4a; }
 
 /* Home dashboard */
 .dash-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 18px 0; }
@@ -890,3 +904,57 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .need-cost-note { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #fff8e6; border: 1px solid #f5c26b; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
 .stock-table tr.need-cost-row td, .stock-table tr.need-cost-row .save-col { background: #fff8e6; }
 .badge.need-cost { background: #fde68a; color: #7a4b00; }
+/* Packing list (A4): one table per supplier, one row group per order, kept whole across pages */
+.pack-sec { margin-bottom: 26px; }
+.pack-sec > h2 { font-size: 19px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 3px solid var(--text); }
+.pack-sec > h2 .muted { font-size: 14px; font-weight: 500; }
+.pack-options { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: flex-start; margin: 0; }
+.pack-options > label { width: 230px; }
+.pack-options fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; flex: 1 1 320px; }
+.pack-options legend { font-weight: 600; margin-bottom: 6px; }
+.pack .pk-group { font-size: 18px; font-weight: 700; margin-right: 6px; }
+.pack .pack-options fieldset label { display: inline-flex; flex-direction: row; white-space: nowrap; align-items: center; gap: 6px; font-weight: 400; width: auto; }
+.pack-options input[type="checkbox"] { width: auto; margin: 0; }
+.pack-note { margin: 0 0 8px; }
+.pack-aside { border: 2px dashed #667085; border-radius: 8px; padding: 6px 10px; margin: 0 0 10px; break-inside: avoid; }
+.pack-aside span { display: inline-block; margin-right: 14px; white-space: nowrap; }
+.pack-check { margin-bottom: 10px; }
+.pack .pack-check th, .pack .pack-check td { padding: 4px 8px; }
+.pack .pk-num { text-align: center; width: 84px; }
+.pk-total td { font-weight: 700; background: #f9fafb; }
+.pack-orders { table-layout: fixed; }
+.pack .pack-orders td { border-bottom: 1px solid #98a2b3; }
+.pack-orders tbody { break-inside: avoid; }
+.pack .pk-name { font-size: 14px; color: var(--text); background: #eef2f6; }
+.pack .pk-tick { width: 40px; }
+.pack-orders td.pk-tick { font-size: 20px; line-height: 1; }
+.pack .pk-no { width: 48px; }
+.pack .pk-order { width: 150px; }
+.pack .pk-buyer { width: 140px; }
+.pack .pk-photo { width: 78px; }
+.pk-photo img { display: block; width: 58px; height: 58px; object-fit: contain; background: #fff; }
+.pack col.pk-qty { width: 56px; }
+.pack td.pk-qty { font-size: 18px; font-weight: 700; text-align: center; }
+.pack td.pk-qty.many { background: #101828; color: #fff; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.pk-ref { overflow-wrap: anywhere; font-size: 12px; }
+.pk-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pk-from span { display: inline-block; font-weight: 600; margin-right: 12px; }
+@media print {
+  .pack h1 { font-size: 20px; margin: 0 0 2px; }
+  .pack table { overflow: visible; border-radius: 0; }
+  .pack h2, .pack .pack-note, .pack .pack-aside { break-after: avoid; }
+  .pack .pk-photo { width: 62px; }
+  .pack .pk-photo img { width: 48px; height: 48px; }
+  .pack .pk-order { width: 125px; }
+  .pack .pk-buyer { width: 120px; }
+  .pack-newpage .pack-sec + .pack-sec { break-before: page; }
+}
+
+/* Orders list (A4 landscape): the packing list's table, with more columns */
+.orders-print .pack-orders td.pk-price { text-align: right; white-space: nowrap; }
+.orders-print .pack-orders td { overflow-wrap: anywhere; }
+.orders-print .pk-price { width: 84px; }
+.orders-print .pk-order { width: 160px; }
+.orders-print .pk-buyer { width: 180px; }
+.orders-print .pk-ship { width: 170px; }
+@media print { .orders-print .pk-order { width: 150px; } .orders-print .pk-buyer { width: 170px; } .orders-print .pk-ship { width: 155px; } .orders-print .pk-price { width: 70px; } }

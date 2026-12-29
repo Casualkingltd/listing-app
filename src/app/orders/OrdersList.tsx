@@ -18,6 +18,7 @@ export const STATUS_CHOICES = [
   ["shipped", "3. Dispatched"],
   ["cancelled", "Cancelled"],
   ["all", "All orders"],
+  ["deleted", "Deleted"],
 ] as const;
 export const PERIODS = [
   ["1", "Last 24 hours"],
@@ -26,6 +27,12 @@ export const PERIODS = [
   ["90", "Last 90 days"],
   ["365", "Last 12 months"],
   ["all", "All time"],
+] as const;
+export const CSV_CHOICES = [
+  ["", "All"],
+  ["no", "Not downloaded yet"],
+  ["yes", "Already downloaded"],
+  ["imported", "Imported from a file"],
 ] as const;
 export const SEARCH_BY = [
   ["any", "Anything"],
@@ -49,16 +56,17 @@ export const SORTS = [
 const STAGE_HINT: Record<string, string> = {
   new: "Tick orders, then Generate labels.",
   labelling: "Tick orders to print, dispatch or manifest.",
+  deleted: "Deleted here only. Your shops still have these orders. Tick orders to restore them.",
 };
 
 const money = (n: number | null | undefined) => (n == null ? "-" : `£${n.toFixed(2)}`);
 
 export function OrdersFilters({
-  status, period, by, q, sort, counts, view, group,
-}: { status: string; period: string; by: string; q: string; sort: string; counts: Record<string, number>; view: string; group?: string }) {
+  status, period, by, q, sort, counts, view, group, csv, file,
+}: { status: string; period: string; by: string; q: string; sort: string; counts: Record<string, number>; view: string; group?: string; csv?: string; file?: number | null }) {
   const router = useRouter();
   const go = (patch: Record<string, string>) => {
-    const u = new URLSearchParams({ status, period, by, q, sort, ...(group ? { group } : {}), ...(view !== "list" ? { view } : {}), ...patch });
+    const u = new URLSearchParams({ status, period, by, q, sort, csv: csv ?? "", file: file ? String(file) : "", ...(group ? { group } : {}), ...(view !== "list" ? { view } : {}), ...patch });
     for (const [k, v] of [...u.entries()]) if (!v) u.delete(k);
     router.push(`/orders?${u}`);
   };
@@ -67,7 +75,7 @@ export function OrdersFilters({
     <>
     <nav className="eo-stages" aria-label="Order stage">
       {STATUS_CHOICES.map(([k, l]) => (
-        <button key={k} type="button" className={`${status === k ? "on" : ""}${["cancelled", "all"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={status === k ? "page" : undefined}>
+        <button key={k} type="button" className={`${status === k ? "on" : ""}${["cancelled", "all", "deleted"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={status === k ? "page" : undefined}>
           {l} <span className="eo-count">{counts[k] ?? 0}</span>
         </button>
       ))}
@@ -79,6 +87,13 @@ export function OrdersFilters({
           {PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
       </label>
+      <label className="eo-pill">
+        <span>CSV:</span>
+        <select value={csv ?? ""} onChange={(e) => go({ csv: e.target.value, page: "" })}>
+          {CSV_CHOICES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </label>
+      {file && <button type="button" className="secondary" title="Show every order again" onClick={() => go({ file: "", page: "" })}>Orders file {file} ✕</button>}
       <form className="eo-search" onSubmit={(e) => { e.preventDefault(); go({ q: text.trim(), page: "" }); }}>
         <label className="eo-pill eo-by">
           <span>Search by:</span>
@@ -99,7 +114,7 @@ export function OrdersList({
   layout, filters, orders, total, sum, from, to, page, pages, sort, couriers, groups, query,
 }: {
   layout: "list" | "table";
-  filters: { status: string; period: string; by: string; q: string; counts: Record<string, number>; group?: string };
+  filters: { status: string; period: string; by: string; q: string; counts: Record<string, number>; group?: string; csv?: string; file?: number | null };
   orders: OrderView[];
   total: number;
   sum: number;
@@ -140,23 +155,15 @@ export function OrdersList({
   };
   const statusOf = (o: OrderView) => o.status;
 
-  const report = () => {
-    const rows = (none ? orders : orders.filter((o) => selected.has(o.id))).flatMap((o) =>
-      o.items.map((i) => [o.no, o.ref, o.channel, o.trading, o.customer, o.postcode, i.sku, i.title, Object.entries(i.options ?? {}).map(([k, v]) => `${k}: ${v}`).join("; "), i.qty, i.price ?? "", o.subtotal ?? "", o.postage ?? "", o.value ?? "", o.dateFull ?? "", o.statusLabel, o.tracking]),
-    );
-    const head = ["ListFlow order no.", "Channel order number", "Channel", "Account", "Buyer", "Postcode", "SKU", "Title", "Variation", "Quantity", "Item price", "Subtotal", "Postage", "Total", "Date sold", "Status", "Tracking"];
-    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const csv = [head, ...rows].map((r) => r.map(esc).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-  };
+  // Ticked orders, or everything that matches the filters (every page of it).
+  const { view: _v, ...filter } = query;
+  const which = new URLSearchParams(none ? filter : { ids: ids.join(","), sort });
+  const amount = none ? "" : ` (${ids.length})`;
 
   return (
     <div className="card eo">
       <OrderToast />
-      <OrdersFilters status={filters.status} period={filters.period} by={filters.by} q={filters.q} sort={sort} counts={filters.counts} view={layout} group={filters.group} />
+      <OrdersFilters status={filters.status} period={filters.period} by={filters.by} q={filters.q} sort={sort} counts={filters.counts} view={layout} group={filters.group} csv={filters.csv} file={filters.file} />
       <div className="spread eo-head">
         <div className="eo-results">
           <b>Results: {total ? `${from}-${to}` : 0} of {total}</b>
@@ -170,16 +177,29 @@ export function OrdersList({
           {layout === "table" && <button type="button" className="secondary" onClick={() => setShowCols(true)}>Columns</button>}
           {layout === "table" && <button type="button" className="linklike" title="Put the columns back in their normal order and width" onClick={() => setPrefs({ ...prefs, order: DEFAULT_ORDER, hidden: [], widths: {} })}>Reset columns</button>}
           <span className="muted">|</span>
-          <button type="button" className="linklike" onClick={() => window.open(`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`, "_blank")}>Print</button>
-          <span className="muted">|</span>
-          <button type="button" className="linklike" onClick={report}>Download report</button>
-          <span className="muted">|</span>
+          {total > 0 && (
+            <>
+              <a href={`/print?type=orders&${which}`} target="_blank" rel="noreferrer" title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a list. Choose the layout, then print or download it.`}>Print orders{amount}</a>
+              <span className="muted">|</span>
+              <a href={`/orders/csv?${which}`} title={`${none ? `All ${total} orders found` : "The ticked orders"}, as a spreadsheet file. The orders are marked as downloaded. The columns are the ones chosen on Print orders.`}>Download CSV{amount}</a>
+              <span className="muted">|</span>
+              <a href={`/print?type=packing&ids=${(none ? orders.map((o) => o.id) : ids).join(",")}`} target="_blank" rel="noreferrer" title="One slip per order, to put in the parcel">Despatch notes{amount}</a>
+              <span className="muted">|</span>
+            </>
+          )}
           <SignsKey />
         </div>
       </div>
       <div className="spread eo-bulk">
         <div className="row" style={{ gap: 8 }}>
-          {none ? (
+          {filters.status === "deleted" ? (
+            none ? <span className="hint">{STAGE_HINT.deleted}</span> : (
+              <>
+                <OrderMenu ids={ids} status="deleted" couriers={couriers} groups={groups} className="eo-btn primary" button={<>Restore</>} direct="restore" onDone={() => setSelected(new Set())} />
+                <span><b>{ids.length}</b> selected</span>
+              </>
+            )
+          ) : none ? (
             <>
               <button type="button" className="eo-btn" disabled>Shipping service ▾</button>
               <span className="eo-split">
@@ -187,6 +207,7 @@ export function OrdersList({
                 <button type="button" className="eo-btn primary" disabled aria-label="More label actions">▾</button>
               </span>
               <button type="button" className="eo-btn" disabled>More ▾</button>
+              <button type="button" className="eo-btn" disabled>Delete</button>
               <span className="hint">{STAGE_HINT[filters.status] ?? "Tick orders to use these."}</span>
             </>
           ) : (
@@ -196,7 +217,8 @@ export function OrdersList({
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<>Generate labels</>} direct="labels" onDone={() => setSelected(new Set())} />
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
               </span>
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "delete", "reset"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "reset"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn danger-text" button={<>Delete</>} direct="delete" onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
               <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>
             </>
@@ -301,6 +323,7 @@ export function OrdersList({
                             </div>
                           )}
                           {n === 0 && <OrderSigns signs={o.signs} />}
+                          {n === 0 && !!o.csvFiles?.length && <div className="csv-marks">{o.csvFiles.slice(0, 2).map((x) => <Link key={x.id} href={`/orders?status=all&period=all&file=${x.id}`} className={`badge${x.kind === "export" ? " listed" : ""}`}>{x.text}</Link>)}{o.csvFiles.length > 2 && <span className="muted"> and {o.csvFiles.length - 2} more</span>}</div>}
                           {i.productId ? <Link href={`/products/${i.productId}`} className="eo-title">{i.title || i.sku}</Link> : <span className="eo-title">{i.title || i.sku}</span>}
                           {i.listingId && <div className="muted">{i.listingId}</div>}
                           {Object.keys(i.options ?? {}).length > 0 && (

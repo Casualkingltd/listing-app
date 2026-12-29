@@ -70,6 +70,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </div>
         <div className="row" style={{ gap: 8 }}>
           <Link className="button secondary" href="/print">Print pick list</Link>
+          <Link className="button secondary" href="/print?type=packlist">Print packing list</Link>
           <Link className="button secondary" href="/orders">Orders</Link>
           <Link className="button" href="/products/new">＋ Add product</Link>
         </div>

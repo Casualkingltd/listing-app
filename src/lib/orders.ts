@@ -2,6 +2,7 @@ import { idFromOrderNo } from "@/lib/orderNo";
 import { parse } from "csv-parse/sync";
 import { db } from "./db";
 import { afterStockMove } from "./stockControl";
+import { dateAfterCut, NO_CUT, type Cut } from "./cutoff";
 
 // ---------- CSV reading with flexible column names ----------
 
@@ -101,11 +102,11 @@ export function moveStock(productId: number, change: number, reason: string, ref
 
 // ---------- Orders ----------
 
-export type ImportResult = { added: number; skipped: number; items: number; unknownSkus: string[]; missing: string[] };
+export type ImportResult = { added: number; skipped: number; items: number; unknownSkus: string[]; missing: string[]; ids: number[]; later: number };
 
-export function importOrders(text: string, accountId: number | null, userId?: number): ImportResult {
+export function importOrders(text: string, accountId: number | null, userId?: number, cut: Cut = NO_CUT): ImportResult {
   const rows = readCsv(text);
-  const result: ImportResult = { added: 0, skipped: 0, items: 0, unknownSkus: [], missing: [] };
+  const result: ImportResult = { added: 0, skipped: 0, items: 0, unknownSkus: [], missing: [], ids: [], later: 0 };
   if (!rows.length) return result;
   const col = mapColumns(Object.keys(rows[0]));
   for (const f of ["order_ref", "qty"]) if (!col[f]) result.missing.push(f === "order_ref" ? "order number" : "quantity");
@@ -141,8 +142,13 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
       const head = lines.find((l) => get(l, "postcode") || get(l, "address1")) ?? lines[0];
       const items = lines.filter((l) => get(l, "sku") || get(l, "title"));
       if (!items.length) continue;
+      const rawDate = get(head, "order_date");
+      if (dateAfterCut(rawDate, parseDate(rawDate), cut)) {
+        result.later++;
+        continue;
+      }
       const o = insOrder.run(
-        accountId, ref, parseDate(get(head, "order_date")), get(head, "buyer_name") || null,
+        accountId, ref, parseDate(rawDate), get(head, "buyer_name") || null,
         get(head, "address1") || null, get(head, "address2") || null, get(head, "address3") || null,
         get(head, "city") || null, get(head, "county") || null, get(head, "postcode") || null,
         get(head, "country") || "GB", get(head, "phone") || null, get(head, "email") || null,
@@ -150,6 +156,7 @@ export function importOrders(text: string, accountId: number | null, userId?: nu
       );
       const orderId = Number(o.lastInsertRowid);
       result.added++;
+      result.ids.push(orderId);
       for (const l of items) {
         const sku = get(l, "sku");
         const qty = Math.max(1, parseInt(get(l, "qty") || "1", 10) || 1);
@@ -172,7 +179,7 @@ export function linkUnmatchedItems(productId: number, sku: string) {
   const rows = d
     .prepare(
       `SELECT oi.id, oi.qty, o.order_ref FROM order_items oi JOIN orders o ON o.id = oi.order_id
-       WHERE oi.product_id IS NULL AND oi.sku = ? COLLATE NOCASE AND o.status != 'cancelled'`,
+       WHERE oi.product_id IS NULL AND oi.sku = ? COLLATE NOCASE AND ${OFF_STOCK}`,
     )
     .all(sku) as { id: number; qty: number; order_ref: string }[];
   for (const r of rows) {
@@ -193,14 +200,28 @@ export function cancelOrder(orderId: number, userId?: number) {
   })();
 }
 
-/** Removes an order from every list. Stock comes back unless it was already shipped or cancelled.
- *  The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back. */
-export function deleteOrder(orderId: number, userId?: number) {
-  const d = db();
-  const o = d.prepare(`SELECT status FROM orders WHERE id = ?`).get(orderId) as { status: string } | undefined;
-  if (!o || o.status === "deleted") return;
-  if (o.status !== "shipped" && o.status !== "cancelled") cancelOrder(orderId, userId);
-  d.prepare(`UPDATE orders SET status = 'deleted', shipping_batch_id = NULL WHERE id = ?`).run(orderId);
+/** SQL: the units of this order (o) are off stock. Cancelling gives them back; deleting does not.
+ *  Orders deleted before deleted_from was kept had given theirs back, unless already dispatched. */
+export const OFF_STOCK = `(o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND COALESCE(o.deleted_from != 'cancelled', o.shipped_at IS NOT NULL)))`;
+
+/** Removes an order from every list, in ListFlow only: stock stays as it is, so nothing goes to the shops.
+ *  The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back, and it can be restored. */
+export function deleteOrder(orderId: number) {
+  db().prepare(`UPDATE orders SET deleted_from = status, status = 'deleted', shipping_batch_id = NULL WHERE id = ? AND status != 'deleted'`).run(orderId);
+}
+
+/** Brings a deleted order back as it was. Without a label, one that was in a shipping file waits for postage again.
+ *  An order whose stock was given back when it was deleted comes back as cancelled; Reset status takes it off stock again. */
+export function restoreOrder(orderId: number): boolean {
+  return db()
+    .prepare(
+      `UPDATE orders SET status = CASE
+           WHEN deleted_from = 'labelling' AND label_file IS NULL AND clickdrop_id IS NULL THEN 'new'
+           WHEN deleted_from IS NOT NULL THEN deleted_from
+           WHEN shipped_at IS NOT NULL THEN 'shipped' ELSE 'cancelled' END, deleted_from = NULL
+       WHERE id = ? AND status = 'deleted'`,
+    )
+    .run(orderId).changes > 0;
 }
 
 // ---------- Tracking ----------
@@ -213,13 +234,15 @@ function openUnits() {
   const orders = d.prepare(`SELECT id, order_ref, dec(postcode) AS postcode FROM orders WHERE status IN ('new','labelling')`).all() as { id: number; order_ref: string; postcode: string | null }[];
   const items = d.prepare(`SELECT order_id, qty, sku FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('new','labelling')) ORDER BY id`).all() as { order_id: number; qty: number; sku: string | null }[];
   return orders.map((o) => ({
+    id: o.id,
     order_ref: o.order_ref,
     postcode: (o.postcode ?? "").replace(/\s/g, "").toUpperCase(),
     units: items.filter((i) => i.order_id === o.id).map((i) => `${i.qty}x${i.sku ?? "?"}`).join(",").replace(/\s/g, "").toLowerCase(),
   }));
 }
 
-export function importTracking(text: string): TrackingResult {
+/** With fileId, only orders in that orders file (src/lib/orderFiles.ts) are changed. */
+export function importTracking(text: string, fileId?: number): TrackingResult {
   const rows = readCsv(text);
   const res: TrackingResult = { updated: 0, notFound: [], missing: [] };
   if (!rows.length) return res;
@@ -228,9 +251,10 @@ export function importTracking(text: string): TrackingResult {
   if (!col.tracking) res.missing.push("tracking number");
   if (res.missing.length) return res;
   const d = db();
+  const inFile = fileId == null ? null : new Set((d.prepare(`SELECT order_id FROM order_file_items WHERE file_id = ?`).all(fileId) as { order_id: number }[]).map((r) => r.order_id));
   const upd = d.prepare(
     `UPDATE orders SET tracking_number = ?, carrier = COALESCE(?, carrier, 'Royal Mail'), status = 'shipped',
-     shipped_at = COALESCE(shipped_at, datetime('now')), tracking_sent = 0 WHERE order_ref = ? AND status != 'cancelled'`,
+     shipped_at = COALESCE(shipped_at, datetime('now')), tracking_sent = 0 WHERE order_ref = ? AND status NOT IN ('cancelled','deleted')${fileId == null ? "" : ` AND id IN (SELECT order_id FROM order_file_items WHERE file_id = ${Number(fileId)})`}`,
   );
   d.transaction(() => {
     for (const r of rows) {
@@ -249,7 +273,7 @@ export function importTracking(text: string): TrackingResult {
       // waiting to ship with exactly those items (and the same postcode when the file has one).
       if (!n) {
         const pc = col.postcode ? (r[col.postcode] ?? "").replace(/\s/g, "").toUpperCase() : "";
-        const hits = openUnits().filter((o) => o.units === ref.replace(/\s/g, "").toLowerCase() && (!pc || o.postcode === pc));
+        const hits = openUnits().filter((o) => (!inFile || inFile.has(o.id)) && o.units === ref.replace(/\s/g, "").toLowerCase() && (!pc || o.postcode === pc));
         if (hits.length === 1) n = upd.run(tn, carrier, hits[0].order_ref).changes;
       }
       if (n) res.updated += n;
@@ -383,6 +407,7 @@ export function removeDuplicateOrders(): { removed: string[]; leftAlone: string[
       for (const r of g) {
         if (r.id === keep.id) continue;
         if (r.tags && !keep.tags) d.prepare(`UPDATE orders SET tags = ? WHERE id = ? AND tags IS NULL`).run(r.tags, keep.id);
+        cancelOrder(r.id); // the same sale was taken off stock twice
         deleteOrder(r.id);
         removed.push(r.order_ref);
       }

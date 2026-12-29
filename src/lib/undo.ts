@@ -2,7 +2,7 @@ import { db } from "./db";
 import { moveStock } from "./orders";
 
 /** The order fields an action can change, and that Undo puts back. */
-const COLS = ["status", "courier_id", "carrier", "shipping_batch_id", "tracking_number", "tracking_sent", "tracking_error", "shipped_at", "tags", "group_key"] as const;
+const COLS = ["status", "courier_id", "carrier", "shipping_batch_id", "tracking_number", "tracking_sent", "tracking_error", "shipped_at", "tags", "group_key", "deleted_from"] as const;
 type Snap = Record<number, Record<string, unknown>>;
 const KEEP = 50;
 

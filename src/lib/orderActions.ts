@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { cancelOrder, deleteOrder, moveStock } from "./orders";
+import { cancelOrder, deleteOrder, moveStock, restoreOrder } from "./orders";
 import { assignCouriers } from "./shipping";
 import { setGroup } from "./orderGroups";
 
@@ -98,7 +98,7 @@ export function resetStatus(ids: number[], userId?: number) {
         for (const i of items) moveStock(i.product_id, -i.qty, "order reset", o.order_ref, userId);
       }
       d.prepare(
-        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL WHERE id = ?`,
+        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL WHERE id = ?`,
       ).run(id);
     })();
     n++;
@@ -213,8 +213,10 @@ export function runSimple(op: string, ids: number[], userId: number, data: Recor
       return n ? `Cancelled ${n} order(s). Their items are back in stock.` : "Only orders still to ship can be cancelled.";
     }
     case "delete":
-      for (const id of ids) deleteOrder(id, userId);
-      return `Deleted ${ids.length} order(s).`;
+      for (const id of ids) deleteOrder(id);
+      return `Deleted ${ids.length} order(s) from ListFlow. Nothing changed on your shops. They are under Deleted if you need them back.`;
+    case "restore":
+      return `Restored ${ids.filter((id) => restoreOrder(id)).length} order(s).`;
   }
   return "Unknown action.";
 }
