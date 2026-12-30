@@ -1,5 +1,6 @@
 import { keptSkuPrice, targetPriceFor } from "../profit";
 import { repricedPrice } from "../competitors";
+import { checkForAmazon, offAmazon } from "../amazonPhotos";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
 import { readBuyer } from "../secrets";
@@ -101,22 +102,26 @@ async function buildInput(productId: number, accountId: number, check = false) {
   // Photos picked for a variation (e.g. the black joggers) belong to that colour only. Each variation
   // shows its own photo first, then only the general photos (infographics, size guide, all-colour shots).
   const channelKey = listingKeyFor(a.channel);
-  const channelImgs = imagesForChannel(p, channelKey);
-  // Photos for each colour (Photos tab → Variation photos): that colour's own photo first, then its detail photos.
-  // A colour not arranged there gets its SKU photo, then only the general photos (never other colours' photos).
+  const colourMap = parseColourPhotos(p.colour_photos);
   let only: Record<string, string> = {};
   try {
     only = p.channel_only ? JSON.parse(p.channel_only) : {};
   } catch {}
-  const colourMap = parseColourPhotos(p.colour_photos);
+  const allPhotos = [...new Set([...p.images, ...Object.values(colourMap).flat(), ...kids.map((k) => k.image).filter((i): i is string => !!i)])].filter((n) => !only[n] || only[n] === channelKey);
+  // Amazon refuses photos with seller or delivery badges: ones not looked at yet are checked now, and those are left off.
+  if (a.channel === "amazon" && !check) await checkForAmazon(allPhotos);
+  const off = a.channel === "amazon" ? offAmazon(allPhotos) : {};
+  const channelImgs = imagesForChannel(p, channelKey);
+  // Photos for each colour (Photos tab → Variation photos): that colour's own photo first, then its detail photos.
+  // A colour not arranged there gets its SKU photo, then only the general photos (never other colours' photos).
   const skuPhotos = skuPhotosByColour(kids);
   const kidImgs = new Set(kids.map((k) => k.image).filter((i): i is string => !!i));
   // OnBuy takes photos of 500 to 1000 pixels only, so it gets its own size of the shared photos.
   const urlOf = (n: string) => (a.channel === "onbuy" ? `${base}/files/onbuy/${n}.jpg` : `${base}/files/${channelKey}/${n}`);
   const galleryOf = (k: { image?: string | null; options: Record<string, string> }) => {
     const c = colourOf(k.options);
-    if (!c) return k.image ? [k.image, ...channelImgs.filter((n) => !kidImgs.has(n))] : channelImgs;
-    const g = colourGallery(c, colourMap, channelImgs, skuPhotos).photos.filter((n) => !only[n] || only[n] === channelKey);
+    if (!c) return k.image && !(k.image in off) ? [k.image, ...channelImgs.filter((n) => !kidImgs.has(n))] : channelImgs;
+    const g = colourGallery(c, colourMap, channelImgs, skuPhotos).photos.filter((n) => (!only[n] || only[n] === channelKey) && !(n in off));
     return g.length ? g : channelImgs;
   };
   // A fixed £ price typed for this product on this account (Price and profit, "Price £") goes to every variation too.

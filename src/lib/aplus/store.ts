@@ -2,6 +2,7 @@ import { withoutSupplierBrand } from "../supplierBrand";
 import { db, type Account } from "../db";
 import { getListings, getProduct, type Product } from "../products";
 import { listVariants } from "../variants";
+import { forAmazon } from "../amazonPhotos";
 import { accountSku, getAccountSettings } from "../accountSettings";
 import { parseJson } from "../basics";
 import { log } from "../connectors/common";
@@ -119,7 +120,8 @@ export function productPhotos(p: Product, doc?: AplusDoc): string[] {
   try {
     only = p.channel_only ? JSON.parse(p.channel_only) : {};
   } catch {}
-  return [...new Set([...p.images.filter((i) => !only[i] || only[i] === "amazon"), ...kids, ...(doc?.made ?? [])])];
+  // Nor do photos with seller or delivery badges, which Amazon refuses.
+  return [...new Set([...forAmazon([...p.images.filter((i) => !only[i] || only[i] === "amazon"), ...kids]), ...(doc?.made ?? [])])];
 }
 
 function brandFor(p: Product, accountId: number) {

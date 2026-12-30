@@ -43,6 +43,7 @@ import { findKeywordsAction } from "@/app/keyword-actions";
 import { getAccountSettings, priceGap } from "@/lib/accountSettings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
+import { offAmazon } from "@/lib/amazonPhotos";
 import { VariationPhotos } from "./VariationPhotos";
 import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
@@ -271,6 +272,7 @@ export default async function ProductPage({
               images={p.images}
               mode={p.photo_mode}
               mains={mains}
+              offAmazon={offAmazon(sharedImages)}
               rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
             />
             {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={sharedImages} skuPhotos={skuPhotos} initial={colourPhotos} />}
@@ -582,7 +584,8 @@ export default async function ProductPage({
       {isParent && (
         <div className="card stack" id="keywords">
           <h2 style={{ marginTop: 0 }}>Competitor keywords</h2>
-          <p className="hint" style={{ margin: 0 }}>Phrases that competing sellers use on eBay and Amazon, and searches a month from Semrush when they were added. The AI uses the ones that are true of this product each time it writes the listings.</p>
+          <p className="hint" style={{ margin: 0 }}>Phrases that competing sellers use on eBay and Amazon, and searches a month from Semrush when its product type has been researched. The AI uses the ones that are true of this product each time it writes the listings.</p>
+          {!keywords?.words.some((w) => w.volume != null) && <p className="hint" style={{ margin: 0 }}>No Semrush words for this type of product yet. Ask Claude to research it, then rewrite the listings to use them.</p>}
           {keywords?.note && <p className="warn" style={{ margin: 0 }}>{keywords.note}</p>}
           {keywords && keywords.words.length > 0 && (
             <table>

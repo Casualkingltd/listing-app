@@ -2,10 +2,12 @@ import { db } from "./db";
 import { amazonSearch } from "./connectors/amazon";
 import { ebaySearch } from "./connectors/ebay";
 import { ownBrandNames } from "./listingDefaults";
+import { categoryPath } from "./categories";
 
 // Competitor keywords. Before a listing is written, ListFlow searches eBay UK and Amazon for the same kind of item
 // and counts the phrases competing sellers use in their titles. Keywords with search volumes (Semrush, Ahrefs) can be
-// added through Claude's entrance. The AI is given both, and uses only the ones that are true of the product.
+// added through Claude's entrance, for one product or for a product type ("hi vis polo shirt"). A new product takes the
+// words of the types it matches by itself. The AI is given all of them, and uses only the ones that are true of the product.
 
 export const KEYWORD_SOURCES = ["ebay", "amazon", "semrush", "ahrefs"] as const;
 export type KeywordSource = (typeof KEYWORD_SOURCES)[number];
@@ -19,7 +21,9 @@ export type Found = { items: FoundItem[]; brands: string[] };
 
 const STOP = new Set("a an and or for with of the in on to by from at is it your our new x s".split(" "));
 /** Selling talk, delivery and safety claims: never a keyword to copy from someone else's listing. */
-const UNFIT = /\b(free|fast|delivery|postage|dispatch|sale|offer|cheap|best|seller|uk stock|class ?\d|en ?iso|iso|en ?\d{3,5}|\d{5}|ansi|bs ?\d+|go ?rt|certified|approved|compliant|ce)\b/;
+const UNFIT = /\b(free|fast|delivery|postage|dispatch|sale|offer|cheap|best|seller|uk stock|class ?\d|en ?iso|iso|en ?\d{3,5}|\d{5}|ansi|bs ?\d+|go ?rt|certified|approved|compliant|standards?|isea|ce)\b/;
+/** Shops, brands and custom printing people search for: never words for our own listing. */
+const OTHERS = /\b(screwfix|toolstation|arco|amazon|ebay|temu|shein|primark|asda|tesco|matalan|next|m s|m and s|marks|spencer|sports ?direct|ariat|mammut|patagonia|caribee|jd|decathlon|go outdoors|mountain warehouse|portwest|leo|dickies|regatta|snickers|dewalt|de walt|trespass|scruffs|stanley|fatmax|mascot|helly|hansen|carhartt|caterpillar|cat|jcb|timberland|dr martens|hi tec|site|apache|himalayan|rock fall|yoko|pulsar|supertouch|aqua|orbit|blaklader|dunlop|sealey|lee cooper|nike|adidas|puma|under armour|5 11|north face|tnf|superdry|hollister|abercrombie|supreme|bape|bathing ape|gucci|berghaus|craghoppers|columbia|canterbury|gore ?tex|realtree|real tree|youngla|broken planet|juicy couture|hoodrich|spiderman|zach bryan|england|near me|for sale|on sale|logo|custom|customi[sz]ed|personali[sz]ed|printed|printing|embroidered|embroidery)\b/;
 
 const plain = (s: string) => s.toLowerCase().replace(/hi[\s-]?viz\b/g, "hi viz").replace(/hi[\s-]?vis\b/g, "hi vis").replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const holds = (text: string, phrase: string) => ` ${text} `.includes(` ${phrase} `);
@@ -68,16 +72,24 @@ export function saveKeywords(productId: number, sources: readonly KeywordSource[
     .run(productId, more.query ?? was?.query ?? "", JSON.stringify([...keep(was?.words), ...words]), JSON.stringify([...keep(was?.rivals), ...rivals]), more.note !== undefined ? more.note : was?.note ?? null);
 }
 
+/** The product's name: its title, the AI's name for it, the name read from the photos, or its category for a brand new product. */
+function nameOf(productId: number): string {
+  const p = db().prepare(`SELECT title, master, notes, category_id FROM products WHERE id = ?`).get(productId) as { title: string | null; master: string | null; notes: string | null; category_id: number | null } | undefined;
+  if (!p) return "";
+  if (p.title?.trim()) return p.title.trim();
+  try {
+    const n = JSON.parse(p.master || "{}").product_name;
+    if (n) return String(n);
+  } catch {}
+  return p.notes?.match(/^Product: *(\S.*)$/m)?.[1].trim() || (categoryPath(p.category_id).split(" > ").pop() ?? "");
+}
+
 /** What to search for: the words given, the last search, or the product's name. */
 function queryFor(productId: number, given?: string | null): string {
   if (given?.trim()) return given.trim().slice(0, 100);
   const kept = getKeywords(productId)?.query;
   if (kept) return kept;
-  const p = db().prepare(`SELECT title, master FROM products WHERE id = ?`).get(productId) as { title: string | null; master: string | null } | undefined;
-  let name = p?.title ?? "";
-  try {
-    name = name || String(JSON.parse(p?.master || "{}").product_name ?? "");
-  } catch {}
+  const name = nameOf(productId);
   // A long title finds only itself.
   return name.split(/,| with /i)[0].replace(/\bmodel\b.*$/i, "").trim().split(/\s+/).slice(0, 8).join(" ");
 }
@@ -103,6 +115,7 @@ export async function findKeywords(productId: number, given?: string | null): Pr
       notes.push(`${label} search failed: ${e instanceof Error ? e.message : e}`.slice(0, 300));
     }
   };
+  fillFromTypes(productId, query, !!given?.trim());
   await look("ebay", "eBay", (id) => ebaySearch(id, query, [...own]));
   await look("amazon", "Amazon", (id) => amazonSearch(id, query));
   saveKeywords(productId, [], [], [], { query, note: notes.join(" ") || null });
@@ -127,18 +140,19 @@ export function keywordsForAi(k: ProductKeywords | null): string {
   ].filter(Boolean).join("\n");
 }
 
-/** Keywords researched outside ListFlow (Semrush, Ahrefs), checked before they are kept. */
-export function readGiven(b: Record<string, unknown>): { source: KeywordSource; words: Keyword[]; rivals: Rival[] } | { error: string } {
-  const source = b.source;
-  if (source !== "semrush" && source !== "ahrefs") return { error: 'source must be "semrush" or "ahrefs".' };
-  if (!Array.isArray(b.words) || !b.words.length || b.words.length > 200) return { error: "words must be a list of 1 to 200 keywords." };
+/** A list of researched words and rival pages, checked. Shops, brands and safety claims are left out, and words nobody searches for. */
+function readWords(b: Record<string, unknown>, source: KeywordSource, max: number): { words: Keyword[]; rivals: Rival[] } | { error: string } {
+  if (!Array.isArray(b.words) || !b.words.length || b.words.length > max) return { error: `words must be a list of 1 to ${max} keywords.` };
   const words = new Map<string, Keyword>();
   for (const x of b.words as { word?: unknown; volume?: unknown }[]) {
     const word = String(x?.word ?? "").toLowerCase().replace(/\s+/g, " ").trim();
     if (!word || word.length > 80) return { error: "Every keyword needs a word of up to 80 characters." };
     const volume = x.volume == null ? null : Number(x.volume);
     if (volume != null && !(Number.isInteger(volume) && volume >= 0)) return { error: `The volume of "${word}" must be a whole number.` };
-    if (!UNFIT.test(plain(word))) words.set(word, { word, source, volume, sellers: null });
+    const p = plain(word);
+    if (volume === 0 || UNFIT.test(p) || OTHERS.test(p)) continue;
+    // A word can come from several pages: the highest volume is kept.
+    if ((words.get(word)?.volume ?? -1) < (volume ?? 0)) words.set(word, { word, source, volume, sellers: null });
   }
   const rivals: Rival[] = [];
   for (const x of (Array.isArray(b.rivals) ? b.rivals.slice(0, 20) : []) as { title?: unknown; url?: unknown }[]) {
@@ -146,5 +160,142 @@ export function readGiven(b: Record<string, unknown>): { source: KeywordSource; 
     if (!/^https:\/\/\S+$/.test(url)) return { error: "Every rival needs a web address starting with https://." };
     rivals.push({ source, title: String(x.title || url).slice(0, 200), url });
   }
-  return { source, words: [...words.values()], rivals };
+  return { words: [...words.values()].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)), rivals };
+}
+
+const readSource = (b: Record<string, unknown>) => (b.source === "semrush" || b.source === "ahrefs" ? b.source : null);
+
+/** Keywords researched outside ListFlow (Semrush, Ahrefs) for one product, checked before they are kept. */
+export function readGiven(b: Record<string, unknown>): { source: KeywordSource; words: Keyword[]; rivals: Rival[] } | { error: string } {
+  const source = readSource(b);
+  if (!source) return { error: 'source must be "semrush" or "ahrefs".' };
+  const r = readWords(b, source, 200);
+  return "error" in r ? r : { source, ...r };
+}
+
+// ---------- Product types ----------
+
+type TypeRow = { phrase: string; source: KeywordSource; words: Keyword[]; rivals: Rival[]; updated_at: string };
+
+/** Words that say who it is for, or nothing about what it is: they never decide the type. */
+const LOOSE = new Set("men women kid unisex adult uk with and for the a in up pocket".split(" "));
+
+/** A name as the words that make it a type of product, with the different ways of writing each one made the same. */
+function typeWords(s: string): Set<string> {
+  const t = ` ${plain(s)} `
+    .replace(/ (hi|high) (vis|viz|visibility)(?= )/g, " hivis")
+    .replace(/ (t shirts?|tees?|tshirts?)(?= )/g, " tshirt")
+    .replace(/ (body warmers?|gilets?)(?= )/g, " bodywarmer")
+    .replace(/ (over ?trousers?)(?= )/g, " overtrouser")
+    .replace(/ (over ?jackets?)(?= )/g, " jacket")
+    .replace(/ (short|long) sleeves?d?(?= )/g, "")
+    .replace(/ toe ?caps?(?= )/g, " toecap")
+    .replace(/ sweat ?shirts?(?= )/g, " sweatshirt")
+    .replace(/ jogging bottoms?(?= )/g, " jogger")
+    .replace(/ (hoody|hoodys)(?= )/g, " hoodie")
+    .replace(/ soft shell(?= )/g, " softshell")
+    .replace(/ rain ?suits?(?= )/g, " rainsuit")
+    .replace(/ (waist ?coats?)(?= )/g, " vest")
+    .replace(/ ruck ?sacks?(?= )/g, " backpack")
+    .replace(/ camouflage(?= )/g, " camo")
+    .replace(/ (zipped|zipper|zippered)(?= )/g, " zip")
+    .replace(/ hooded(?= )/g, " hood")
+    .replace(/ (mens|gents|male)(?= )/g, " men")
+    .replace(/ (womens|ladies|lady|female|woman)(?= )/g, " women")
+    .replace(/ (kids|child|childs|childrens|children|boys?|girls?|junior|juniors|toddlers?)(?= )/g, " kid");
+  const words = new Set(t.trim().split(" ").filter(Boolean).map((w) => (w.length > 3 && !["shorts", "hivis"].includes(w) && /[^s]s$/.test(w) ? w.slice(0, -1) : w)));
+  // "Rain suit, jacket and trousers set" is a suit, not a jacket.
+  if (words.has("rainsuit") || words.has("tracksuit")) for (const w of ["jacket", "trouser", "jogger"]) words.delete(w);
+  return words;
+}
+
+/** False for women's or children's words on a men's product, and the like. */
+function suits(product: Set<string>, words: Set<string>) {
+  const anyone = product.has("unisex") || (product.has("men") && product.has("women"));
+  if (words.has("kid") !== product.has("kid")) return !words.has("kid") && !words.has("men") && !words.has("women");
+  if (words.has("women") && !product.has("women") && !anyone) return false;
+  return !(words.has("men") && product.has("women") && !anyone);
+}
+
+/** Garments in people's searches, and what a product must be for that search to be about it. */
+const GARMENTS: Record<string, string[]> = {
+  vest: ["vest"], bodywarmer: ["bodywarmer"], polo: ["polo"], tshirt: ["tshirt", "polo"], hoodie: ["hoodie"], hood: ["hoodie", "hood"],
+  sweatshirt: ["sweatshirt", "hoodie"], jumper: ["jumper", "sweatshirt", "hoodie"], tracksuit: ["tracksuit"], jogger: ["jogger"],
+  trouser: ["trouser", "overtrouser"], overtrouser: ["overtrouser"], pant: ["trouser", "overtrouser", "jogger"], shorts: ["shorts"],
+  jacket: ["jacket", "coat", "parka", "bomber"], coat: ["jacket", "coat", "parka", "bomber"], parka: ["parka"], bomber: ["bomber"], softshell: ["softshell"],
+  backpack: ["backpack", "bag"], bag: ["bag", "backpack"], cap: ["cap"], hat: ["hat", "cap"], glove: ["glove"], boot: ["boot"], shoe: ["shoe", "boot"], trainer: ["trainer"],
+};
+
+/** A search about this product: at least one of its own words, and no other garment ("hi vis shorts" for a T-shirt). */
+function about(product: Set<string>, words: Set<string>) {
+  return suits(product, words) && [...words].some((w) => !LOOSE.has(w) && product.has(w)) && [...words].every((w) => !GARMENTS[w] || GARMENTS[w].some((g) => product.has(g)));
+}
+
+function listTypes(): TypeRow[] {
+  const rows = db().prepare(`SELECT phrase, source, words, rivals, updated_at FROM keyword_types ORDER BY phrase`).all() as { phrase: string; source: KeywordSource; words: string; rivals: string; updated_at: string }[];
+  return rows.map((r) => ({ ...r, words: JSON.parse(r.words), rivals: JSON.parse(r.rivals) }));
+}
+
+/** The types a product is: every word of the type's name is in the product's. The closest types win, hi vis first ("hi vis shorts" over "fleece shorts"). */
+export function typesFor<T extends { phrase: string }>(name: string, types: T[]): T[] {
+  const product = typeWords(name);
+  const hits = types
+    .map((t) => ({ t, all: typeWords(t.phrase) }))
+    .map((x) => ({ ...x, main: [...x.all].filter((w) => !LOOSE.has(w)) }))
+    .filter((x) => x.main.length && x.main.every((w) => product.has(w)) && suits(product, x.all));
+  const close = (x: { main: string[] }) => x.main.length + (x.main.includes("hivis") ? 0.5 : 0);
+  const most = Math.max(0, ...hits.map(close));
+  return hits.filter((x) => close(x) === most).slice(0, 3).map((x) => x.t);
+}
+
+/** Gives a product the researched words of its type. Words it has already stay, unless it was searched for by another name. */
+function fillFromTypes(productId: number, query: string, renew = false, types = listTypes()): boolean {
+  if (!types.length || (!renew && getKeywords(productId)?.words.some((w) => w.volume != null))) return false;
+  const name = nameOf(productId);
+  // Search words that were typed or picked by the AI name the product best. Otherwise its own name does: the search is a shortened one.
+  const found = (renew ? [query, name] : [name, query]).map((n) => typesFor(n, types)).find((l) => l.length);
+  if (!found) return false;
+  const product = typeWords(`${query} ${name}`);
+  const words = new Map<string, Keyword>();
+  for (const w of found.flatMap((t) => t.words)) if (about(product, typeWords(w.word)) && (words.get(w.word)?.volume ?? -1) < (w.volume ?? 0)) words.set(w.word, w);
+  if (!words.size) return false;
+  const best = [...words.values()].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)).slice(0, 60);
+  saveKeywords(productId, [...new Set(found.map((t) => t.source))], best, found.flatMap((t) => t.rivals).slice(0, 5), { query });
+  return true;
+}
+
+/** Keeps researched words for product types, then gives them to the products that have none yet. No listing changes. */
+export function saveTypes(b: Record<string, unknown>): { saved: string[]; given_to: number } | { error: string } {
+  const source = readSource(b);
+  if (!source) return { error: 'source must be "semrush" or "ahrefs".' };
+  if (!Array.isArray(b.types) || !b.types.length || b.types.length > 100) return { error: "types must be a list of 1 to 100 product types." };
+  const rows: { phrase: string; words: Keyword[]; rivals: Rival[] }[] = [];
+  for (const t of b.types as Record<string, unknown>[]) {
+    const phrase = plain(String(t?.phrase ?? ""));
+    if (!phrase || phrase.length > 80 || ![...typeWords(phrase)].some((w) => !LOOSE.has(w))) return { error: "Every type needs a phrase that names the product, such as \"hi vis polo shirt\"." };
+    const r = readWords(t, source, 1000);
+    if ("error" in r) return { error: `${phrase}: ${r.error}` };
+    if (r.words.length) rows.push({ phrase, ...r });
+  }
+  const d = db();
+  const put = d.prepare(
+    `INSERT INTO keyword_types (phrase, source, words, rivals, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(phrase, source) DO UPDATE SET words = excluded.words, rivals = excluded.rivals, updated_at = excluded.updated_at`,
+  );
+  let given = 0;
+  d.transaction(() => {
+    for (const r of rows) put.run(r.phrase, source, JSON.stringify(r.words), JSON.stringify(r.rivals));
+    const types = listTypes();
+    for (const { id } of d.prepare(`SELECT id FROM products WHERE parent_id IS NULL`).all() as { id: number }[]) if (fillFromTypes(id, queryFor(id), false, types)) given++;
+  })();
+  return { saved: rows.map((r) => r.phrase), given_to: given };
+}
+
+/** The product types there are words for, and the products whose type has none, for the next research. */
+export function typesOverview() {
+  const products = db().prepare(`SELECT id, sku FROM products WHERE parent_id IS NULL ORDER BY id DESC`).all() as { id: number; sku: string }[];
+  return {
+    types: listTypes().map((t) => ({ phrase: t.phrase, source: t.source, words: t.words.length, updated_at: t.updated_at })),
+    products_without: products.filter((p) => !getKeywords(p.id)?.words.some((w) => w.volume != null)).map((p) => ({ sku: p.sku, name: nameOf(p.id) })),
+  };
 }
