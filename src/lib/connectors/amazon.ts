@@ -2,7 +2,7 @@ import { api, ApiError, carrierFor, inGroups, type Dispatched, type OpenOrder, r
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
-import { matchByRules, remember, sameSize, toAccepted } from "../valueMatch";
+import { matchByRules, remember, sameSize, sizePair, toAccepted } from "../valueMatch";
 import { allowedFor, notAllowedParts, refusedParts } from "./amazonRules";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
@@ -606,7 +606,7 @@ async function sendItem(ctx: Ctx, it: Item) {
       const shown = [...new Set(size.alts.map((a) => String(a.size)))].join(", ");
       throw new Error(`Amazon did not take the size "${size.raw}" written any of the ways it lists (${shown}). Amazon said: ${r.errors.filter(aboutSize).map((e) => e.message).join("; ")}`);
     }
-    if (tried > 1) remember("amazon", productType, `${size.key}.size`, size.raw, String((it.attrs[size.key] as Record<string, unknown>[])[0].size));
+    if (tried > 1 && !(it.attrs[size.key] as Record<string, unknown>[])[0].size_to) remember("amazon", productType, `${size.key}.size`, size.raw, String((it.attrs[size.key] as Record<string, unknown>[])[0].size));
   }
   for (let round = 0; round < 2 && r.errors.length; round++) {
     const fix = refusedFields(ctx, it, r.errors);
@@ -709,6 +709,37 @@ type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumN
  * so the size is matched against the list that applies to that child; where the Size is not on it, another
  * size system or class whose list has it is used. Returns, by SKU, the children whose Size Amazon has no value for.
  */
+/**
+ * A size that covers two sizes (a hat in "S/M (58-59cm)") goes to Amazon as from S (size) to M (size_to). Every way its
+ * lists have it, letter sizes and the size system set first. Empty when this detail has no "to" part or not these sizes.
+ */
+export function pairSizes(root: unknown, attrs: Record<string, unknown>, key: string, props: Record<string, { enum?: string[]; enumNames?: string[] }>, raw: string, base: Record<string, unknown>): Record<string, unknown>[] {
+  const pair = props.size_to ? sizePair(raw) : null;
+  if (!pair) return [];
+  const find = (el: Record<string, unknown>, field: string, want: string): string | null => {
+    const all = props[field]?.enum ?? [];
+    const rule = root ? allowedFor(root, { ...attrs, [key]: [el] }, key, field) : null;
+    const shown = props[field]?.enumNames?.length === all.length ? props[field]!.enumNames! : all;
+    return (rule?.codes ?? all).find((c) => sameSize(want, c) || sameSize(want, rule?.names[c] ?? shown[all.indexOf(c)] ?? c)) ?? null;
+  };
+  const first = <T,>(list: T[], front: (x: T) => boolean) => [...list.filter(front), ...list.filter((x) => !front(x))];
+  const systems = props.size_system?.enum ?? [];
+  const classes = props.size_class?.enum ?? [];
+  const out: Record<string, unknown>[] = [];
+  for (const sys of systems.length ? first(first(systems, (x) => /uk|as4/i.test(x)), (x) => x === base.size_system) : [undefined]) {
+    for (const cls of classes.length ? first(classes, (x) => x === "alpha") : [undefined]) {
+      const el: Record<string, unknown> = { ...base, ...(sys ? { size_system: sys } : {}), ...(cls ? { size_class: cls } : {}) };
+      const okClasses = cls && root ? allowedFor(root, { ...attrs, [key]: [el] }, key, "size_class")?.codes : null;
+      if (okClasses && !okClasses.includes(cls!)) continue;
+      const from = find(el, "size", pair[0]);
+      if (!from) continue;
+      const to = find({ ...el, size: from }, "size_to", pair[1]);
+      if (to) out.push({ ...el, size: from, size_to: to });
+    }
+  }
+  return out;
+}
+
 type SizeResult = { problems: Record<string, string>; checks: ValueCheck[] };
 async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]): Promise<SizeResult> {
   const { ts, mk, productType } = ctx;
@@ -749,6 +780,17 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
       if (systems.length && !systems.includes(String(next.size_system))) next.size_system = systems.find((x) => /uk|as4/i.test(x)) ?? systems[0];
       if (props.body_type?.enum?.length && !props.body_type.enum.includes(String(old.body_type))) next.body_type = props.body_type.enum.includes("regular") ? "regular" : props.body_type.enum[0];
       if (props.height_type?.enum?.length && !props.height_type.enum.includes(String(old.height_type))) next.height_type = props.height_type.enum.includes("regular") ? "regular" : props.height_type.enum[0];
+
+      const field = String((ts.props[key] as { title?: string }).title || key);
+      const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
+      const pairs = pairSizes(ts.root, children[i].attrs, key, props, raw, next);
+      if (pairs.length) {
+        children[i].attrs[key] = [pairs[0]];
+        (ctx.sizeAlts ??= new Map()).set(v.sku, { key, raw, alts: pairs.slice(0, 8) });
+        const sent = `${pairs[0].size} to ${pairs[0].size_to}`;
+        if (!checks.some((c) => c.value === raw && c.aspect === check.aspect)) checks.push({ ...check, sentAs: sent, options: [sent] });
+        continue;
+      }
 
       // The size system and class as set first, then the others (UK ones first), until one's list has this Size.
       const sysTry = [...new Set([next.size_system, ...systems.filter((x) => /uk|as4/i.test(x)), ...systems].filter(Boolean))] as (string | undefined)[];
@@ -793,8 +835,6 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
         const code = allowed.includes(got) ? got : labels.includes(got) ? allowed[labels.indexOf(got)] : null;
         if (code) chosen = { ...tryItem, size: code };
       }
-      const field = String((ts.props[key] as { title?: string }).title || key);
-      const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
       // Every other size code that is the same Size (4XL: 4x_l, 4x...), with each size system and class, in case
       // Amazon refuses the first: its rules can depend on details only it knows, so the next one is tried then.
       if (chosen && wl && props.inseam_size) {
