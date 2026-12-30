@@ -24,7 +24,8 @@ import { categoryTexts, getPrompt, listCategories, listingChannels, type PromptC
 import { getListings, getProduct, getTargets, listSuppliers } from "./products";
 import { readEverything } from "./readAll";
 import { getSettings, productDefaults } from "./settings";
-import { approveSkus, shopCode } from "./skus";
+import { SKU_MAX } from "./skuParts";
+import { approveSkus, cleanSku, shopCode } from "./skus";
 import { listedQty } from "./stockControl";
 import { SUPPLIER_BRAND_LABEL } from "./supplierBrand";
 import { titleMax } from "./titleVariants";
@@ -118,6 +119,46 @@ function readOptions(raw: string): Options {
   if (new Set(out.map((o) => o.name.toLowerCase())).size !== out.length) throw new ImportError("The same option is there twice.");
   const n = out.reduce((a, o) => a * o.values.length, 1);
   if (n > 100) throw new ImportError(`That makes ${n} size and colour choices. The most is 100.`);
+  return out;
+}
+
+/** The choices the options make, in order: every colour with every size. */
+const combos = (options: Options) => options.reduce<Record<string, string>[]>((rows, o) => rows.flatMap((r) => o.values.map((x) => ({ ...r, [o.name]: x }))), [{}]);
+const comboKey = (o: Record<string, string>) => JSON.stringify(Object.entries(o).map(([k, v]) => [k.trim().toLowerCase(), String(v).trim().toLowerCase()]).sort());
+
+/**
+ * The seller's own SKU for every choice, kept exactly as given. Empty when none were sent, and ListFlow makes them.
+ * One that could not be kept as it is (too long, odd characters, used already) is refused and never changed quietly.
+ */
+function readSkus(raw: string, options: Options): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!raw) return out;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    v = null;
+  }
+  if (!Array.isArray(v)) throw new ImportError('skus must be a JSON list, e.g. [{"options":{"Colour":"Navy","Size":"S"},"sku":"AB-1-S"}].');
+  if (!options.length) throw new ImportError("skus needs options: one SKU for each choice.");
+  const wanted = new Map(combos(options).map((o) => [comboKey(o), Object.values(o).join(" / ")]));
+  const used = new Set<string>();
+  for (const x of v as { options?: unknown; sku?: unknown }[]) {
+    const o = x?.options && typeof x.options === "object" ? (x.options as Record<string, string>) : {};
+    const key = comboKey(o);
+    const label = wanted.get(key);
+    if (!label) throw new ImportError(`skus: ${JSON.stringify(o)} is not one of the choices in options.`);
+    if (out.has(key)) throw new ImportError(`skus: ${label} is there twice.`);
+    const sku = typeof x.sku === "string" ? x.sku.trim() : "";
+    if (!sku || sku !== cleanSku(sku)) throw new ImportError(`skus: "${sku}" for ${label} cannot be kept as it is. Use letters, digits and single hyphens.`);
+    if (sku.length > SKU_MAX) throw new ImportError(`skus: ${sku} has ${sku.length} characters. The most is ${SKU_MAX}.`);
+    if (used.has(sku.toUpperCase())) throw new ImportError(`skus: ${sku} is used twice.`);
+    if (db().prepare(`SELECT 1 FROM products WHERE sku = ? COLLATE NOCASE`).get(sku)) throw new ImportError(`skus: ${sku} is already in ListFlow.`, 409);
+    used.add(sku.toUpperCase());
+    out.set(key, sku);
+  }
+  const missing = [...wanted].filter(([k]) => !out.has(k)).map(([, label]) => label);
+  if (missing.length) throw new ImportError(`skus: none was given for ${missing.join(", ")}.`);
   return out;
 }
 
@@ -220,6 +261,7 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   const mine = hidden.find((h) => own.some((o) => o.toLowerCase() === h.toLowerCase()));
   if (mine) throw new ImportError(`"${mine}" is one of the seller's own brands, so it cannot be hidden.`);
   const options = readOptions(text(f, "options"));
+  const skus = readSkus(text(f, "skus"), options);
   const cost = money(f, "cost");
   const price = money(f, "price");
   const weight = text(f, "weight_g") ? Number(text(f, "weight_g")) : null;
@@ -267,7 +309,7 @@ export async function addProduct(f: FormData, who: ClaudeCaller) {
   jobs.active.add(id);
   // One product at a time: each has several long AI calls and pictures to make.
   jobs.turn = jobs.turn.then(() =>
-    write(id, meta, pictures, { cost, price, weight, parcel, stock, origin: text(f, "origin").slice(0, 60) }, who.user.id)
+    write(id, meta, pictures, { cost, price, weight, parcel, stock, skus, origin: text(f, "origin").slice(0, 60) }, who.user.id)
       .catch((e) => {
         console.error(`[claude] ${ref}:`, e);
         set(id, { state: "failed", step: "", error: e instanceof Error ? e.message : String(e) });
@@ -321,7 +363,7 @@ async function shopPrices(shops: Account[], given: number | null, product: strin
   return { base, own };
 }
 
-async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null; origin: string }, userId: number) {
+async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: number | null; price: number | null; weight: number | null; parcel?: (typeof PARCEL_TYPES)[number]; stock: number | null; skus: Map<string, string>; origin: string }, userId: number) {
   set(id, { step: "Reading the product" });
   const forAi = async (p: Photo, px: number) => ({ type: "image/jpeg", data: (await sharp(p.data).rotate().resize(px, px, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()).toString("base64") });
   // A country of origin is only ever stated when the seller or the folder gives it: the one in Product defaults may be wrong for this supplier.
@@ -392,9 +434,7 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   const file = (p: Photo) => new File([new Uint8Array(p.data)], p.name, { type: p.type });
   for (const p of pictures.refs) f.append("ref_shots", file(p));
   if (meta.options.length) {
-    let rows: Record<string, string>[] = [{}];
-    for (const o of meta.options) rows = rows.flatMap((r) => o.values.map((x) => ({ ...r, [o.name]: x })));
-    put("var_rows", JSON.stringify(rows.map((options) => ({ options, supplier_sku: "", sku: "", price: "", qty: v.stock ? String(v.stock) : "", image: saved.colours[colourOf(options)]?.[0] ?? "" }))));
+    put("var_rows", JSON.stringify(combos(meta.options).map((options) => ({ options, supplier_sku: v.skus.get(comboKey(options)) ?? "", sku: v.skus.get(comboKey(options)) ?? "", price: "", qty: v.stock ? String(v.stock) : "", image: saved.colours[colourOf(options)]?.[0] ?? "" }))));
   }
   const prompt = getPrompt(read.s.prompt_id || null) ?? listCategories()[0] ?? null;
   const texts = categoryTexts(prompt?.id);
