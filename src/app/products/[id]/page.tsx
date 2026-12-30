@@ -582,7 +582,8 @@ export default async function ProductPage({
       {isParent && (
         <div className="card stack" id="keywords">
           <h2 style={{ marginTop: 0 }}>Competitor keywords</h2>
-          <p className="hint" style={{ margin: 0 }}>Phrases that competing sellers use on eBay and Amazon, and searches a month from Semrush when they were added. The AI uses the ones that are true of this product each time it writes the listings.</p>
+          <p className="hint" style={{ margin: 0 }}>Phrases that competing sellers use on eBay and Amazon, and searches a month from Semrush when its product type has been researched. The AI uses the ones that are true of this product each time it writes the listings.</p>
+          {!keywords?.words.some((w) => w.volume != null) && <p className="hint" style={{ margin: 0 }}>No Semrush words for this type of product yet. Ask Claude to research it, then rewrite the listings to use them.</p>}
           {keywords?.note && <p className="warn" style={{ margin: 0 }}>{keywords.note}</p>}
           {keywords && keywords.words.length > 0 && (
             <table>

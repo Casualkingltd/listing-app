@@ -824,6 +824,15 @@ const MIGRATIONS: string[] = [
      note TEXT,
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  // Researched keywords for a type of product ("hi vis polo shirt"), given to every new product of that type.
+  `CREATE TABLE keyword_types (
+     phrase TEXT NOT NULL,
+     source TEXT NOT NULL,
+     words TEXT NOT NULL DEFAULT '[]',
+     rivals TEXT NOT NULL DEFAULT '[]',
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (phrase, source)
+   );`,
 ];
 
 function migrate(db: Database.Database) {
