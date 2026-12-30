@@ -1112,6 +1112,24 @@ export async function ebayRemove(accountId: number, sku: string, variantSkus: st
   await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
 }
 
+// ---------- Similar items ----------
+
+/** New fixed-price items on eBay UK for these words, best match first, and the brands among them. */
+export async function ebaySearch(accountId: number, query: string, excludeItemIds: string[] = []): Promise<{ items: { title: string; url: string; seller: string }[]; brands: string[] }> {
+  type Found = {
+    itemSummaries?: { legacyItemId?: string; title?: string; itemWebUrl?: string; seller?: { username?: string } }[];
+    refinement?: { aspectDistributions?: { localizedAspectName?: string; aspectValueDistributions?: { localizedAspectValue?: string }[] }[] };
+  };
+  const q = query.replace(/[^\p{L}\p{N}\s'&-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (!q) return { items: [], brands: [] };
+  const filter = encodeURIComponent("buyingOptions:{FIXED_PRICE},conditions:{NEW},itemLocationCountry:GB");
+  const r = await call<Found>(accountId, `/buy/browse/v1/item_summary/search?q=${encodeURIComponent(q)}&filter=${filter}&fieldgroups=MATCHING_ITEMS,ASPECT_REFINEMENTS&limit=100`);
+  return {
+    items: (r.itemSummaries ?? []).filter((i) => !excludeItemIds.includes(String(i.legacyItemId ?? ""))).map((i) => ({ title: String(i.title ?? ""), url: String(i.itemWebUrl ?? ""), seller: String(i.seller?.username ?? "") })),
+    brands: (r.refinement?.aspectDistributions ?? []).filter((a) => a.localizedAspectName === "Brand").flatMap((a) => a.aspectValueDistributions ?? []).map((v) => String(v.localizedAspectValue ?? "")).filter(Boolean),
+  };
+}
+
 // ---------- Prices of similar items ----------
 
 export type MarketPrices = { count: number; low: number; middle: number; high: number; examples: { title: string; price: number; url: string }[] };

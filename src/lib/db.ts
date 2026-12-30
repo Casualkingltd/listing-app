@@ -815,6 +815,15 @@ const MIGRATIONS: string[] = [
   // Set when ListFlow found the order already dispatched on its marketplace. channel_check = 0: put back to To ship by hand, so never marked again.
   `ALTER TABLE orders ADD COLUMN channel_shipped_at TEXT;
    ALTER TABLE orders ADD COLUMN channel_check INTEGER NOT NULL DEFAULT 1;`,
+  // Keywords of competing listings, for the AI to write from (src/lib/keywords.ts). words and rivals are JSON lists.
+  `CREATE TABLE product_keywords (
+     product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+     query TEXT NOT NULL DEFAULT '',
+     words TEXT NOT NULL DEFAULT '[]',
+     rivals TEXT NOT NULL DEFAULT '[]',
+     note TEXT,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
   // Photos looked at before going to Amazon (src/lib/amazonPhotos.ts). off = 1: left off Amazon. by_hand = 1: the seller's own choice.
   `CREATE TABLE amazon_photos (
      name TEXT PRIMARY KEY,

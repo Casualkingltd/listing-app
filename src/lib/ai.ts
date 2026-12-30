@@ -53,6 +53,8 @@ export type GenerateInput = {
   refImages?: string[];
   /** Text the seller pasted about the product. */
   refText?: string | null;
+  /** Competitors' keywords (keywordsForAi). */
+  keywords?: string;
 };
 
 const MAX_REF_IMAGES = 8;
@@ -119,6 +121,7 @@ export async function generateListings(input: GenerateInput): Promise<Generation
     input.sizeChart?.text?.trim() ? `SIZE CHART AS TEXT:\n${input.sizeChart.text.trim()}` : null,
     input.refText?.trim() ? `TEXT THE SELLER PASTED ABOUT THIS PRODUCT (read it like the supplier page; every fact about the product in it is usable):\n${input.refText.trim().slice(0, 20000)}` : null,
     input.sourceText ? `SOURCE PAGE CONTENT:\n${input.sourceText}` : null,
+    input.keywords || null,
     [
       input.images.length ? `The first ${Math.min(input.images.length, MAX_IMAGES)} image(s) above are product photos.` : "No product photos attached.",
       refCount ? `The next ${refCount} image(s) are REFERENCE screenshots (the supplier's page, labels, care label, size chart, invoice): read every detail about the product in them (not the website's own buttons, menus or trade wording) for the title, bullet points, key features, description and item specifics, but never describe them as product photos or mention that they are screenshots.` : null,
