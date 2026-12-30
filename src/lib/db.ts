@@ -815,6 +815,14 @@ const MIGRATIONS: string[] = [
   // Set when ListFlow found the order already dispatched on its marketplace. channel_check = 0: put back to To ship by hand, so never marked again.
   `ALTER TABLE orders ADD COLUMN channel_shipped_at TEXT;
    ALTER TABLE orders ADD COLUMN channel_check INTEGER NOT NULL DEFAULT 1;`,
+  // Photos looked at before going to Amazon (src/lib/amazonPhotos.ts). off = 1: left off Amazon. by_hand = 1: the seller's own choice.
+  `CREATE TABLE amazon_photos (
+     name TEXT PRIMARY KEY,
+     off INTEGER NOT NULL,
+     why TEXT NOT NULL DEFAULT '',
+     by_hand INTEGER NOT NULL DEFAULT 0,
+     checked_at TEXT NOT NULL DEFAULT (datetime('now'))
+   ) WITHOUT ROWID;`,
 ];
 
 function migrate(db: Database.Database) {

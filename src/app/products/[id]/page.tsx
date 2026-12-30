@@ -41,6 +41,7 @@ import { getSettings } from "@/lib/settings";
 import { getAccountSettings, priceGap } from "@/lib/accountSettings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
+import { offAmazon } from "@/lib/amazonPhotos";
 import { VariationPhotos } from "./VariationPhotos";
 import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
@@ -268,6 +269,7 @@ export default async function ProductPage({
               images={p.images}
               mode={p.photo_mode}
               mains={mains}
+              offAmazon={offAmazon(sharedImages)}
               rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
             />
             {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={sharedImages} skuPhotos={skuPhotos} initial={colourPhotos} />}

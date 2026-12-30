@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { checkForAmazon } from "@/lib/amazonPhotos";
 import { autoAplus } from "@/lib/aplus/store";
 import { makeAutoMainPhotos } from "@/lib/autoPhotos";
 import { basicsForAi, parseJson, readBasics, readPackage, readPhotoDrafts, readVariation, toGrams, type Basics, type Package } from "@/lib/basics";
@@ -346,6 +347,12 @@ export async function makeProduct(f: FormData, user: { id: number }, preset?: { 
       warnings.push(`Gemini pictures not started: ${e instanceof Error ? e.message : e}`);
       autoAplus(id);
     }
+  }
+  // Seller and delivery badges are found now, so the Photos tab shows what stays off Amazon before anything is published.
+  if (db().prepare(`SELECT 1 FROM listing_targets t JOIN accounts a ON a.id = t.account_id WHERE t.product_id = ? AND a.channel = 'amazon'`).get(id)) {
+    const made = getProduct(id);
+    const only = parseJson<Record<string, string>>(made?.channel_only ?? null) ?? {};
+    void checkForAmazon((made?.images ?? []).filter((n) => !only[n] || only[n] === "amazon"));
   }
   if (warnings.length) {
     db().prepare(`UPDATE products SET ai_error = COALESCE(ai_error || ' ', '') || ? WHERE id = ?`).run(warnings.join(" "), id);

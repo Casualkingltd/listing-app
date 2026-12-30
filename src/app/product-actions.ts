@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { setOnAmazon } from "@/lib/amazonPhotos";
 import { requireUser } from "@/lib/users";
 import { createVariants, listVariants, skuPhotosToColourMains, syncSkuPhotosToColours, variantLabel } from "@/lib/variants";
 import { parseJson, readPhotoDrafts, type Basics } from "@/lib/basics";
@@ -43,6 +44,14 @@ export async function setChannelMainAction(f: FormData) {
 }
 
 const PHOTO_NAME = /^[\w.-]+\.(jpe?g|png|webp)$/i;
+
+/** Leaves one photo off Amazon, or puts it back. The other channels keep it. */
+export async function setPhotoOnAmazonAction(id: number, name: string, on: boolean) {
+  await requireUser();
+  if (!getProduct(id)?.images.includes(name)) return;
+  setOnAmazon(name, on);
+  revalidatePath(`/products/${id}`);
+}
 
 /** Saves the photo order dragged on one channel, or on several at once (Use this order on every channel). */
 export async function setChannelOrderAction(id: number, keys: string[], order: string[]) {

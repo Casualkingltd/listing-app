@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { setChannelMainAction, setChannelOrderAction } from "@/app/product-actions";
+import { setChannelMainAction, setChannelOrderAction, setPhotoOnAmazonAction } from "@/app/product-actions";
 
 type Row = { key: string; label: string; images: string[] };
 
@@ -24,7 +24,7 @@ function photoFromDrop(e: React.DragEvent, known: string[]): string | null {
   return null;
 }
 
-export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, mode }: { productId: number; sku: string; images: string[]; rows: Row[]; mains: Record<string, string>; mode: string }) {
+export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, mode, offAmazon }: { productId: number; sku: string; images: string[]; rows: Row[]; mains: Record<string, string>; mode: string; offAmazon: Record<string, string> }) {
   const [mains, setMains] = useState<Record<string, string>>(initial);
   const [over, setOver] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -62,6 +62,16 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
       }
     });
   };
+
+  const onAmazon = (img: string, on: boolean) =>
+    start(async () => {
+      try {
+        await setPhotoOnAmazonAction(productId, img, on);
+        setStatus(`Photo ${images.indexOf(img) + 1} is ${on ? "back on" : "left off"} Amazon. Press Update on a live Amazon listing to send it.`);
+      } catch {
+        setStatus("Could not save. Please try again.");
+      }
+    });
 
   const finishDrag = () => {
     if (!drag) return;
@@ -196,7 +206,23 @@ export function MainPhotoPicker({ productId, sku, images, rows, mains: initial, 
           <div key={r.key} className="row" style={{ alignItems: "flex-start", gap: 10, marginBottom: 8 }}>
             <span style={{ width: 120, fontWeight: 600, paddingTop: 4 }}>{r.label}</span>
             {box(r.key, main)}
-            <div className="photos">{rest.map((img) => thumb(r.key, img, rest))}</div>
+            <div className="stack" style={{ gap: 6 }}>
+              <div className="photos">
+                {rest.map((img) => r.key !== "amazon" ? thumb(r.key, img, rest) : (
+                  <span key={img} className="photo-off">
+                    {thumb(r.key, img, rest)}
+                    <button type="button" className="linklike" disabled={pending} title="Other channels keep this photo" onClick={() => onAmazon(img, false)}>Leave off</button>
+                  </span>
+                ))}
+              </div>
+              {r.key === "amazon" && images.filter((i) => i in offAmazon && !r.images.includes(i)).map((img) => (
+                <div key={img} className="row" style={{ gap: 8, alignItems: "center" }}>
+                  <img src={`/files/${img}`} alt="" style={{ width: 40, height: 40, objectFit: "contain", opacity: 0.6 }} />
+                  <span className="hint">Photo {images.indexOf(img) + 1} is not sent to Amazon. {offAmazon[img]}</span>
+                  <button type="button" className="linklike" disabled={pending} onClick={() => onAmazon(img, true)}>Use on Amazon</button>
+                </div>
+              ))}
+            </div>
           </div>
         );
       })}
