@@ -824,6 +824,15 @@ const MIGRATIONS: string[] = [
      note TEXT,
      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
    );`,
+  // Researched keywords for a type of product ("hi vis polo shirt"), given to every new product of that type.
+  `CREATE TABLE keyword_types (
+     phrase TEXT NOT NULL,
+     source TEXT NOT NULL,
+     words TEXT NOT NULL DEFAULT '[]',
+     rivals TEXT NOT NULL DEFAULT '[]',
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (phrase, source)
+   );`,
   // Photos looked at before going to Amazon (src/lib/amazonPhotos.ts). off = 1: left off Amazon. by_hand = 1: the seller's own choice.
   `CREATE TABLE amazon_photos (
      name TEXT PRIMARY KEY,
