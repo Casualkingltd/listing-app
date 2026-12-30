@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { generateListings } from "@/lib/ai";
 import { saveImage } from "@/lib/images";
 import { defaultsForAi, ownBrandNames } from "@/lib/listingDefaults";
+import { findKeywords, keywordsForAi } from "@/lib/keywords";
 import { linkUnmatchedItems, moveStock } from "@/lib/orders";
 import { makePhotoDrafts } from "@/lib/photoDrafts";
 import { copyFile, photosForProduct } from "@/lib/photoRoom";
@@ -39,13 +40,15 @@ export const num = (f: FormData, k: string) => {
 export const files = (f: FormData, k: string) =>
   f.getAll(k).filter((x): x is File => typeof x === "object" && "arrayBuffer" in x && x.size > 0);
 
-export async function runAi(productId: number, opts: { aplus?: boolean } = {}) {
+export async function runAi(productId: number, opts: { aplus?: boolean; /** What to search competitors for. */ search?: string | null } = {}) {
   const p = getProduct(productId);
   if (!p) return;
   try {
     const choice = p.prompt_choice ? (JSON.parse(p.prompt_choice) as PromptChoice) : null;
     const { categoryText, perChannel } = describeForAi(choice, categoryPath(p.category_id));
     const variants = listVariants(p.id);
+    // A failed search never stops the listing: it is then written from the product alone.
+    const keywords = await findKeywords(p.id, opts.search).catch((e) => (console.error("[keywords]", e), null));
     const gen = await generateListings({
       sku: p.sku,
       images: p.images,
@@ -62,6 +65,7 @@ export async function runAi(productId: number, opts: { aplus?: boolean } = {}) {
       ownBrands: ownBrandNames(p.id),
       refImages: parseJson<string[]>(p.ref_images ?? null) ?? [],
       refText: p.ref_text ?? null,
+      keywords: keywordsForAi(keywords),
     });
     saveGeneration(productId, gen);
     await ensureTitleVariants(productId);
@@ -297,7 +301,7 @@ export async function makeProduct(f: FormData, user: { id: number }, preset?: { 
   linkUnmatchedItems(id, sku);
   // Gemini pictures (Image studio) are made after the listing, from its facts; A+ then waits for them.
   const studioKinds = f.get("studio_on") === "1" ? f.getAll("kinds").map(String).filter(isKind) : [];
-  await runAi(id, { aplus: !studioKinds.length });
+  await runAi(id, { aplus: !studioKinds.length, search: str(f, "ai_search_words") });
   if (!typedSku) {
     const words = getProduct(id)?.master?.sku_words;
     if (words && cleanSku(words)) {

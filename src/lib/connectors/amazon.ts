@@ -1162,6 +1162,21 @@ export async function amazonRemove(accountId: number, skus: string[]) {
   }
 }
 
+/** Items in Amazon's catalogue for these words, best match first, and their brands. */
+export async function amazonSearch(accountId: number, query: string): Promise<{ items: { title: string; url: string; seller: string }[]; brands: string[] }> {
+  const mk = market(accountId);
+  const words = query.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (!words) return { items: [], brands: [] };
+  const r = await call<{ items?: { asin?: string; summaries?: { itemName?: string; brand?: string }[] }[] }>(
+    accountId, `/catalog/2022-04-01/items?marketplaceIds=${mk.id}&keywords=${encodeURIComponent(words)}&includedData=summaries&pageSize=20`);
+  const items = (r.items ?? []).map((i) => ({ asin: String(i.asin ?? ""), title: String(i.summaries?.[0]?.itemName ?? ""), brand: String(i.summaries?.[0]?.brand ?? "") }));
+  return {
+    // The brand stands for the seller, so one brand's many listings count once.
+    items: items.map((i) => ({ title: i.title, url: i.asin ? `https://www.amazon.co.uk/dp/${i.asin}` : "", seller: i.brand.toLowerCase() })),
+    brands: [...new Set(items.map((i) => i.brand).filter(Boolean))],
+  };
+}
+
 // ---------- Shared with the A+ content connector ----------
 
 export const amazonMarket = market;

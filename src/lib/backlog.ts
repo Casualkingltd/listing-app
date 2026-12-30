@@ -130,6 +130,7 @@ export async function writeMissingListing(productId: number, channelKey: string)
     ownBrands: (await import("./listingDefaults")).ownBrandNames(p.id),
     refImages: (() => { try { return JSON.parse(p.ref_images || "[]") as string[]; } catch { return []; } })(),
     refText: p.ref_text ?? null,
+    keywords: (await import("./keywords")).keywordsForAi((await import("./keywords")).getKeywords(p.id)),
   });
   let data: unknown;
   if (channelKey.startsWith("c_")) {
