@@ -38,6 +38,8 @@ import { saveProductPricesAction } from "@/app/profit-actions";
 import { aplusNextStep } from "@/lib/productTabs";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
+import { getKeywords, KEYWORD_LABEL } from "@/lib/keywords";
+import { findKeywordsAction } from "@/app/keyword-actions";
 import { getAccountSettings, priceGap } from "@/lib/accountSettings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
@@ -103,6 +105,7 @@ export default async function ProductPage({
   const draftImgs = parseJson<string[]>(p.draft_images) ?? [];
   const basics = parseJson<Basics>(p.basics);
   const settings = getSettings();
+  const keywords = isParent ? getKeywords(p.id) : null;
   const skuOk = p.sku_ok !== 0;
   const code = shopCode(p.supplier_id);
   const supplierName = suppliers.find((s) => s.id === p.supplier_id)?.name;
@@ -573,6 +576,31 @@ export default async function ProductPage({
               {m.suggested_price_gbp != null && <p className="muted">AI price idea: £{m.suggested_price_gbp.toFixed(2)}</p>}
             </div>
           </div>
+        </div>
+      )}
+
+      {isParent && (
+        <div className="card stack" id="keywords">
+          <h2 style={{ marginTop: 0 }}>Competitor keywords</h2>
+          <p className="hint" style={{ margin: 0 }}>Phrases that competing sellers use on eBay and Amazon, and searches a month from Semrush when they were added. The AI uses the ones that are true of this product each time it writes the listings.</p>
+          {keywords?.note && <p className="warn" style={{ margin: 0 }}>{keywords.note}</p>}
+          {keywords && keywords.words.length > 0 && (
+            <table>
+              <thead><tr><th>Keyword</th><th>Found on</th><th>Searches a month</th><th>Sellers using it</th></tr></thead>
+              <tbody>{keywords.words.map((w) => <tr key={`${w.source}-${w.word}`}><td>{w.word}</td><td>{KEYWORD_LABEL[w.source]}</td><td>{w.volume?.toLocaleString("en-GB") ?? ""}</td><td>{w.sellers ?? ""}</td></tr>)}</tbody>
+            </table>
+          )}
+          {keywords && keywords.rivals.length > 0 && (
+            <details>
+              <summary>Competing listings</summary>
+              <ul>{keywords.rivals.map((r, i) => <li key={i}>{KEYWORD_LABEL[r.source]}: {/^https:\/\//.test(r.url) ? <a href={r.url} target="_blank" rel="noreferrer">{r.title}</a> : r.title}</li>)}</ul>
+            </details>
+          )}
+          <form action={findKeywordsAction} className="row">
+            <input type="hidden" name="id" value={p.id} />
+            <input name="query" defaultValue={keywords?.query ?? ""} placeholder="What a buyer would search for" aria-label="What a buyer would search for" />
+            <SubmitButton className="secondary" pending="Searching...">{keywords ? "Find again" : "Find keywords"}</SubmitButton>
+          </form>
         </div>
       )}
 

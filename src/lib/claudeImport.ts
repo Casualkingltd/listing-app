@@ -378,6 +378,7 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   put(origin ? "b_origin" : "b_no_origin", origin || "1");
   put("b_handling_days", d.handling_days);
   put("b_features", read.form.features.join("\n"));
+  put("ai_search_words", read.s.search_words);
   // The buyer is told these as facts, so the seller is asked when they come from the settings and not from this product's folder.
   const fromDefaults = ([["care", read.form.care, d.care], ["material", read.form.material, d.material]] as const)
     .filter(([, given, usual]) => !given && usual).map(([what, , usual]) => `${what} "${usual}"`);
