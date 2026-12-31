@@ -373,7 +373,8 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
         aspects: fixedAspects,
         imageUrls: p.imageUrls.slice(0, 24),
         ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
-        ...(master.mpn ? { mpn: String(master.mpn) } : {}),
+        // eBay takes the brand only together with a part number (error 25002 "BrandMPN" without one).
+        ...(master.mpn || p.extra.Brand ? { mpn: String(master.mpn || "Does not apply") } : {}),
         ean: [eanFor(p.ean, master.gtin as string | null)],
       },
     },

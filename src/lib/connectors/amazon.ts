@@ -626,6 +626,12 @@ async function sendItem(ctx: Ctx, it: Item) {
   return r.submissionId;
 }
 
+/** A product without variations whose listing gives its Size as one size ("One Size", "One Size (UK 4-6.5)"). */
+function isOneSize(p: PublishInput): boolean {
+  const attributes = Array.isArray(p.listing.attributes) ? (p.listing.attributes as { name: string; value: string }[]) : [];
+  return attributes.some((x) => /^size$/i.test(String(x.name).trim()) && /^one[ -]?size\b/i.test(String(x.value).trim()));
+}
+
 export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   if (p.variants?.length) return amazonPublishFamily(p);
   const mk = market(p.accountId);
@@ -641,10 +647,18 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
     },
   };
   let submissionId: string;
+  let sizeProblem = "";
   try {
+    // "One Size" is sent as Amazon's own code for it, looked up in its lists like a variation's Size. The AI does not
+    // see those lists (they are too long), so it would write the words, which Amazon refuses.
+    if (isOneSize(p)) {
+      await completeItems(ctx, [item]);
+      const { problems } = await setSizeDetails(ctx, [{ sku: p.sku, options: { Size: "One Size" }, price: p.price, quantity: p.quantity } as NonNullable<PublishInput["variants"]>[number]], [item]);
+      sizeProblem = problems[p.sku] ?? "";
+    }
     submissionId = await sendItem(ctx, item);
   } catch (e) {
-    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e} (Amazon product type sent: ${productType})`);
+    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e}${sizeProblem ? ` ${sizeProblem}` : ""} (Amazon product type sent: ${productType})`);
   }
   return { externalId: submissionId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`, offerId: productType };
 }
@@ -947,7 +961,9 @@ async function buildFamily(input: PublishInput) {
   await completeItems(ctx, [parent, ...children]);
   // Each child's size details (apparel_size and the like) come from its own Size, never from a guess:
   // two children with the same size and colour are shown by Amazon as one, hiding the others.
-  const sizes = await setSizeDetails(ctx, variants, children);
+  // One size in several colours: every child gets Amazon's code for One Size.
+  const oneSize = !names.some((n) => dimOf(n) === "SIZE") && isOneSize(p);
+  const sizes = await setSizeDetails(ctx, oneSize ? variants.map((v) => ({ ...v, options: { Size: "One Size", ...v.options } })) : variants, children);
   return { ctx, parent, children, sizes, accepted, names, parentSku, productType, ts };
 }
 
