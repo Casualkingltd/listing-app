@@ -380,7 +380,7 @@ export async function runMarketCheck(productId: number): Promise<string> {
       const own = (db().prepare(`SELECT external_id FROM listing_targets t JOIN accounts a ON a.id = t.account_id WHERE t.product_id = ? AND a.channel = 'ebay' AND t.external_id IS NOT NULL`).all(productId) as { external_id: string }[]).map((r) => r.external_id);
       try {
         const { ebayMarketPrices } = await import("./connectors/ebay");
-        ebay = await ebayMarketPrices(acc.id, search, own);
+        ebay = await ebayMarketPrices(acc.id, search, own, name);
         if (ebay) market.ebay = { low: ebay.low, middle: ebay.middle, high: ebay.high, count: ebay.count, from: "ebay", why: `${ebay.count} similar new items on eBay UK (yours left out); the cheapest quarter start at £${ebay.low.toFixed(2)}.`, sources: ebay.examples.map((e) => e.url).filter(Boolean).slice(0, 3), at: now };
         else notes.push("eBay found too few similar items.");
       } catch (e) {
