@@ -8,7 +8,7 @@ import { COLOUR_PHOTO_MAX, colourOf, parseColourPhotos, skuPhotosByColour, type 
 import { categoryPath, listProductCategories } from "./categories";
 import { listingKeyFor, marketplaceLabel } from "./channels";
 import type { ClaudeCaller } from "./claudeKey";
-import { repriceSettings } from "./competitors";
+import { repriceSettings, setFloor, watchSku } from "./competitors";
 import { checkValues, isConnectable, previewInput, startPublishTo } from "./connectors";
 import { ebayMarketPrices } from "./connectors/ebay";
 import { db, type Account } from "./db";
@@ -329,7 +329,7 @@ async function shopPrices(shops: Account[], given: number | null, product: strin
   else if (shops.length) {
     const channels = [...new Set(shops.map((a) => a.channel))];
     const ebayAcc = shops.find((a) => a.channel === "ebay");
-    const ebay = ebayAcc ? await ebayMarketPrices(ebayAcc.id, words || product).catch(() => null) : null;
+    const ebay = ebayAcc ? await ebayMarketPrices(ebayAcc.id, words || product, [], product).catch(() => null) : null;
     const found = await researchPrices({
       product, target, cost: sku.cost_price, ebay,
       channels: channels.map((c) => {
@@ -441,7 +441,11 @@ async function write(id: number, meta: Meta, pictures: Pictures, v: { cost: numb
   const choice: PromptChoice | null = prompt
     ? { category: { id: prompt.id, text: prompt.body }, channels: Object.fromEntries(listingChannels().filter((c) => texts[c.key]?.trim()).map((c) => [c.key, { id: null, text: texts[c.key] }])) }
     : null;
-  const made = await makeProduct(f, { id: userId }, { categoryId, choice, photos: [...saved.main, ...saved.infographics, ...saved.ebayOnly], made: (productId) => set(id, { product_id: productId }) });
+  const made = await makeProduct(f, { id: userId }, { categoryId, choice, photos: [...saved.main, ...saved.infographics, ...saved.ebayOnly], made: (productId) => {
+    set(id, { product_id: productId });
+    // The price check runs on drafts too. A price the seller gave is the lowest it may go to, so it cannot undercut it.
+    if (v.price != null) setFloor(watchSku(productId), v.price);
+  } });
   if ("error" in made) throw new Error(made.error);
   // Etsy is for the seller's own designs, so an Etsy shop that fills itself leaves these alone too.
   for (const e of db().prepare(`SELECT id FROM accounts WHERE channel = 'etsy'`).all() as { id: number }[]) skipBacklog(e.id, [made.id]);

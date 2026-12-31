@@ -66,7 +66,7 @@ export async function suggestAction(f: FormData): Promise<SuggestResult> {
   if (!ebay) marketNote = "Connect an eBay account to see what similar items sell for.";
   else {
     try {
-      market = await ebayMarketPrices(ebay.id, s.search_words || s.product_name);
+      market = await ebayMarketPrices(ebay.id, s.search_words || s.product_name, [], s.product_name);
       if (!market) marketNote = `eBay found too few similar items for "${s.search_words}".`;
     } catch (e) {
       console.error("eBay price search:", e instanceof Error ? e.message : e);
@@ -104,7 +104,7 @@ export async function priceResearchAction(f: FormData): Promise<PriceResult> {
   if (!channels.length) return { ok: false, error: "Connect a selling account first." };
   let ebay: MarketPrices | null = null;
   const ebayAcc = db().prepare(`SELECT id FROM accounts WHERE channel = 'ebay' AND active = 1 ORDER BY id LIMIT 1`).get() as { id: number } | undefined;
-  if (ebayAcc) ebay = await ebayMarketPrices(ebayAcc.id, search || product).catch(() => null);
+  if (ebayAcc) ebay = await ebayMarketPrices(ebayAcc.id, search || product, [], product).catch(() => null);
   try {
     const prices = await researchPrices({ product, target, cost: Number.isFinite(cost) && cost > 0 ? cost : null, channels, ebay });
     if (!Object.keys(prices).length) return { ok: false, error: "The AI found no prices this time. Try again." };
