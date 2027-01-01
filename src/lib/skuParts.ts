@@ -65,6 +65,9 @@ export function skuPart(value: string, optionName = ""): string {
 /** Evri takes at most 20 characters in a reference, so every SKU is kept to 20. */
 export const SKU_MAX = 20;
 
+/** eBay takes at most 250 variations in one listing, so no product is given more. */
+export const VARIATIONS_MAX = 250;
+
 /**
  * Shortens a SKU to fit: the longest word (never the shop code in front) loses letters first,
  * so SW-Hoodies-Sweatshirt-BLK-XXL becomes SW-Hoodi-Sweat-BLK-XXL rather than losing the size.

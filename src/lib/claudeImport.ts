@@ -24,7 +24,7 @@ import { categoryTexts, getPrompt, listCategories, listingChannels, type PromptC
 import { getListings, getProduct, getTargets, listSuppliers } from "./products";
 import { readEverything } from "./readAll";
 import { getSettings, productDefaults } from "./settings";
-import { SKU_MAX } from "./skuParts";
+import { SKU_MAX, VARIATIONS_MAX } from "./skuParts";
 import { approveSkus, cleanSku, shopCode } from "./skus";
 import { listedQty } from "./stockControl";
 import { SUPPLIER_BRAND_LABEL } from "./supplierBrand";
@@ -118,7 +118,7 @@ function readOptions(raw: string): Options {
   });
   if (new Set(out.map((o) => o.name.toLowerCase())).size !== out.length) throw new ImportError("The same option is there twice.");
   const n = out.reduce((a, o) => a * o.values.length, 1);
-  if (n > 100) throw new ImportError(`That makes ${n} size and colour choices. The most is 100.`);
+  if (n > VARIATIONS_MAX) throw new ImportError(`That makes ${n} size and colour choices. The most is ${VARIATIONS_MAX}.`);
   return out;
 }
 
