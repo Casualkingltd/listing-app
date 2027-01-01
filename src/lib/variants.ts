@@ -1,5 +1,5 @@
 import { db, type ProductRow } from "./db";
-import { fitSku, SKU_MAX, skuPart, variantSku } from "./skuParts";
+import { fitSku, SKU_MAX, skuPart, VARIATIONS_MAX, variantSku } from "./skuParts";
 import { listedQty } from "./stockControl";
 import { COLOUR_PHOTO_MAX, colourOf, parseColourPhotos } from "./colourPhotos";
 
@@ -32,7 +32,7 @@ export function createVariants(parentId: number, options: { name: string; values
   if (!opts.length) throw new Error("Add at least one option, e.g. Size with values S, M, L.");
   let combos: Record<string, string>[] = [{}];
   for (const o of opts) combos = combos.flatMap((c) => o.values.map((v) => ({ ...c, [o.name]: v })));
-  if (combos.length > 100) throw new Error("That makes more than 100 variations. Use fewer values.");
+  if (combos.length > VARIATIONS_MAX) throw new Error(`That makes more than ${VARIATIONS_MAX} variations. Use fewer values.`);
   const existing = new Set(listVariants(parentId).map((v) => JSON.stringify(v.options)));
   // New variations of a product kept topped up start at its level, like the others (0 = exact count, starting at none).
   const keep = parent.keep_qty != null ? Math.max(0, Math.round(parent.keep_qty)) : null;
@@ -89,7 +89,7 @@ export function createVariantRows(
   );
   const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
   let made = 0;
-  for (const r of rows.slice(0, 100)) {
+  for (const r of rows.slice(0, VARIATIONS_MAX)) {
     const opts = Object.fromEntries(Object.entries(r.options).map(([k, v]) => [k.trim(), String(v).trim()]).filter(([k, v]) => k && v));
     if (!Object.keys(opts).length) continue;
     const want = fitSku(clean(r.sku) || variantSku(parent.sku, opts));
