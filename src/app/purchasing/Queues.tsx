@@ -1,9 +1,11 @@
 import { BasketButtons } from "./BasketButtons";
 import Link from "next/link";
+import { ukText } from "@/lib/cutoff";
 import { db } from "@/lib/db";
 import { getPO, poQueues, renderTemplate, sendsByEmail, supplierTemplate, waLink, waNumber, whatsappText } from "@/lib/purchasing";
-import { emailPOAction, markPOAction, sendBothPOAction } from "@/app/workflow-actions";
+import { emailPOAction, markPOAction, receiveAllAction, sendBothPOAction } from "@/app/workflow-actions";
 import { CopyButton, OpenAndMark } from "@/components/OpenAndMark";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { SubmitButton } from "@/components/SubmitButton";
 
 function waFor(id: number, note?: string) {
@@ -32,6 +34,7 @@ export function Queues() {
         <div><strong>{q.toPay.length}</strong> website orders to pay</div>
         <div><strong>{q.paidToNotify.length}</strong> paid, supplier to be told</div>
         <div><strong>{q.toCollect.length}</strong> to collect <Link href="/print?type=collection&group=supplier">Print collection run</Link></div>
+        {q.toArrive.length > 0 && <div><strong>{q.toArrive.length}</strong> to arrive</div>}
       </div>
 
       {empty && <p className="muted">Nothing waiting to be sent.</p>}
@@ -139,6 +142,34 @@ export function Queues() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {q.toCollect.length + q.toArrive.length > 0 && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Ordered: waiting for the goods</h3>
+          <table>
+            <thead><tr><th>PO</th><th>Supplier</th><th>Ordered</th><th>Units</th><th>Collect / deliver</th><th></th></tr></thead>
+            <tbody>
+              {[...q.toCollect, ...q.toArrive].map((p) => (
+                <tr key={p.id}>
+                  <td><Link href={`/purchasing/${p.id}`}>{p.po_number}</Link></td>
+                  <td>{p.supplier_name}</td>
+                  <td>{ukText(p.done_at!)}</td>
+                  <td>{p.units}</td>
+                  <td>{p.fulfilment === "delivery" ? "Delivery" : "Collection"}</td>
+                  <td className="row">
+                    <form action={receiveAllAction}>
+                      <input type="hidden" name="id" value={p.id} />
+                      <ConfirmButton message={`Is everything on ${p.po_number} in? The items are added to your stock and the order is finished.`}>{p.fulfilment === "delivery" ? "Arrived" : "Collected"}</ConfirmButton>
+                    </form>
+                    <Link className="button secondary" href={`/purchasing/${p.id}`}>Only part of it came</Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="hint">An order stays here, and on Home, until you press Collected or Arrived, or book its goods in.</p>
         </div>
       )}
     </>

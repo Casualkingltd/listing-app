@@ -405,6 +405,10 @@ export async function temuDispatched(accountId: number, orders: OpenOrder[]): Pr
       pageSize: 20,
     });
     for (const { parentOrderMap: o } of r?.pageItems ?? []) {
+      if (o.parentOrderStatus === CANCELLED) {
+        out.push({ order_ref: o.parentOrderSn, state: "cancelled" });
+        continue;
+      }
       if (o.parentOrderStatus !== SHIPPED && o.parentOrderStatus !== DELIVERED) continue;
       const shipped_at = o.parentShippingTime ? new Date(o.parentShippingTime * 1000).toISOString() : null;
       try {

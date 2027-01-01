@@ -157,6 +157,8 @@ export type Dispatched = {
   carrier?: string | null;
   /** Dispatched for certain, but its tracking number could not be read this time. */
   problem?: string;
+  /** Anything but dispatched: cancelled there, or (eBay) still waiting, which shows that this login knows the order. */
+  state?: "cancelled" | "waiting";
 };
 /** An order still to ship in ListFlow, to look up on its marketplace. */
 export type OpenOrder = { order_ref: string; order_date: string };

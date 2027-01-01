@@ -255,14 +255,15 @@ export async function tiktokFetchOrders(accountId: number, since: Date, waiting 
 
 // ---------- Dispatched on the marketplace itself ----------
 
-/** Which of these orders are already on their way on TikTok. "Awaiting collection" is left out: the parcel may still be here. */
+/** Which of these orders are already on their way on TikTok, or cancelled there. "Awaiting collection" is left out: the parcel may still be here. */
 export async function tiktokDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
   type Sent = { id: string; status: string; line_items?: { tracking_number?: string; shipping_provider_name?: string }[] };
   const refs = orders.map((o) => o.order_ref).filter((r) => /^\d+$/.test(r));
   const found = await inGroups(refs, 50, async (g) => (await call<{ orders?: Sent[] }>(accountId, "GET", "/order/202309/orders", { ids: g.join(",") })).orders ?? []);
   return found
-    .filter((o) => ["IN_TRANSIT", "DELIVERED", "COMPLETED"].includes(o.status))
-    .map((o) => {
+    .filter((o) => ["IN_TRANSIT", "DELIVERED", "COMPLETED", "CANCELLED"].includes(o.status))
+    .map((o): Dispatched => {
+      if (o.status === "CANCELLED") return { order_ref: o.id, state: "cancelled" };
       const l = o.line_items?.find((x) => x.tracking_number);
       return { order_ref: o.id, tracking: l?.tracking_number, carrier: l?.shipping_provider_name };
     });

@@ -108,7 +108,7 @@ export async function syncNowAction(f: FormData) {
     const s = await pushStock(id);
     const t = await pushTracking(id);
     db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(id);
-    msg = `Synced: ${n} new order(s), ${m ? `${m} already dispatched there, ` : ""}${s} stock update(s), ${t} tracking number(s) sent.`;
+    msg = `Synced: ${n} new order(s), ${m.sent ? `${m.sent} already dispatched there, ` : ""}${m.cancelled ? `${m.cancelled} cancelled there, ` : ""}${s} stock update(s), ${t} tracking number(s) sent.`;
   } catch (e) {
     log(id, "sync", msgOf(e), false);
     redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);

@@ -268,7 +268,7 @@ export async function etsyFetchOrders(accountId: number, since: Date, waiting = 
 
 // ---------- Dispatched on the marketplace itself ----------
 
-/** Which of these orders Etsy already shows as dispatched. Asks for the shop's dispatched receipts of the same days. */
+/** Which of these orders Etsy already shows as dispatched or cancelled. Asks for the shop's receipts of the same days. */
 export async function etsyDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
   type Sent = { receipt_id: number; status: string; is_shipped?: boolean; shipments?: { tracking_code?: string | null; carrier_name?: string | null; shipment_notification_timestamp?: number | null }[] };
   const want = new Set(orders.map((o) => o.order_ref));
@@ -290,6 +290,11 @@ export async function etsyDispatched(accountId: number, orders: OpenOrder[]): Pr
       });
     }
     if (r.results.length < 100 || out.length >= want.size) break;
+  }
+  for (let offset = 0; offset < 2000; offset += 100) {
+    const r = await call<{ results: Sent[] }>(accountId, `/shops/${shopId(accountId)}/receipts?was_canceled=true&limit=100&offset=${offset}&min_created=${from}&max_created=${to}`);
+    for (const o of r.results) if (/^cancell?ed$/i.test(o.status) && want.has(String(o.receipt_id))) out.push({ order_ref: String(o.receipt_id), state: "cancelled" });
+    if (r.results.length < 100) break;
   }
   return out;
 }

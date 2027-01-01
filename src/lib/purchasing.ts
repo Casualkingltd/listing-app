@@ -346,6 +346,12 @@ export function receivePO(id: number, received: Record<number, number>, userId?:
   })();
 }
 
+/** Everything still to come on this PO is in. */
+export function receiveAll(id: number, userId?: number) {
+  const po = getPO(id);
+  if (po) receivePO(id, Object.fromEntries(po.lines.map((l) => [l.id, l.qty - l.received_qty])), userId);
+}
+
 export function cancelPO(id: number) {
   db().prepare(`UPDATE purchase_orders SET status = 'cancelled' WHERE id = ? AND status = 'open'`).run(id);
 }
@@ -444,15 +450,16 @@ export function waLink(number: string | null | undefined, text: string) {
   return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
-/** Open POs sorted into the three piles shown on the Purchase orders page. */
+/** Open POs sorted into the piles shown on the Purchase orders page. One stays in a pile until its goods are booked in. */
 export function poQueues() {
-  const open = listPOs(500).filter((p) => p.status === "open");
+  const open = listPOs(5000).filter((p) => p.status === "open");
   const waiting = open.filter((p) => !p.done_at);
   return {
     toSend: waiting.filter((p) => p.send_via !== "webstore"),
     toPay: waiting.filter((p) => p.send_via === "webstore" && !p.paid_at),
     paidToNotify: waiting.filter((p) => p.send_via === "webstore" && p.paid_at),
-    toCollect: open.filter((p) => p.fulfilment !== "delivery" && (p.email_status === "sent" || p.whatsapp_sent_at || p.paid_at || p.done_at)),
+    toCollect: open.filter((p) => p.done_at && p.fulfilment !== "delivery"),
+    toArrive: open.filter((p) => p.done_at && p.fulfilment === "delivery"),
   };
 }
 

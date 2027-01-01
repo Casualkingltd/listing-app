@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -189,6 +189,15 @@ export async function receivePOAction(f: FormData) {
   }
   receivePO(id, received, user.id);
   revalidatePath(`/purchasing/${id}`);
+}
+
+/** Collected or arrived: books in everything still to come and closes the PO. */
+export async function receiveAllAction(f: FormData) {
+  const user = await requireUser();
+  const id = Number(f.get("id"));
+  receiveAll(id, user.id);
+  revalidatePath("/", "layout");
+  redirect(`/purchasing?msg=${encodeURIComponent(`${getPO(id)?.po_number ?? "Purchase order"} finished. Its items are in stock.`)}`);
 }
 
 export async function cancelPOAction(f: FormData) {

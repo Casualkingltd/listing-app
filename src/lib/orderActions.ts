@@ -99,7 +99,7 @@ export function resetStatus(ids: number[], userId?: number) {
       }
       d.prepare(
         `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL, archived_at = NULL,
-           channel_shipped_at = NULL, channel_check = CASE WHEN status = 'shipped' THEN 0 ELSE channel_check END WHERE id = ?`, // put back by hand: not marked as dispatched again by itself
+           channel_shipped_at = NULL, channel_check = CASE WHEN status IN ('shipped','cancelled') THEN 0 ELSE channel_check END WHERE id = ?`, // put back by hand: not marked as dispatched or cancelled again by itself
       ).run(id);
     })();
     n++;
