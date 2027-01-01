@@ -516,7 +516,9 @@ export async function onbuyDispatched(accountId: number, orders: OpenOrder[]): P
   for (const o of orders.filter((x) => !waiting.has(x.order_ref)).slice(0, 25)) {
     try {
       const r = await call<{ results?: { status?: string } }>(accountId, "GET", `/orders/${encodeURIComponent(o.order_ref)}${query([])}`);
-      if (/^(dispatched|completed?)$/i.test(r?.results?.status?.trim() ?? "")) out.push({ order_ref: o.order_ref });
+      const st = r?.results?.status?.trim() ?? "";
+      if (/^(dispatched|completed?)$/i.test(st)) out.push({ order_ref: o.order_ref });
+      else if (/^cancell?ed( by (buyer|seller))?$/i.test(st)) out.push({ order_ref: o.order_ref, state: "cancelled" });
     } catch (e) {
       // An order number OnBuy does not know, from a file.
       if (!(e instanceof ApiError) || (e.status !== 400 && e.status !== 404)) throw e;

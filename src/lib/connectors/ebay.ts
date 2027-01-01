@@ -665,13 +665,16 @@ export async function ebayFetchOrders(accountId: number, since: Date, waiting = 
 
 // ---------- Dispatched on the marketplace itself ----------
 
-/** Which of these orders eBay already shows as fully dispatched, with the tracking number added there. */
+/** What eBay says about these orders: fully dispatched (with the tracking number added there), cancelled, or still waiting. Another seller's orders are left out. */
 export async function ebayDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
   const refs = orders.map((o) => o.order_ref).filter((r) => /^[\d-]+$/.test(r));
-  const done = (await inGroups(refs, 50, async (g) => (await call<{ orders?: EbayOrder[] }>(accountId, `/sell/fulfillment/v1/order?orderIds=${g.map(encodeURIComponent).join(",")}`)).orders ?? []))
-    .filter((o) => o.orderFulfillmentStatus === "FULFILLED" && o.cancelStatus?.cancelState !== "CANCELED");
+  const done = (await inGroups(refs, 50, async (g) => (await call<{ orders?: EbayOrder[] }>(accountId, `/sell/fulfillment/v1/order?orderIds=${g.map(encodeURIComponent).join(",")}`)).orders ?? []));
   const out: Dispatched[] = [];
   for (const o of done) {
+    if (o.cancelStatus?.cancelState === "CANCELED" || o.orderFulfillmentStatus !== "FULFILLED") {
+      out.push({ order_ref: o.orderId, state: o.cancelStatus?.cancelState === "CANCELED" ? "cancelled" : "waiting" });
+      continue;
+    }
     try {
       const r = await call<{ fulfillments?: { shipmentTrackingNumber?: string; shippingCarrierCode?: string; shippedDate?: string }[] }>(accountId, `/sell/fulfillment/v1/order/${encodeURIComponent(o.orderId)}/shipping_fulfillment`);
       const f = r.fulfillments?.find((x) => x.shipmentTrackingNumber) ?? r.fulfillments?.[0];

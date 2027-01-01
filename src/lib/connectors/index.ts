@@ -12,7 +12,7 @@ import { accountSku, applyPrice, bufferedQty, getAccountSettings, getTargetOverr
 import { listVariants, stockSignature } from "../variants";
 import { listedQty } from "../stockControl";
 import { ensureTitleVariants } from "../titleVariants";
-import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
+import { cancelOrder, insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings, productDefaults } from "../settings";
 import { parseJson, type Basics } from "../basics";
 import { productChannelFields } from "../channelFields";
@@ -467,14 +467,16 @@ const dbTime = (s: string | null | undefined) => {
 };
 
 /**
- * Marks orders still to ship as dispatched when they were already dispatched on the marketplace itself (posted from a
- * courier's website, tracking added there), and copies in the tracking number. Nothing is sent to the marketplace, and stock stays as it is.
+ * Takes orders off the waiting list when the marketplace itself says they are done. Dispatched there (posted from a courier's
+ * website, tracking added there): marked as dispatched, with the tracking number, and stock stays as it is. Cancelled there:
+ * cancelled here too, so the items go back in stock. Nothing about the order is sent to the marketplace.
  */
-export async function pullDispatched(accountId: number) {
+export async function pullDispatched(accountId: number): Promise<{ sent: number; cancelled: number }> {
+  const none = { sent: 0, cancelled: 0 };
   const d = db();
   const a = d.prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account;
   const look = LOOKUP[a.channel];
-  if (!look) return 0;
+  if (!look) return none;
   const waiting = (after: number) =>
     d
       .prepare(
@@ -484,21 +486,45 @@ export async function pullDispatched(accountId: number) {
       .all(accountId, after) as (OpenOrder & { id: number })[];
   let open = waiting(checkedTo.get(accountId) ?? 0);
   if (!open.length) open = waiting(0);
-  if (!open.length) return 0;
+  if (!open.length) return none;
   // Moved on first, so a group the marketplace refuses does not hold up the ones after it.
   checkedTo.set(accountId, open.length < CHECK_MAX ? 0 : open[open.length - 1].id);
   const found = await look(accountId, open);
   const byRef = new Map(open.map((o) => [o.order_ref, o.id]));
+  // eBay does not know an order under this shop's login: it came in while the shop was signed in to another shop's eBay account.
+  // The other eBay shops are asked, and the order goes to the one it belongs to, so its tracking reaches the right account.
+  if (a.channel === "ebay") {
+    let lost = open.filter((o) => !found.some((f) => f.order_ref === o.order_ref));
+    const others = lost.length ? (d.prepare(`SELECT id, name FROM accounts WHERE channel = 'ebay' AND connected = 1 AND id != ?`).all(accountId) as { id: number; name: string }[]) : [];
+    for (const s of others) {
+      if (!lost.length) break;
+      const theirs = await look(s.id, lost).catch(() => []);
+      if (!theirs.length) continue;
+      const move = d.prepare(`UPDATE OR IGNORE orders SET account_id = ? WHERE id = ? AND account_id = ?`);
+      const moved = theirs.filter((f) => byRef.has(f.order_ref) && move.run(s.id, byRef.get(f.order_ref), accountId).changes);
+      if (moved.length) log(accountId, "orders", `${moved.length} order(s) moved to "${s.name}", because they were sold on its eBay account: ${moved.map((f) => f.order_ref).join(", ")}`);
+      found.push(...theirs);
+      lost = lost.filter((o) => !theirs.some((f) => f.order_ref === o.order_ref));
+    }
+  }
   const mark = d.prepare(
     `UPDATE orders SET status = 'shipped', shipped_at = COALESCE(?, datetime('now')), channel_shipped_at = datetime('now'),
        carrier = COALESCE(?, carrier), tracking_number = COALESCE(?, tracking_number), tracking_sent = 1, tracking_error = NULL
      WHERE id = ? AND status IN ('new','labelling')`,
   );
   const marked: string[] = [];
+  const cancelled: string[] = [];
   const noNumber: string[] = [];
   for (const f of found) {
     const id = byRef.get(f.order_ref);
-    if (!id) continue;
+    if (!id || f.state === "waiting") continue;
+    if (f.state === "cancelled") {
+      // Read again: it can have been dispatched or cancelled here while the marketplace was answering.
+      if (!d.prepare(`SELECT 1 FROM orders WHERE id = ? AND status IN ('new','labelling')`).get(id)) continue;
+      cancelOrder(id);
+      cancelled.push(f.order_ref);
+      continue;
+    }
     // The tracking number could not be read: tried again on the next two syncs, then marked without it.
     const tries = (trackingTries.get(id) ?? 0) + 1;
     if (f.problem && tries < 3) {
@@ -515,8 +541,12 @@ export async function pullDispatched(accountId: number) {
     log(accountId, "orders", `${marked.length} order(s) already dispatched on ${name}, now marked as dispatched here: ${marked.join(", ")}`);
     await auditExternal("ext_orders", name, a.name, "Which orders are already dispatched", allOrders(marked));
   }
+  if (cancelled.length) {
+    log(accountId, "orders", `${cancelled.length} order(s) cancelled on ${name}, now cancelled here and back in stock: ${cancelled.join(", ")}`);
+    await auditExternal("ext_orders", name, a.name, "Which orders are cancelled", allOrders(cancelled));
+  }
   if (noNumber.length) log(accountId, "orders", `Marked as dispatched without a tracking number, because ${name} did not give it. ${noNumber.slice(0, 3).join("; ")}`);
-  return marked.length;
+  return { sent: marked.length, cancelled: cancelled.length };
 }
 
 export async function pushTracking(accountId: number) {

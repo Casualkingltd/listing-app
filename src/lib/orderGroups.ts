@@ -28,7 +28,7 @@ export function deleteOrderGroup(id: number) {
 /** Group of each order, by id. Pass ids, or omit to use every order still to ship. */
 export function groupKeys(orderIds?: number[]): Map<number, GroupKey> {
   const d = db();
-  const where = orderIds ? (orderIds.length ? `o.id IN (${orderIds.map(() => "?").join(",")})` : "0") : `o.status = 'new'`;
+  const where = orderIds ? (orderIds.length ? `o.id IN (${orderIds.map(() => "?").join(",")})` : "0") : `o.status IN ('new','labelling')`;
   const rows = d
     .prepare(
       `SELECT o.id, o.group_key,
@@ -49,7 +49,7 @@ export function groupKeys(orderIds?: number[]): Map<number, GroupKey> {
   return m;
 }
 
-/** Supplier groups, custom groups and Miscellaneous, with how many orders each has to ship (the "To ship" tab). */
+/** Supplier groups, custom groups and Miscellaneous, with how many orders each has awaiting dispatch. */
 export function orderGroups(): OrderGroup[] {
   const counts = new Map<string, number>();
   for (const k of groupKeys().values()) counts.set(k, (counts.get(k) ?? 0) + 1);

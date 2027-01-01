@@ -1155,14 +1155,18 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
 
 // ---------- Dispatched on the marketplace itself ----------
 
-/** Which of these orders Amazon already shows as fully dispatched. The older Orders API has no tracking numbers; the 2026 one gives them per order. */
+/** Which of these orders Amazon already shows as fully dispatched or cancelled. The older Orders API has no tracking numbers; the 2026 one gives them per order. */
 export async function amazonDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
   const refs = orders.map((o) => o.order_ref).filter((r) => /^\d{3}-\d{7}-\d{7}$/.test(r));
   const done = (await inGroups(refs, 50, async (g) => (await call<{ payload: { Orders?: AmzOrder[] } }>(accountId, `/orders/v0/orders?MarketplaceIds=${market(accountId).id}&AmazonOrderIds=${g.join(",")}`)).payload.Orders ?? []))
-    .filter((o) => o.OrderStatus === "Shipped");
+    .filter((o) => o.OrderStatus === "Shipped" || o.OrderStatus === "Canceled");
   type Package = { trackingNumber?: string; carrier?: string; shipTime?: string; packageStatus?: { status?: string } };
   const out: Dispatched[] = [];
   for (const o of done) {
+    if (o.OrderStatus === "Canceled") {
+      out.push({ order_ref: o.AmazonOrderId, state: "cancelled" });
+      continue;
+    }
     try {
       const r = await call<{ order?: { packages?: Package[] } }>(accountId, `/orders/2026-01-01/orders/${o.AmazonOrderId}?includedData=PACKAGES`);
       const sent = (r.order?.packages ?? []).filter((p) => p.packageStatus?.status !== "CANCELLED");
