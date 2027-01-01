@@ -399,20 +399,34 @@ const ORDER_CALL: Record<string, string> = {
   temu: "bg.order.list.v2.get, bg.order.shippinginfo.v2.get, bg.order.decryptshippinginfo.get",
 };
 
-export async function pullOrders(accountId: number) {
+/** When each account was last asked for every order still waiting, not only the newest ones. */
+const askedAll = new Map<number, number>();
+const ASK_ALL_EVERY = 3600_000;
+const ASK_ALL_BACK = 90 * 24 * 3600_000;
+
+/**
+ * Brings new orders in. Once an hour, and when Refresh is pressed (all), every order the shop still shows as waiting is asked for too:
+ * one paid long after it was placed, or placed before the account was connected, is not among the newest.
+ */
+export async function pullOrders(accountId: number, all = false) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account & { last_order_time: string | null };
   const since = a.last_order_time ? new Date(new Date(a.last_order_time).getTime() - 30 * 60_000) : new Date(Date.now() - 3 * 24 * 3600_000);
   const started = new Date().toISOString();
   let orders: NormalOrder[] = [];
   let problems: string[] = [];
-  if (a.channel === "ebay") orders = await ebayFetchOrders(accountId, since);
-  else if (a.channel === "etsy") orders = await etsyFetchOrders(accountId, since);
-  else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, since);
-  else if (a.channel === "tiktok") orders = await tiktokFetchOrders(accountId, since);
+  const sweep = ["ebay", "etsy", "amazon", "tiktok"].includes(a.channel) && (all || Date.now() - (askedAll.get(accountId) ?? 0) >= ASK_ALL_EVERY);
+  const back = new Date(Date.now() - ASK_ALL_BACK);
+  const join = (newest: NormalOrder[], waiting: NormalOrder[]) => [...new Map([...newest, ...waiting].map((o) => [o.order_ref, o])).values()];
+  if (a.channel === "ebay") orders = join(await ebayFetchOrders(accountId, since), sweep ? await ebayFetchOrders(accountId, back, true) : []);
+  else if (a.channel === "etsy") orders = join(await etsyFetchOrders(accountId, since), sweep ? await etsyFetchOrders(accountId, back, true) : []);
+  else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, sweep ? back : since);
+  else if (a.channel === "tiktok") orders = join(await tiktokFetchOrders(accountId, since), sweep ? await tiktokFetchOrders(accountId, back, true) : []);
   else if (a.channel === "temu") ({ orders, problems } = await temuFetchOrders(accountId));
   else if (a.channel === "onbuy") orders = await onbuyFetchOrders(accountId);
-  if (orders.length)
-    await auditExternal("ext_orders", marketplaceLabel(a.channel), a.name, `${ORDER_CALL[a.channel]}: ${a.channel === "temu" || a.channel === "onbuy" ? "orders waiting to be sent" : `orders placed since ${since.toISOString().slice(0, 16)}Z`}`, `${allOrders(orders.map((o) => o.order_ref))} (${kindsOf(orders)})`);
+  // Amazon orders already in come back without buyer details.
+  const given = orders.filter((o) => o.items.length);
+  if (given.length)
+    await auditExternal("ext_orders", marketplaceLabel(a.channel), a.name, `${ORDER_CALL[a.channel]}: ${a.channel === "temu" || a.channel === "onbuy" ? "orders waiting to be sent" : `orders placed since ${since.toISOString().slice(0, 16)}Z${sweep ? " and every order waiting to be sent" : ""}`}`, `${allOrders(given.map((o) => o.order_ref))} (${kindsOf(given)})`);
   let added = 0;
   const twice = new Map<number, number>();
   for (const o of orders) {
@@ -427,6 +441,7 @@ export async function pullOrders(accountId: number) {
   const dups = removeDuplicateOrders();
   if (dups.removed.length) log(accountId, "orders", `Removed ${dups.removed.length} order(s) that came in twice: ${dups.removed.join(", ")}`);
   db().prepare(`UPDATE accounts SET last_order_time = ? WHERE id = ?`).run(started, accountId);
+  if (sweep) askedAll.set(accountId, Date.now());
   // Photos for order lines (also older orders and file imports for this account), a few each run.
   if (a.channel === "ebay") await ebayFillOrderImages(accountId).catch(() => 0);
   if (a.channel === "temu") await temuCheckNew(accountId).catch(() => {});

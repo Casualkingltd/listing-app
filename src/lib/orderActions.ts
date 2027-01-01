@@ -98,7 +98,7 @@ export function resetStatus(ids: number[], userId?: number) {
         for (const i of items) moveStock(i.product_id, -i.qty, "order reset", o.order_ref, userId);
       }
       d.prepare(
-        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL,
+        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL, archived_at = NULL,
            channel_shipped_at = NULL, channel_check = CASE WHEN status = 'shipped' THEN 0 ELSE channel_check END WHERE id = ?`, // put back by hand: not marked as dispatched again by itself
       ).run(id);
     })();
@@ -213,6 +213,13 @@ export function runSimple(op: string, ids: number[], userId: number, data: Recor
       }
       return n ? `Cancelled ${n} order(s). Their items are back in stock.` : "Only orders still to ship can be cancelled.";
     }
+    case "archive": {
+      const n = d.prepare(`UPDATE orders SET archived_at = datetime('now') WHERE id IN (${ph(ids)}) AND status IN ('shipped','cancelled') AND archived_at IS NULL`).run(...ids).changes;
+      const left = ids.length - n;
+      return n ? `Archived ${n} order(s).${left ? ` ${left} left where they were: only dispatched or cancelled orders can be archived.` : ""} Find them under Status, Archived.` : "Only dispatched or cancelled orders can be archived.";
+    }
+    case "unarchive":
+      return `Moved ${d.prepare(`UPDATE orders SET archived_at = NULL WHERE id IN (${ph(ids)}) AND archived_at IS NOT NULL`).run(...ids).changes} order(s) out of Archived.`;
     case "delete":
       for (const id of ids) deleteOrder(id);
       return `Deleted ${ids.length} order(s) from ListFlow. Nothing changed on your shops. They are under Deleted if you need them back.`;

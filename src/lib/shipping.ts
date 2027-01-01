@@ -43,6 +43,8 @@ export type OrderRow = {
   label_printed_at?: string | null;
   note_printed_at?: string | null;
   channel_shipped_at?: string | null;
+  ship_by?: string | null;
+  archived_at?: string | null;
 };
 
 export type ItemRow = {
@@ -64,12 +66,13 @@ export type ItemRow = {
 
 const ORDER_SELECT = `SELECT o.*, a.name AS account_name, a.channel AS account_channel FROM orders o LEFT JOIN accounts a ON a.id = o.account_id`;
 
-export function listOrders(filter: { status?: string; batch?: number; q?: string; limit?: number } = {}): OrderRow[] {
+export function listOrders(filter: { status?: string | string[]; batch?: number; q?: string; limit?: number } = {}): OrderRow[] {
   const where: string[] = [];
   const args: unknown[] = [];
   if (filter.status) {
-    where.push(`o.status = ?`);
-    args.push(filter.status);
+    const list = [filter.status].flat();
+    where.push(`o.status IN (${list.map(() => "?").join(",")})`);
+    args.push(...list);
   } else where.push(`o.status != 'deleted'`);
   if (filter.batch) {
     where.push(`o.shipping_batch_id = ?`);

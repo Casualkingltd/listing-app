@@ -6,13 +6,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { OrderMenu, OrderToast } from "./OrderMenu";
+import { DEFAULT_STATUS, isWaiting, ORDER_STATUSES } from "@/lib/orderStatus";
 import { OrderSigns, SignsKey } from "./OrderSigns";
 import { ColumnChooser, DEFAULT_ORDER, loadPrefs, OrdersGrid, PREFS_KEY, type OrderView, type Prefs } from "./OrdersTable";
 
 type Opt = { key: string; label: string; kind: string };
 
-/** The three shipping stages, in order, then the rest. */
-export const STATUS_CHOICES = [
+/** The tabs: everything to send, its stages in order, then the rest. The Status menu next to them has every choice. */
+const STATUS_TABS = [
+  ["awaiting", "Awaiting dispatch"],
   ["new", "1. Needs postage"],
   ["labelling", "2. Labels created"],
   ["shipped", "3. Dispatched"],
@@ -54,6 +56,7 @@ export const SORTS = [
 ] as const;
 
 const STAGE_HINT: Record<string, string> = {
+  archived: "Tick orders, then More, to move them out of Archived.",
   new: "Tick orders, then Generate labels.",
   labelling: "Tick orders to print, dispatch or manifest.",
   deleted: "Deleted here only. Your shops still have these orders. Tick orders to restore them.",
@@ -71,16 +74,24 @@ export function OrdersFilters({
     router.push(`/orders?${u}`);
   };
   const [text, setText] = useState(q);
+  // Overdue, next 24 hours and express are parts of Awaiting dispatch.
+  const tab = STATUS_TABS.some(([k]) => k === status) ? status : isWaiting(status) ? "awaiting" : "";
   return (
     <>
     <nav className="eo-stages" aria-label="Order stage">
-      {STATUS_CHOICES.map(([k, l]) => (
-        <button key={k} type="button" className={`${status === k ? "on" : ""}${["cancelled", "all", "deleted"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={status === k ? "page" : undefined}>
+      {STATUS_TABS.map(([k, l]) => (
+        <button key={k} type="button" className={`${tab === k ? "on" : ""}${["cancelled", "all", "deleted"].includes(k) ? " minor" : ""}`} onClick={() => go({ status: k, page: "" })} aria-current={tab === k ? "page" : undefined}>
           {l} <span className="eo-count">{counts[k] ?? 0}</span>
         </button>
       ))}
     </nav>
     <div className="eo-filters">
+      <label className="eo-pill">
+        <span>Status:</span>
+        <select value={status} onChange={(e) => go({ status: e.target.value, page: "" })}>
+          {ORDER_STATUSES.map(([k, l]) => <option key={k} value={k}>{l}{counts[k] ? ` (${counts[k]})` : ""}</option>)}
+        </select>
+      </label>
       <label className="eo-pill">
         <span>Period:</span>
         <select value={period} onChange={(e) => go({ period: e.target.value, page: "" })}>
@@ -104,7 +115,7 @@ export function OrdersFilters({
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search..." aria-label="Search orders" />
         <button className="eo-go" aria-label="Search">⌕</button>
       </form>
-      <button type="button" className="linklike" onClick={() => { setText(""); router.push(`/orders?status=new&period=90${view !== "list" ? `&view=${view}` : ""}`); }}>Reset</button>
+      <button type="button" className="linklike" onClick={() => { setText(""); router.push(`/orders?status=${DEFAULT_STATUS}&period=90${view !== "list" ? `&view=${view}` : ""}`); }}>Reset</button>
     </div>
     </>
   );
@@ -208,7 +219,7 @@ export function OrdersList({
               </span>
               <button type="button" className="eo-btn" disabled>More ▾</button>
               <button type="button" className="eo-btn" disabled>Delete</button>
-              <span className="hint">{STAGE_HINT[filters.status] ?? "Tick orders to use these."}</span>
+              <span className="hint">{STAGE_HINT[filters.status] ?? (isWaiting(filters.status) ? "Tick orders, then Generate labels or print." : null) ?? "Tick orders to use these."}</span>
             </>
           ) : (
             <>
@@ -217,7 +228,7 @@ export function OrdersList({
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<>Generate labels</>} direct="labels" onDone={() => setSelected(new Set())} />
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
               </span>
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "reset"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "reset", filters.status === "archived" ? "unarchive" : "archive"]} onDone={() => setSelected(new Set())} />
               <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn danger-text" button={<>Delete</>} direct="delete" onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
               <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>
@@ -293,7 +304,7 @@ export function OrdersList({
                         ) : (
                           <Link href={`/orders/${o.id}`} className="button secondary eo-label">View order</Link>
                         )}
-                        <OrderMenu ids={[o.id]} status={st} couriers={couriers} groups={groups} className="eo-dots" button="⋮" />
+                        <OrderMenu ids={[o.id]} status={o.archived ? "archived" : st} couriers={couriers} groups={groups} className="eo-dots" button="⋮" />
                       </div>
                       {st === "labelling" && (
                         <div className="hint" style={{ marginTop: 6 }}>

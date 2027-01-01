@@ -841,6 +841,9 @@ const MIGRATIONS: string[] = [
      by_hand INTEGER NOT NULL DEFAULT 0,
      checked_at TEXT NOT NULL DEFAULT (datetime('now'))
    ) WITHOUT ROWID;`,
+  // ship_by: when the shop says the order must go out by (UTC). archived_at: moved to Archived on the Orders page (src/lib/orderStatus.ts).
+  `ALTER TABLE orders ADD COLUMN ship_by TEXT;
+   ALTER TABLE orders ADD COLUMN archived_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

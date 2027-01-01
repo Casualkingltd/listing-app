@@ -50,7 +50,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const ticks = [nice, nice / 2, 0];
   const margin = d.period.sales > 0 ? (d.period.profit / d.period.sales) * 100 : 0;
   const todo = [
-    d.orders.late > 0 && { href: "/orders?status=new&sort=dispatch_asc", text: `${plural(d.orders.late, "order")} past the dispatch-by date`, tone: "bad" },
+    d.orders.overdue > 0 && { href: "/orders?status=overdue&period=all&sort=dispatch_asc", text: `${plural(d.orders.overdue, "order")} past the dispatch-by date`, tone: "bad" },
     d.channelProblems.length > 0 && { href: "/settings/integrations", text: `${plural(d.channelProblems.length, "channel")} not connected or failing to sync`, tone: "bad" },
     d.listings.errors > 0 && { href: "/products", text: `${plural(d.listings.errors, "listing")} failed to publish`, tone: "bad" },
     d.po.toSend > 0 && { href: "/purchasing", text: `${plural(d.po.toSend, "purchase order")} ready to send`, tone: "warn" },

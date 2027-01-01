@@ -12,6 +12,7 @@ import { getSettings } from "./settings";
 import { itemsFor, listOrders, type OrderRow } from "./shipping";
 import { listShippingAccounts } from "./shippingAccounts";
 import { inHand } from "./stockControl";
+import { dispatchDeadline, inStatus, isArchived, ORDER_STATUSES, orderTime as parseDate, readStatus, STORED } from "./orderStatus";
 
 // The orders shown for a set of filters. The Orders page, its printed list and its CSV file all use this,
 // so what is printed or downloaded is always what the page shows.
@@ -61,10 +62,6 @@ const STATUS_LABEL: Record<string, string> = { new: "Needs postage", labelling: 
 
 const TZ = "Europe/London";
 const dayKey = (d: Date) => d.toLocaleDateString("en-GB", { timeZone: TZ });
-function parseDate(s: string) {
-  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) || !/\d\d:\d\d/.test(s) ? s : s.replace(" ", "T") + "Z");
-  return isNaN(d.getTime()) ? new Date(s) : d;
-}
 function dayLabel(d: Date) {
   const now = new Date();
   if (dayKey(d) === dayKey(now)) return "Today";
@@ -117,23 +114,26 @@ export function serviceChoices() {
     .map(({ ord: _o, ...s }) => s);
 }
 
+type CountRow = { id: number; status: string; order_date: string; ship_by: string | null; account_id: number | null; shipping_service: string | null; archived_at: string | null };
 export type OrderFilters = { status?: string; period?: string; by?: string; q?: string; sort?: string; group?: string; csv?: string; file?: string };
 
 /** Every order that matches, in the chosen order. With ids: just those orders, whatever the filters say. */
 export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
   const only = ids ? new Set(ids) : null;
   const sp: OrderFilters = only ? { status: "all", period: "all", sort: f.sort } : f;
-  const status = sp.status ?? "new";
+  const status = readStatus(sp.status);
   const period = sp.period ?? "90";
   const by = sp.by ?? "any";
   const sort = sp.sort ?? "paid_desc";
-  let allOrders = listOrders({ status: status === "all" ? undefined : status, limit: 20000 });
-  if (only) allOrders = allOrders.filter((o) => only.has(o.id));
+  const accounts = listAccounts();
+  const handling = new Map(accounts.map((a) => [a.id, Number(getAccountSettings(a.id).handling_days || 1)]));
+  const deadline = (o: { order_date: string; ship_by?: string | null; account_id: number | null }) => dispatchDeadline(o, (o.account_id && handling.get(o.account_id)) || 1).getTime();
+  const now = Date.now();
+  const since = period === "all" ? -Infinity : now - Number(period) * 864e5;
+  let allOrders = listOrders({ status: only ? undefined : STORED[status], limit: 20000 });
+  allOrders = allOrders.filter((o) => (only ? only.has(o.id) : inStatus(status, { ...o, deadline: deadline(o) }, now)));
   if (!canSeeBuyers(user)) allOrders.forEach(hideBuyer);
-  if (period !== "all") {
-    const since = Date.now() - Number(period) * 864e5;
-    allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);
-  }
+  if (period !== "all") allOrders = allOrders.filter((o) => parseDate(o.order_date).getTime() >= since);
   // Orders CSV files: not downloaded yet, already downloaded, came in from a file, or the orders of one file.
   const files = filesOf(allOrders.map((o) => o.id));
   const inKind = (id: number, kind: string) => !!files.get(id)?.some((x) => x.kind === kind);
@@ -148,7 +148,6 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
   const current = sp.group ? groups.find((g) => g.key === sp.group) : undefined;
   const orders = current ? allOrders.filter((o) => keys.get(o.id) === current.key) : allOrders;
   const items = itemsFor(orders.map((o) => o.id));
-  const accounts = listAccounts();
   const shipAccts = listShippingAccounts();
   const courierName = new Map(listCouriers(false).map((c) => [c.id, c.name]));
   // Carrier (courier account) and service code of every service, hidden ones too.
@@ -202,20 +201,11 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
   const listingIds = new Map<string, string>();
   for (const r of db().prepare(`SELECT product_id, account_id, external_id FROM listing_targets WHERE external_id IS NOT NULL`).all() as { product_id: number; account_id: number; external_id: string }[])
     listingIds.set(`${r.product_id}:${r.account_id}`, r.external_id);
-  // Dispatch-by date: order date + the account's handling time (working days), 1 if not set.
-  const handling = new Map(accounts.map((a) => [a.id, Number(getAccountSettings(a.id).handling_days || 1)]));
-  const addWorkingDays = (d: Date, n: number) => {
-    const x = new Date(d);
-    let left = n;
-    while (left > 0) {
-      x.setUTCDate(x.getUTCDate() + 1);
-      if (x.getUTCDay() !== 0 && x.getUTCDay() !== 6) left--;
-    }
-    return x;
-  };
   const view: OrderView[] = orders.map((o) => {
     const its = byOrder.get(o.id) ?? [];
     const d = parseDate(o.order_date);
+    const due = deadline(o);
+    const late = (o.status === "new" || o.status === "labelling") && due < now;
     const weight = its.reduce((t, i) => t + (i.weight_g ?? defW) * i.qty, 0);
     const service = (o.courier_id && courierName.get(o.courier_id)) || "";
     const ch = o.account_channel ?? "";
@@ -257,11 +247,10 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
         const sub = its.reduce((t, i) => t + (i.price ?? 0) * i.qty, 0);
         return o.total != null && its.some((i) => i.price != null) ? Math.max(0, Math.round((o.total - sub) * 100) / 100) : null;
       })(),
-      dispatchBy: (() => {
-        const by = addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1);
-        return by.toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" });
-      })(),
-      dispatchLate: o.status === "new" && addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1).getTime() < Date.now() - 864e5,
+      dispatchBy: isNaN(due) ? "" : new Date(due).toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" }),
+      dispatchDue: due,
+      dispatchLate: late,
+      archived: isArchived(o),
       dateFull: d.toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" }),
       packageFormat: packageFormat(weight),
       weightG: Math.round(weight),
@@ -283,7 +272,7 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
       csvFiles: (files.get(o.id) ?? []).map((x) => ({ id: x.id, kind: x.kind, text: x.kind === "export" ? `${full.has(o.id) ? "Downloaded" : "Partly downloaded"} ${shortDate(x.created_at)}, orders file ${x.id}` : `Imported ${shortDate(x.created_at)}${x.name ? ` from ${x.name}` : ""}` })),
       signs: signsFor(o, its, {
         files: files.get(o.id) ?? [], full: full.has(o.id),
-        late: o.status === "new" && addWorkingDays(d, o.account_id ? handling.get(o.account_id) ?? 1 : 1).getTime() < Date.now() - 864e5,
+        late,
         service: !!(o.courier_id || o.carrier),
         unmatched: its.some((i) => !i.product_id && !(i.sku && loose.get(i.sku))),
       }),
@@ -305,15 +294,24 @@ export function findOrders(user: User, f: OrderFilters, ids?: number[]) {
     };
     return by in fields ? fields[by]() : Object.values(fields).some((f) => f());
   };
-  const dispatchKey = (o: OrderView) => new Date(o.dateIso).getTime();
   const sorters: Record<string, (a: OrderView, b: OrderView) => number> = {
     paid_desc: (a, b) => b.dateIso.localeCompare(a.dateIso),
     paid_asc: (a, b) => a.dateIso.localeCompare(b.dateIso),
-    dispatch_asc: (a, b) => dispatchKey(a) - dispatchKey(b),
+    dispatch_asc: (a, b) => (a.dispatchDue ?? 0) - (b.dispatchDue ?? 0),
     total_desc: (a, b) => (b.value ?? 0) - (a.value ?? 0),
     total_asc: (a, b) => (a.value ?? 0) - (b.value ?? 0),
     buyer_asc: (a, b) => a.customer.localeCompare(b.customer),
   };
   const found = view.filter(hit).sort(sorters[sort] ?? sorters.paid_desc);
-  return { status, period, by, sort, csv, file, want, groups, current, orders: found, raw: new Map(allOrders.map((o) => [o.id, o])) };
+  /** How many orders each Status choice has, for the same period and order group as the list. */
+  const counts = () => {
+    let rows = (db().prepare(`SELECT id, status, order_date, ship_by, account_id, shipping_service, archived_at FROM orders`).all() as CountRow[]).filter((o) => parseDate(o.order_date).getTime() >= since);
+    if (current) {
+      const k = groupKeys(rows.map((o) => o.id));
+      rows = rows.filter((o) => k.get(o.id) === current.key);
+    }
+    const facts = rows.map((o) => ({ ...o, deadline: deadline(o) }));
+    return Object.fromEntries(ORDER_STATUSES.map(([k]) => [k, facts.filter((o) => inStatus(k, o, now)).length])) as Record<string, number>;
+  };
+  return { status, period, by, sort, csv, file, want, groups, current, counts, orders: found, raw: new Map(allOrders.map((o) => [o.id, o])) };
 }

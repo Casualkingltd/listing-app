@@ -235,13 +235,14 @@ type Receipt = {
   transactions: { transaction_id: number; sku: string; title: string; quantity: number; price: { amount: number; divisor: number } }[];
 };
 
-export async function etsyFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
+/** Paid orders placed since then. waiting: only the ones not dispatched yet. */
+export async function etsyFetchOrders(accountId: number, since: Date, waiting = false): Promise<NormalOrder[]> {
   const shop = shopId(accountId);
   const out: NormalOrder[] = [];
   for (let offset = 0; offset < 2000; offset += 100) {
     const r = await call<{ results: Receipt[]; count: number }>(
       accountId,
-      `/shops/${shop}/receipts?was_paid=true&limit=100&offset=${offset}&min_created=${Math.floor(since.getTime() / 1000)}`,
+      `/shops/${shop}/receipts?was_paid=true${waiting ? "&was_shipped=false" : ""}&limit=100&offset=${offset}&min_created=${Math.floor(since.getTime() / 1000)}`,
     );
     for (const o of r.results) {
       if (o.status === "Canceled") continue;

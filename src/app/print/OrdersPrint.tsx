@@ -1,3 +1,4 @@
+import { STATUS_NAME } from "@/lib/orderStatus";
 import { cookies } from "next/headers";
 import { allOrders, audit, shown } from "@/lib/audit";
 import { orderNo } from "@/lib/orderNo";
@@ -12,7 +13,6 @@ const money = (x: number | null | undefined) => (x == null ? "" : `£${x.toFixed
 const units = (os: PrintOrder[]) => os.reduce((a, o) => a + o.lines.reduce((b, l) => b + l.qty, 0), 0);
 const value = (os: PrintOrder[]) => os.reduce((a, o) => a + (o.o.value ?? 0), 0);
 const PERIOD: Record<string, string> = { "1": "last 24 hours", "7": "last 7 days", "30": "last 30 days", "90": "last 90 days", "365": "last 12 months", all: "all dates" };
-const STATUS: Record<string, string> = { new: "Needs postage", labelling: "Labels created", shipped: "Dispatched", cancelled: "Cancelled", all: "All orders" };
 /** More than this is hundreds of pages, and too much for the browser to print. */
 const MOST = 1000;
 
@@ -29,7 +29,7 @@ export async function OrdersPrint({ sp }: { sp: OrderParams }) {
   const which = new URLSearchParams(
     Object.entries({ ids: sp.ids, status: sp.status, period: sp.period, by: sp.by, q: sp.q, sort: sp.sort, group: sp.group, csv: sp.csv, file: sp.file }).filter((x): x is [string, string] => !!x[1]),
   );
-  const what = sp.ids != null ? "Ticked orders" : [STATUS[filter.status] ?? filter.status, PERIOD[filter.period] ?? `last ${filter.period} days`, filter.current?.label, filter.want && `search “${sp.q!.trim()}”`].filter(Boolean).join(", ");
+  const what = sp.ids != null ? "Ticked orders" : [STATUS_NAME[filter.status], PERIOD[filter.period] ?? `last ${filter.period} days`, filter.current?.label, filter.want && `search “${sp.q!.trim()}”`].filter(Boolean).join(", ");
   const no = new Map(printed.map((o, i) => [o.id, i + 1]));
 
   return (
