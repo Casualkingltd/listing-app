@@ -4,6 +4,7 @@ import { addAudit } from "./audit";
 import { listingKeyFor } from "./channels";
 import { ImportError, claudeShops, describe, importRow, shopName } from "./claudeImport";
 import type { ClaudeCaller } from "./claudeKey";
+import { COLOUR_PHOTO_MAX, parseColourPhotos } from "./colourPhotos";
 import { startPublishTo } from "./connectors";
 import { db } from "./db";
 import { saveImage } from "./images";
@@ -62,7 +63,7 @@ export function parts(id: number) {
 /**
  * Saves changed texts and pictures. Form fields:
  * text_version (from parts), listings / titles / facts / given (JSON, only what changes), photo:NAME (the new picture for that one),
- * and update_live (JSON list of the live shops to send the change to).
+ * add_photo (one more picture for every shop and colour, placed last; repeat for more), and update_live (JSON list of the live shops to send the change to).
  */
 export async function change(id: number, f: FormData, who: ClaudeCaller) {
   const { row, productId, meta } = ready(id);
@@ -110,22 +111,39 @@ export async function change(id: number, f: FormData, who: ClaudeCaller) {
   const shown = (meta.hidden ?? []).find((h) => hasWord(words, h));
   if (shown) throw new ImportError(`The new wording mentions "${shown}", which must stay out of listings.`);
 
+  const readable = async (v: File) => {
+    const data = Buffer.from(await v.arrayBuffer());
+    const ok = await sharp(data, { failOn: "truncated" }).resize(8, 8).raw().toBuffer().then(() => true, () => false);
+    if (!ok) throw new ImportError(`"${v.name}" could not be read as a picture.`);
+    return data;
+  };
   const swaps = new Map<string, Buffer>();
   for (const [k, v] of f.entries()) {
     if (!k.startsWith("photo:")) continue;
     const name = k.slice("photo:".length);
     if (typeof v === "string" || !now.photos.includes(name)) throw new ImportError(`"${name}" is not one of this product's pictures.`);
-    const data = Buffer.from(await v.arrayBuffer());
-    const ok = await sharp(data, { failOn: "truncated" }).resize(8, 8).raw().toBuffer().then(() => true, () => false);
-    if (!ok) throw new ImportError(`"${v.name}" could not be read as a picture.`);
-    swaps.set(name, data);
+    swaps.set(name, await readable(v));
   }
-  if (!swaps.size && ![listings, titles, facts, given].some((x) => Object.keys(x).length) && !update.length) throw new ImportError("There is nothing to change.");
+  const extra: Buffer[] = [];
+  for (const v of f.getAll("add_photo")) {
+    if (typeof v === "string") throw new ImportError("add_photo must be a picture.");
+    extra.push(await readable(v));
+  }
+  const rowNow = db().prepare(`SELECT images, colour_photos FROM products WHERE id = ?`).get(productId) as { images: string; colour_photos: string | null };
+  const full = extra.length ? Object.entries(parseColourPhotos(rowNow.colour_photos)).filter(([, l]) => Array.isArray(l) && l.length + extra.length > COLOUR_PHOTO_MAX).map(([c]) => c) : [];
+  if (full.length) throw new ImportError(`No room for more pictures: a colour shows ${COLOUR_PHOTO_MAX} at most (${full.join(", ")}).`);
+  if (!swaps.size && !extra.length && ![listings, titles, facts, given].some((x) => Object.keys(x).length) && !update.length) throw new ImportError("There is nothing to change.");
   const renamed = new Map<string, string>();
   for (const [old, data] of swaps) {
     const name = await saveImage(data);
     if (!name) throw new ImportError(`The new picture for "${old}" could not be saved.`);
     renamed.set(old, name);
+  }
+  const added: string[] = [];
+  for (const data of extra) {
+    const name = await saveImage(data);
+    if (!name) throw new ImportError("A new picture could not be saved.");
+    added.push(name);
   }
 
   // Saving the pictures takes a moment: a change made on the page meanwhile is not written over.
@@ -153,6 +171,13 @@ export async function change(id: number, f: FormData, who: ClaudeCaller) {
       }
       for (const [a, b] of renamed) d.prepare(`UPDATE products SET image = ? WHERE parent_id = ? AND image = ?`).run(b, productId, a);
     }
+    if (added.length) {
+      const r = d.prepare(`SELECT images, colour_photos FROM products WHERE id = ?`).get(productId) as { images: string; colour_photos: string | null };
+      // A colour kept as one file name already shows the general pictures after it, so only the lists need the new ones.
+      const map = Object.fromEntries(Object.entries(parseColourPhotos(r.colour_photos)).map(([c, l]) => [c, Array.isArray(l) ? [...l, ...added] : l]));
+      d.prepare(`UPDATE products SET images = ?, colour_photos = ? WHERE id = ?`).run(
+        JSON.stringify([...(JSON.parse(r.images || "[]") as string[]), ...added]), r.colour_photos ? JSON.stringify(map) : null, productId);
+    }
     d.prepare(`UPDATE products SET updated_at = datetime('now') WHERE id = ?`).run(productId);
   })();
   await ensureTitleVariants(productId).catch(() => {});
@@ -160,7 +185,7 @@ export async function change(id: number, f: FormData, who: ClaudeCaller) {
   const n = to.length ? startPublishTo(productId, to.map((a) => a.id)) : 0;
   addAudit("claude_changed", who.user, `${row.ref} (${getProduct(productId)!.sku})`, "", {
     page: "/api/claude",
-    request: [Object.keys(listings).length ? `Listings: ${Object.keys(listings).join(", ")}` : "", renamed.size ? `${renamed.size} picture(s)` : ""].filter(Boolean).join("; "),
+    request: [Object.keys(listings).length ? `Listings: ${Object.keys(listings).join(", ")}` : "", renamed.size ? `${renamed.size} picture(s)` : "", added.length ? `${added.length} picture(s) added` : ""].filter(Boolean).join("; "),
     result: n ? `Sent again to: ${to.map(shopName).join(", ")}` : "Saved",
   });
   return { updating: to.map(shopName), product: await describe(id) };
