@@ -19,7 +19,7 @@ import { ORDER_PRINT_COOKIE, readOrderView, writeOrderView } from "@/lib/orderPr
 const UNDO_LABEL: Record<string, string> = {
   postage: "Apply postage", service: "Set shipping service", batch: "Create batch", despatched: "Mark as dispatched",
   despatched_other: "Mark as dispatched with tracking", group: "Move to group", tag: "Add tag", untag: "Remove tags",
-  cancel: "Cancel order", delete: "Delete", restore: "Restore", reset: "Reset status",
+  cancel: "Cancel order", delete: "Delete", restore: "Restore", archive: "Archive", unarchive: "Move out of Archived", reset: "Reset status",
 };
 const undoLabel = (op: string, ids: number[]) => `${UNDO_LABEL[op] ?? op} (${ids.length === 1 ? "1 order" : `${ids.length} orders`})`;
 
@@ -172,7 +172,7 @@ export async function refreshOrdersAction(): Promise<{ msg: string; ok: boolean 
   const failed: string[] = [];
   for (const a of accts) {
     try {
-      added += await pullOrders(a.id);
+      added += await pullOrders(a.id, true);
       marked += await pullDispatched(a.id);
       db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(a.id);
     } catch (e) {

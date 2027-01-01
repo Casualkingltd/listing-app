@@ -1099,12 +1099,14 @@ export async function amazonUpdateStock(accountId: number, items: { sku: string;
 
 // ---------- Orders ----------
 
-type AmzOrder = { AmazonOrderId: string; PurchaseDate: string; OrderStatus: string; OrderTotal?: { Amount: string }; FulfillmentChannel?: string; ShipServiceLevel?: string };
+type AmzOrder = { AmazonOrderId: string; PurchaseDate: string; OrderStatus: string; OrderTotal?: { Amount: string }; FulfillmentChannel?: string; ShipServiceLevel?: string; LatestShipDate?: string };
 type AmzItem = { OrderItemId: string; SellerSKU?: string; Title?: string; QuantityOrdered: number; ItemPrice?: { Amount: string } };
 type AmzAddress = { Name?: string; AddressLine1?: string; AddressLine2?: string; AddressLine3?: string; City?: string; County?: string; StateOrRegion?: string; PostalCode?: string; CountryCode?: string; Phone?: string };
 
+/** Orders to send placed since then. Ones already in ListFlow come back without items or address, for their dispatch-by time only. */
 export async function amazonFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
   const out: NormalOrder[] = [];
+  const seen = db().prepare(`SELECT 1 FROM orders o LEFT JOIN accounts a ON a.id = o.account_id WHERE o.order_ref = ? AND (a.channel = 'amazon' OR o.account_id IS NULL) LIMIT 1`);
   let next: string | undefined;
   for (let page = 0; page < 20; page++) {
     const q = next
@@ -1113,6 +1115,10 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
     const r = await call<{ payload: { Orders: AmzOrder[]; NextToken?: string } }>(accountId, `/orders/v0/orders?${q}`);
     for (const o of r.payload.Orders) {
       if (o.FulfillmentChannel === "AFN") continue; // Fulfilled by Amazon: nothing for you to ship
+      if (seen.get(o.AmazonOrderId)) {
+        out.push({ order_ref: o.AmazonOrderId, order_date: o.PurchaseDate, ship_by: o.LatestShipDate, items: [] });
+        continue;
+      }
       const items = await call<{ payload: { OrderItems: AmzItem[] } }>(accountId, `/orders/v0/orders/${o.AmazonOrderId}/orderItems`);
       // The address needs Amazon's approval for buyer data (the "Direct-to-Consumer Shipping" role).
       const addr = await call<{ payload: { ShippingAddress?: AmzAddress } }>(accountId, `/orders/v0/orders/${o.AmazonOrderId}/address`).catch(() => ({ payload: {} as { ShippingAddress?: AmzAddress } }));
@@ -1131,6 +1137,7 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
         phone: a.Phone,
         shipping_service: o.ShipServiceLevel,
         total: o.OrderTotal ? Number(o.OrderTotal.Amount) : null,
+        ship_by: o.LatestShipDate,
         items: items.payload.OrderItems.map((i) => ({
           sku: i.SellerSKU,
           title: i.Title,

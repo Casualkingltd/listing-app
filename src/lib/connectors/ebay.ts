@@ -614,12 +614,17 @@ type EbayOrder = {
       };
     };
   }[];
-  lineItems: { lineItemId: string; legacyItemId?: string; legacyVariationId?: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
+  lineItems: { lineItemFulfillmentInstructions?: { shipByDate?: string }; lineItemId: string; legacyItemId?: string; legacyVariationId?: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
 };
 
-export async function ebayFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
+/**
+ * Orders placed since then. waiting: every order not dispatched yet instead, whatever its date (eBay keeps 90 days). eBay leaves
+ * an order out until it is paid, with the date it was placed, so one paid late is only found this way.
+ */
+export async function ebayFetchOrders(accountId: number, since: Date, waiting = false): Promise<NormalOrder[]> {
   const out: NormalOrder[] = [];
-  let path = `/sell/fulfillment/v1/order?limit=200&filter=${encodeURIComponent(`creationdate:[${since.toISOString()}..]`)}`;
+  const filter = waiting ? "orderfulfillmentstatus:{NOT_STARTED|IN_PROGRESS}" : `creationdate:[${since.toISOString()}..]`;
+  let path = `/sell/fulfillment/v1/order?limit=200&filter=${encodeURIComponent(filter)}`;
   for (let page = 0; page < 20 && path; page++) {
     const r = await call<{ orders?: EbayOrder[]; next?: string }>(accountId, path);
     for (const o of r.orders ?? []) {
@@ -640,6 +645,8 @@ export async function ebayFetchOrders(accountId: number, since: Date): Promise<N
         email: ship?.shipTo?.email ?? o.buyer?.buyerRegistrationAddress?.email,
         shipping_service: ship?.shippingServiceCode,
         total: o.pricingSummary?.total ? Number(o.pricingSummary.total.value) : null,
+        // The soonest of its items.
+        ship_by: o.lineItems.map((li) => li.lineItemFulfillmentInstructions?.shipByDate).filter(Boolean).sort()[0] ?? null,
         items: o.lineItems.map((li) => ({
           sku: li.sku ?? null,
           title: li.title,

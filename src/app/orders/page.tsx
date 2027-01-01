@@ -11,26 +11,17 @@ import { canSeeBuyers } from "@/lib/buyerData";
 import { addOrderGroupAction, deleteOrderGroupAction, importOrdersAction } from "@/app/workflow-actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { SubmitButton } from "@/components/SubmitButton";
-import { db } from "@/lib/db";
 import { ukNow } from "@/lib/settings";
 import { OrdersList } from "./OrdersList";
 
 export const dynamic = "force-dynamic";
-
-const TABS = [
-  ["new", "To ship"],
-  ["labelling", "In shipping file"],
-  ["shipped", "Shipped"],
-  ["cancelled", "Cancelled"],
-  ["all", "All"],
-] as const;
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ status?: string; q?: string; msg?: string; group?: string; view?: string; period?: string; by?: string; sort?: string; page?: string; csv?: string; file?: string }> }) {
   const sp = await searchParams;
   const user = await requireUser();
   // One set of filters for both layouts; the layout (list or table) is only how the rows look.
   const layout = sp.view === "table" ? "table" : "list";
-  const { status, period, by, sort, csv, file, orders: found, raw, groups, current, want } = findOrders(user, sp);
+  const { status, period, by, sort, csv, file, orders: found, raw, groups, current, want, counts: countAll } = findOrders(user, sp);
   const accounts = listAccounts();
   const now = ukNow();
   const serviceOpts = serviceChoices();
@@ -49,11 +40,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     );
   }
   const sum = found.reduce((t, o) => t + (o.value ?? 0), 0);
-  const counts: Record<string, number> = { all: 0 };
-  for (const r of db().prepare(`SELECT status, COUNT(*) n FROM orders GROUP BY status`).all() as { status: string; n: number }[]) {
-    counts[r.status] = r.n;
-    if (r.status !== "deleted") counts.all += r.n;
-  }
+  const counts = countAll();
   const query: Record<string, string> = Object.fromEntries(
     Object.entries({ status, period, by, q: sp.q ?? "", sort, csv, file: file ? String(file) : "", group: current?.key ?? "", view: layout === "table" ? "table" : "" }).filter(([, v]) => v),
   );

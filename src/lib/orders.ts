@@ -303,6 +303,8 @@ export type NormalOrder = {
   email?: string | null;
   shipping_service?: string | null;
   total?: number | null;
+  /** When the shop says it must go out by. */
+  ship_by?: string | null;
   items: { sku?: string | null; title?: string | null; qty: number; price?: number | null; external_line_id?: string | null; item_ref?: string | null; image_url?: string | null }[];
 };
 
@@ -322,18 +324,22 @@ export function insertOrder(o: NormalOrder, accountId: number | null): { added: 
        ORDER BY (o.account_id IS ?) DESC LIMIT 1`,
     )
     .get(o.order_ref, accountId, accountId, accountId, accountId) as { id: number; account_id: number | null } | undefined;
+  // The shop's dispatch-by time: also for orders already in, and when the shop changes it.
+  const due = o.ship_by ? new Date(o.ship_by) : null;
+  const shipBy = due && !isNaN(due.getTime()) ? due.toISOString() : null;
+  if (exists && shipBy) d.prepare(`UPDATE orders SET ship_by = ? WHERE id = ? AND ship_by IS NOT ?`).run(shipBy, exists.id, shipBy);
   if (exists) return { added: false, unknown: [], dupOf: exists.account_id != null && exists.account_id !== accountId ? exists.account_id : undefined };
   if (!o.items.length) return { added: false, unknown: [] };
   const unknown: string[] = [];
   d.transaction(() => {
     const r = d
       .prepare(
-        `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total)
-         VALUES (?, ?, ?, enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), ?, enc(?), enc(?), ?, ?)`,
+        `INSERT INTO orders (account_id, order_ref, order_date, buyer_name, address1, address2, address3, city, county, postcode, country, phone, email, shipping_service, total, ship_by)
+         VALUES (?, ?, ?, enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), enc(?), ?, enc(?), enc(?), ?, ?, ?)`,
       )
       .run(
         accountId, o.order_ref, parseDate(o.order_date), o.buyer_name ?? null, o.address1 ?? null, o.address2 ?? null, o.address3 ?? null,
-        o.city ?? null, o.county ?? null, o.postcode ?? null, o.country || "GB", o.phone ?? null, o.email ?? null, o.shipping_service ?? null, o.total ?? null,
+        o.city ?? null, o.county ?? null, o.postcode ?? null, o.country || "GB", o.phone ?? null, o.email ?? null, o.shipping_service ?? null, o.total ?? null, shipBy,
       );
     const orderId = Number(r.lastInsertRowid);
     const findProduct = d.prepare(`SELECT id FROM products WHERE sku = ? COLLATE NOCASE`);

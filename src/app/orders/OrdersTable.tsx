@@ -47,6 +47,9 @@ export type OrderView = {
   postage?: number | null;
   dispatchBy?: string;
   dispatchLate?: boolean;
+  /** When it must go out by, as a time to sort on. */
+  dispatchDue?: number;
+  archived?: boolean;
   dateFull?: string;
   /** Small status icons shown on the order (label created, printed, late...). */
   signs?: Sign[];
@@ -275,7 +278,7 @@ export function OrdersGrid({
                   <Link href={`/orders/${o.id}`} className="ot-num" title="Manage order">
                     <b>{o.no}</b>
                   </Link>
-                  <OrderMenu ids={[o.id]} status={o.status} couriers={couriers} groups={groups} button="⋯" />
+                  <OrderMenu ids={[o.id]} status={o.archived ? "archived" : o.status} couriers={couriers} groups={groups} button="⋯" />
                 </div>
                 <div className="signs-under"><OrderSigns signs={o.signs} /></div>
               </td>

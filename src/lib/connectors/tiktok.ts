@@ -205,7 +205,8 @@ type TtOrder = {
   delivery_option_name?: string;
 };
 
-export async function tiktokFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
+/** Orders to send placed since then. waiting: TikTok is asked for only those, so a long time back still fits. */
+export async function tiktokFetchOrders(accountId: number, since: Date, waiting = false): Promise<NormalOrder[]> {
   const out: NormalOrder[] = [];
   let pageToken = "";
   for (let page = 0; page < 20; page++) {
@@ -213,6 +214,7 @@ export async function tiktokFetchOrders(accountId: number, since: Date): Promise
     if (pageToken) q.page_token = pageToken;
     const r = await call<{ orders?: TtOrder[]; next_page_token?: string }>(accountId, "POST", "/order/202309/orders/search", q, {
       create_time_ge: Math.floor(since.getTime() / 1000),
+      ...(waiting ? { order_status: "AWAITING_SHIPMENT" } : {}),
     });
     for (const o of r.orders ?? []) {
       if (!["AWAITING_SHIPMENT", "AWAITING_COLLECTION", "PARTIALLY_SHIPPING"].includes(o.status)) continue;
