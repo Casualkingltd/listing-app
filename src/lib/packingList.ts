@@ -3,6 +3,7 @@ import { db } from "./db";
 import { imagePath } from "./images";
 import { OFF_STOCK, TO_BUY_FOR } from "./orders";
 import { PHOTO_SQL } from "./purchasing";
+import { ITEM_KEY } from "./unlisted";
 import { variantLabel } from "./variants";
 
 // The packing list: every order waiting to be packed, under the place its goods come from (one supplier's
@@ -134,16 +135,30 @@ export function packingList(f: PackFilter = {}): PackingList {
        FROM order_items i JOIN orders o ON o.id = i.order_id WHERE ${which.sql} ORDER BY replace(o.order_date, 'T', ' '), o.id, i.id`,
     )
     .all(...which.args) as Item[];
+  // Items not in Products that have a supplier: on their purchase order, or still to order.
+  const unlisted = d
+    .prepare(
+      `SELECT i.id, i.qty, u.supplier_id AS later, l.id AS line, l.po_id, po.supplier_id FROM order_items i LEFT JOIN unlisted_items u ON u.key = ${ITEM_KEY}
+       LEFT JOIN purchase_orders po ON po.status NOT IN ('deleted','cancelled') AND po.id = (SELECT po_id FROM po_lines WHERE id = i.po_line_id) LEFT JOIN po_lines l ON l.id = i.po_line_id AND l.po_id = po.id
+       WHERE i.product_id IS NULL AND (l.id IS NOT NULL OR u.id IS NOT NULL)`,
+    )
+    .all() as { id: number; qty: number; later: number | null; line: number | null; po_id: number; supplier_id: number }[];
+  const shown = new Set(items.map((i) => i.id));
   // Purchase orders that share a product with these orders, so each can be checked line by line.
   const wanted = [...new Set(items.map((i) => i.product_id).filter((x): x is number => !!x))];
+  const ownLines = unlisted.filter((u) => u.line && shown.has(u.id)).map((u) => u.line!);
   const poIds = (d
-    .prepare(`SELECT DISTINCT l.po_id FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE po.status != 'deleted' AND (l.product_id IN (${marks(wanted)}) OR po.id = ?)`)
-    .all(...wanted, f.po ?? -1) as { po_id: number }[]).map((r) => r.po_id);
+    .prepare(`SELECT DISTINCT l.po_id FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE po.status != 'deleted' AND (l.product_id IN (${marks(wanted)}) OR po.id = ? OR l.id IN (${marks(ownLines)}))`)
+    .all(...wanted, f.po ?? -1, ...ownLines) as { po_id: number }[]).map((r) => r.po_id);
   const poRows = d
     .prepare(`SELECT l.*, po.status, po.supplier_id, po.created_at FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.po_id IN (${marks(poIds)}) ORDER BY l.sku`)
     .all(...poIds) as Line[];
   const productIds = [...new Set([...wanted, ...poRows.map((l) => l.product_id).filter((x): x is number => !!x)])];
   const alloc = allocate(productIds);
+  for (const u of unlisted) {
+    if (u.line && poIds.includes(u.po_id)) alloc.set(u.id, [{ source: { kind: "po", poId: u.po_id, supplierId: u.supplier_id }, qty: u.qty, poLineId: u.line }]);
+    else if (!u.line && u.later) alloc.set(u.id, [{ source: { kind: "toorder", supplierId: u.later }, qty: u.qty }]);
+  }
   const prods = new Map(
     (d
       .prepare(
@@ -159,7 +174,7 @@ export function packingList(f: PackFilter = {}): PackingList {
     const p = i.product_id ? prods.get(i.product_id) : undefined;
     orders.get(i.order_id)!.lines.push({
       itemId: i.id, sku: p?.sku ?? i.sku ?? "", title: p?.title || i.title || "", row: p?.stock_location ?? "", variant: p?.variant ? variantLabel(JSON.parse(p.variant)) : "", photo: p?.photo ?? null, qty: i.qty, oos: !!p?.supplier_oos,
-      pieces: p ? (alloc.get(i.id) ?? [{ source: { kind: "stock" }, qty: i.qty }]) : [{ source: { kind: "check" }, qty: i.qty }],
+      pieces: alloc.get(i.id) ?? [{ source: { kind: p ? "stock" : "check" }, qty: i.qty }],
     });
   }
 
@@ -206,7 +221,7 @@ export function packingList(f: PackFilter = {}): PackingList {
   // Where the units of each purchase order line go.
   const orderOf = new Map(items.map((i) => [i.id, i.order_id]));
   const shippedItems = new Set(
-    (d.prepare(`SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE (o.status IN ('shipped','deleted') OR o.packed_at IS NOT NULL) AND i.product_id IN (${marks(productIds)})`).all(...productIds) as { id: number }[]).map((r) => r.id),
+    (d.prepare(`SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE (o.status IN ('shipped','deleted') OR o.packed_at IS NOT NULL) AND (i.product_id IN (${marks(productIds)}) OR (i.product_id IS NULL AND i.po_line_id IS NOT NULL))`).all(...productIds) as { id: number }[]).map((r) => r.id),
   );
   const used = new Map<number, { here: number; mixed: number; waiting: number; sent: number; notShown: number }>();
   for (const [itemId, pieces] of alloc)

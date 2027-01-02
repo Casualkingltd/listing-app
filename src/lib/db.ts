@@ -850,6 +850,14 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE orders ADD COLUMN goods_in TEXT;`,
   // 1: added, or its quantity changed, by hand. Dispatching orders never lowers it (goodsNotNeeded in src/lib/purchasing.ts).
   `ALTER TABLE po_lines ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;`,
+  // Items sold that are not in Products: their supplier, and the purchase order line each order line was bought on (src/lib/unlisted.ts).
+  `CREATE TABLE unlisted_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     key TEXT NOT NULL UNIQUE,
+     supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE
+   );
+   ALTER TABLE order_items ADD COLUMN po_line_id INTEGER;
+   CREATE INDEX order_items_po_line ON order_items(po_line_id);`,
 ];
 
 function migrate(db: Database.Database) {

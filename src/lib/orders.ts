@@ -1,7 +1,7 @@
 import { idFromOrderNo } from "@/lib/orderNo";
 import { parse } from "csv-parse/sync";
 import { db } from "./db";
-import { goodsNeededAgain, goodsNotNeeded } from "./purchasing";
+import { goodsNeededAgain, goodsNotNeeded, unlistedNotNeeded } from "./purchasing";
 import { afterStockMove } from "./stockControl";
 import { dateAfterCut, NO_CUT, type Cut } from "./cutoff";
 
@@ -183,6 +183,12 @@ export function linkUnmatchedItems(productId: number, sku: string) {
        WHERE oi.product_id IS NULL AND oi.sku = ? COLLATE NOCASE AND ${OFF_STOCK}`,
     )
     .all(sku) as { id: number; qty: number; order_ref: string }[];
+  // Already on a purchase order as an item not in Products: that line is now this product's, and what came in on it is stock.
+  const lines = d.prepare(`SELECT DISTINCT l.id, l.received_qty, po.po_number FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.product_id IS NULL AND l.id IN (SELECT po_line_id FROM order_items WHERE product_id IS NULL AND sku = ? COLLATE NOCASE)`).all(sku) as { id: number; received_qty: number; po_number: string }[];
+  for (const l of lines) {
+    d.prepare(`UPDATE po_lines SET product_id = ? WHERE id = ?`).run(productId, l.id);
+    if (l.received_qty) moveStock(productId, l.received_qty, "goods in", l.po_number);
+  }
   for (const r of rows) {
     d.prepare(`UPDATE order_items SET product_id = ? WHERE id = ?`).run(productId, r.id);
     moveStock(productId, -r.qty, "sale", r.order_ref);
@@ -198,6 +204,7 @@ export function cancelOrder(orderId: number, userId?: number) {
     const items = d.prepare(`SELECT product_id, qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL`).all(orderId) as { product_id: number; qty: number }[];
     for (const i of items) moveStock(i.product_id, i.qty, "cancelled order", o.order_ref, userId);
     d.prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ?`).run(orderId);
+    unlistedNotNeeded(orderId); // no stock to give back for these
   })();
 }
 

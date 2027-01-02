@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createManualPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { cancelPO, createManualPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, setItemSupplier, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -216,6 +216,25 @@ export async function editPOAction(f: FormData) {
   const item = String(f.get("add_item") ?? "").trim();
   const problem = editPO(id, qty, item ? { item, code: String(f.get("add_code") ?? ""), qty: parseInt(String(f.get("add_qty")), 10) || 1 } : null);
   redirect(`/purchasing/${id}` + q(problem ? { edit: "1", msg: problem } : { msg: "Changes saved." }));
+}
+
+/** Suppliers chosen for waiting items that had none. They go on those suppliers' To order lists. */
+export async function setItemSuppliersAction(f: FormData) {
+  await requireUser();
+  const sups = f.getAll("sup").map(Number);
+  let n = 0;
+  f.getAll("what").forEach((w, i) => {
+    if (sups[i]) setItemSupplier(String(w), sups[i]), n++;
+  });
+  revalidatePath("/", "layout");
+  redirect("/purchasing" + q({ cut: String(f.get("cut") ?? ""), msg: n ? "Saved. They are on their suppliers' lists below, and ListFlow remembers it for later orders." : "Choose a supplier next to an item first." }));
+}
+
+/** The wrong supplier was chosen for an item not in Products: it can be chosen again. */
+export async function clearItemSupplierAction(key: string) {
+  await requireUser();
+  setItemSupplier(`u:${key}`, null);
+  revalidatePath("/", "layout");
 }
 
 /** New purchase order, typed by hand, for a supplier in the list or a new one. Returns what is wrong; else opens the order. */

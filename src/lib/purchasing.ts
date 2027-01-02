@@ -4,11 +4,13 @@ import { getSettings, ukNow } from "./settings";
 import { moveStock, TO_BUY_FOR } from "./orders";
 import { afterCutSql, cutArgs, cutText, NO_CUT, type Cut } from "./cutoff";
 import { toCsv } from "./csv";
+import { fitLine, linkToLine, setUnlistedSupplier, unlistedItems } from "./unlisted";
 import sharp from "sharp";
 import fs from "node:fs";
 import { imagePath } from "./images";
 
 export type ShortfallLine = {
+  /** below 0: not in Products, the id in unlisted_items with a minus */
   product_id: number;
   sku: string;
   supplier_sku: string | null;
@@ -63,10 +65,25 @@ function needs(cut: Cut, where = "1", args: Record<string, unknown> = {}) {
   });
 }
 
+/** Which supplier a sold item comes from, chosen under To order. A size or colour gets it through its main product, with all the others. */
+export function setItemSupplier(what: string, supplierId: number | null) {
+  const d = db();
+  if (supplierId && !d.prepare(`SELECT 1 FROM suppliers WHERE id = ?`).get(supplierId)) return;
+  if (what.startsWith("u:")) return setUnlistedSupplier(what.slice(2), supplierId);
+  const id = Number(what.slice(2));
+  if (what.startsWith("p:") && supplierId)
+    d.prepare(`UPDATE products SET supplier_id = ? WHERE id = (SELECT COALESCE(parent_id, id) FROM products WHERE id = ?) AND supplier_id IS NULL`).run(supplierId, id);
+}
+
 /** What to order from a supplier. SKUs whose supplier is out of stock are left off. */
 export function shortfall(supplierId: number, cut: Cut = NO_CUT): ShortfallLine[] {
-  return needs(cut, `${SUPPLIER_SQL} = @sid AND p.supplier_oos = 0`, { sid: supplierId })
-    .filter((r) => r.need > 0 && !r.main)
+  const unlisted = unlistedItems(cut)
+    .filter((u) => u.supplier_id === supplierId && u.need > 0)
+    .map((u): ShortfallLine => ({
+      product_id: -u.id!, sku: u.sku, supplier_sku: null, title: u.title || null, stock_location: null, stock_qty: 0, on_order: u.waiting - u.need,
+      level: 0, awaiting: u.waiting, need: u.need, sent: 0, cost_price: null,
+    }));
+  return [...needs(cut, `${SUPPLIER_SQL} = @sid AND p.supplier_oos = 0`, { sid: supplierId }).filter((r) => r.need > 0 && !r.main), ...unlisted]
     .sort((a, b) => a.sku.localeCompare(b.sku));
 }
 
@@ -78,20 +95,27 @@ export function awaitingCheck(cut: Cut = NO_CUT) {
     .prepare(`SELECT COUNT(DISTINCT o.id) AS orders, COALESCE(SUM(i.qty), 0) AS units FROM orders o LEFT JOIN order_items i ON i.order_id = o.id WHERE ${upTo}`)
     .get(cutArgs(cut)) as { orders: number; units: number };
   const all = needs(cut);
-  const look: { sku: string; title: string; qty: number; why: string }[] = [];
+  // choose: the seller can say which supplier it comes from ("p:<product id>" or "u:<unlisted key>", for setItemSupplier)
+  const look: { sku: string; title: string; qty: number; why: string; choose?: string; group?: string | null }[] = [];
+  const have: { sku: string; title: string; qty: number; where: string }[] = [];
   let toOrder = 0;
   for (const r of all) {
+    const ready = r.awaiting - r.need;
+    const onPo = Math.min(ready, r.on_order);
+    if (onPo > 0) have.push({ sku: r.sku, title: r.title ?? "", qty: onPo, where: "On a purchase order" });
+    if (ready > onPo) have.push({ sku: r.sku, title: r.title ?? "", qty: ready - onPo, where: "In stock" });
     if (!r.need) continue;
     const why = r.oos ? "Supplier out of stock" : r.main ? "Sold without a size or colour" : !r.supplier_id ? "No supplier set" : "";
-    if (why) look.push({ sku: r.sku, title: r.title ?? "", qty: r.need, why });
+    if (why) look.push({ sku: r.sku, title: r.title ?? "", qty: r.need, why, choose: !r.oos && !r.main ? `p:${r.product_id}` : undefined });
     else toOrder += r.need;
   }
-  const unknown = d
-    .prepare(`SELECT COALESCE(i.sku, '') AS sku, COALESCE(i.title, '') AS title, SUM(i.qty) AS qty FROM orders o JOIN order_items i ON i.order_id = o.id WHERE i.product_id IS NULL AND ${upTo} GROUP BY i.sku, i.title`)
-    .all(cutArgs(cut)) as { sku: string; title: string; qty: number }[];
-  look.push(...unknown.map((u) => ({ ...u, why: "SKU not in your Products" })));
+  for (const u of unlistedItems(cut)) {
+    if (u.waiting > u.need) have.push({ sku: u.sku, title: u.title, qty: u.waiting - u.need, where: "On a purchase order" });
+    if (u.need && u.supplier_id) toOrder += u.need;
+    else if (u.need) look.push({ sku: u.sku, title: u.title, qty: u.need, why: "Not in your Products", choose: u.key ? `u:${u.key}` : undefined, group: u.group_key });
+  }
   return {
-    orders, units, toOrder, look,
+    orders, units, toOrder, look, have,
     covered: units - toOrder - look.reduce((a, x) => a + x.qty, 0),
     sent: all.filter((r) => r.sent > 0 && !r.main).map((r) => ({ sku: r.sku, title: r.title ?? "", qty: r.sent })),
   };
@@ -133,6 +157,12 @@ export function createPurchaseOrder(supplierId: number, cut: Cut = NO_CUT, done?
       `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const l of lines) {
+      if (l.product_id < 0) {
+        const line = Number(ins.run(id, null, l.sku, null, l.title, null, l.need, null).lastInsertRowid);
+        const key = (d.prepare(`SELECT key FROM unlisted_items WHERE id = ?`).get(-l.product_id) as { key: string }).key;
+        linkToLine(line, key, l.need, cut);
+        continue;
+      }
       ins.run(id, l.product_id, l.sku, l.supplier_sku, l.title, l.stock_location, l.need, l.cost_price);
       // Dispatched without a purchase order, so those goods were here: counted in now, or this order's own goods would seem to go to them.
       if (l.sent) moveStock(l.product_id, l.sent, "dispatched, not on a purchase order", poNumber);
@@ -475,9 +505,12 @@ function addLine(poId: number, supplierId: number, x: NewLine): string | null {
     : d.prepare(`SELECT 1 FROM po_lines WHERE po_id = ? AND product_id IS NULL AND title = ? COLLATE NOCASE AND COALESCE(supplier_sku, '') = ?`).get(poId, text, code ?? "");
   if (twice) return `${text} is already on this order. Change its quantity instead.`;
   const own = p?.sup === supplierId; // another supplier's code and cost mean nothing here
-  d.prepare(`INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost, by_hand) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(
-    poId, p?.id ?? null, p?.sku ?? "", code ?? (own ? p!.supplier_sku : null), p ? p.title : text, p?.stock_location ?? null, qty, own ? p!.cost_price : null,
+  // An item waiting orders need that is not in Products, typed by its SKU or title: this line is for those orders.
+  const u = p ? undefined : unlistedItems().find((x) => x.key === text.toLowerCase());
+  const line = d.prepare(`INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost, by_hand) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(
+    poId, p?.id ?? null, p?.sku ?? u?.sku ?? "", code ?? (own ? p!.supplier_sku : null), p ? p.title : u?.title || text, p?.stock_location ?? null, qty, own ? p!.cost_price : null,
   );
+  if (u) linkToLine(Number(line.lastInsertRowid), u.key, qty);
   return null;
 }
 
@@ -540,6 +573,7 @@ export function editPO(id: number, qty: Record<number, number>, add?: NewLine | 
     for (const { l, q } of wanted) {
       if (q === 0) d.prepare(`DELETE FROM po_lines WHERE id = ?`).run(l.id);
       else if (q !== l.qty) d.prepare(`UPDATE po_lines SET qty = ?, by_hand = MAX(by_hand, ?) WHERE id = ?`).run(q, auto ? 0 : 1, l.id);
+      if (!l.product_id && q < l.qty) fitLine(l.id, q);
     }
     d.prepare(`UPDATE purchase_orders SET edited_at = datetime('now')${plain ? ", message = NULL" : ""} WHERE id = ?`).run(id);
     const left = (d.prepare(`SELECT COALESCE(SUM(qty - received_qty), 0) n FROM po_lines WHERE po_id = ?`).get(id) as { n: number }).n;
@@ -576,6 +610,7 @@ export function goodsNotNeeded(orderIds: number[]): string[] {
       const o = order.get(orderId) as { created_at: string; order_ref: string } | undefined;
       if (!o) continue;
       const counted: Record<number, number> = {};
+      for (const n of unlistedNotNeeded(orderId)) changed.add(n);
       for (const g of items.all(orderId) as { id: number; qty: number }[]) {
         const lines = poLines.all(g.id) as { id: number; po_id: number; qty: number; open: number; created_at: string; unsent: number; by_hand: number }[];
         const { short, waiting } = level.get(g.id) as { short: number; waiting: number };
@@ -602,6 +637,26 @@ export function goodsNotNeeded(orderIds: number[]): string[] {
     }
   })();
   return [...changed];
+}
+
+/** The order's items that are not in Products come off the purchase order they were put on, unless the supplier has it or the
+ *  seller typed the number. They are free to be ordered again if the order is put back. Returns the purchase orders changed. */
+export function unlistedNotNeeded(orderId: number): string[] {
+  const d = db();
+  const rows = d
+    .prepare(
+      `SELECT i.id, i.qty, l.id AS line, l.po_id FROM order_items i JOIN po_lines l ON l.id = i.po_line_id JOIN purchase_orders po ON po.id = l.po_id
+       WHERE i.order_id = ? AND i.product_id IS NULL AND po.status = 'open' AND l.by_hand = 0 AND l.received_qty = 0 AND ${UNSENT}`,
+    )
+    .all(orderId) as { id: number; qty: number; line: number; po_id: number }[];
+  return rows.map((x) => {
+    const po = getPO(x.po_id)!;
+    const qty = po.lines.find((l) => l.id === x.line)?.qty ?? 0;
+    d.prepare(`UPDATE order_items SET po_line_id = NULL WHERE id = ?`).run(x.id);
+    if (x.qty >= qty && po.lines.length === 1) deletePO(po.id);
+    else editPO(po.id, { [x.line]: qty - x.qty }, null, true);
+    return po.po_number;
+  });
 }
 
 /** An order put back to awaiting dispatch needs its goods again: undoes goodsNotNeeded, so they show under To order. */
