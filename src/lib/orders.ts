@@ -1,6 +1,7 @@
 import { idFromOrderNo } from "@/lib/orderNo";
 import { parse } from "csv-parse/sync";
 import { db } from "./db";
+import { goodsNeededAgain, goodsNotNeeded } from "./purchasing";
 import { afterStockMove } from "./stockControl";
 import { dateAfterCut, NO_CUT, type Cut } from "./cutoff";
 
@@ -204,16 +205,21 @@ export function cancelOrder(orderId: number, userId?: number) {
  *  Orders deleted before deleted_from was kept had given theirs back, unless already dispatched. */
 export const OFF_STOCK = `(o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND COALESCE(o.deleted_from != 'cancelled', o.shipped_at IS NOT NULL)))`;
 
+/** SQL: this order (o) still needs its goods, so it is bought for. Click & Drop marks an order as dispatched when its label
+ *  is printed, often before the goods are here, so those count for a week more unless they are marked as packed. */
+export const TO_BUY_FOR = `(o.status IN ('new','labelling') OR (o.status = 'shipped' AND o.clickdrop_id IS NOT NULL AND o.packed_at IS NULL AND o.channel_shipped_at IS NULL AND datetime(o.shipped_at) >= datetime('now', '-7 days')))`;
+
 /** Removes an order from every list, in ListFlow only: stock stays as it is, so nothing goes to the shops.
- *  The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back, and it can be restored. */
+ *  Goods are no longer bought for it. The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back, and it can be restored. */
 export function deleteOrder(orderId: number) {
   db().prepare(`UPDATE orders SET deleted_from = status, status = 'deleted', shipping_batch_id = NULL WHERE id = ? AND status != 'deleted'`).run(orderId);
+  goodsNotNeeded([orderId]);
 }
 
 /** Brings a deleted order back as it was. Without a label, one that was in a shipping file waits for postage again.
  *  An order whose stock was given back when it was deleted comes back as cancelled; Reset status takes it off stock again. */
 export function restoreOrder(orderId: number): boolean {
-  return db()
+  const ok = db()
     .prepare(
       `UPDATE orders SET status = CASE
            WHEN deleted_from = 'labelling' AND label_file IS NULL AND clickdrop_id IS NULL THEN 'new'
@@ -222,6 +228,8 @@ export function restoreOrder(orderId: number): boolean {
        WHERE id = ? AND status = 'deleted'`,
     )
     .run(orderId).changes > 0;
+  if (ok) goodsNeededAgain(orderId);
+  return ok;
 }
 
 // ---------- Tracking ----------
@@ -259,6 +267,7 @@ export function importTracking(text: string, fileId?: number): TrackingResult {
      tracking_sent = CASE WHEN ${same} THEN tracking_sent ELSE 0 END, channel_shipped_at = CASE WHEN ${same} THEN channel_shipped_at END
      WHERE order_ref = ? AND status NOT IN ('cancelled','deleted')${fileId == null ? "" : ` AND id IN (SELECT order_id FROM order_file_items WHERE file_id = ${Number(fileId)})`}`,
   );
+  const open = d.prepare(`SELECT id FROM orders WHERE status IN ('new','labelling')`).all() as { id: number }[];
   d.transaction(() => {
     for (const r of rows) {
       const ref = (r[col.order_ref!] ?? "").trim();
@@ -282,6 +291,8 @@ export function importTracking(text: string, fileId?: number): TrackingResult {
       if (n) res.updated += n;
       else res.notFound.push(ref);
     }
+    const sent = d.prepare(`SELECT 1 FROM orders WHERE id = ? AND status = 'shipped'`);
+    goodsNotNeeded(open.filter((o) => sent.get(o.id)).map((o) => o.id));
   })();
   return res;
 }

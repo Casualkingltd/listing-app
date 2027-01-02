@@ -33,7 +33,7 @@ export function SupplierForm({ s }: { s?: Supplier }) {
             <option value="both">Email and WhatsApp</option>
             <option value="webstore">I order and pay on their website</option>
           </select>
-          <span className="hint">With Auto on, email goes by itself. WhatsApp and website orders wait in the Ready to send list for you to press send.</span>
+          <span className="hint">With Auto on, email goes by itself. WhatsApp and website orders wait under To send on Purchase orders for you to press send.</span>
         </label>
         <label>
           Their website (for ordering)
@@ -67,7 +67,7 @@ export function SupplierForm({ s }: { s?: Supplier }) {
         </label>
         <label>
           Auto or manual, and daily cut-off time
-          <span className="hint" style={{ marginTop: 6 }}>Set for all suppliers in one place on <a href="/purchasing#cutoffs">Purchase orders → Cut-off times</a>.</span>
+          <span className="hint" style={{ marginTop: 6 }}>Set for all suppliers in one place on <a href="/purchasing?tab=auto">Purchase orders → Auto sending</a>.</span>
         </label>
         <label>
           Default message

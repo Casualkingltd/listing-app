@@ -23,7 +23,7 @@ export default async function MiscPage({ searchParams }: { searchParams: Promise
         <input type="hidden" name="back" value="/settings/misc" />
         <div className="card stack">
           <h2 style={{ marginTop: 0 }}>Daily workflow</h2>
-          <p className="hint">UK time now: {now.time}. Each supplier&apos;s order cut-off, and its Auto or Manual button, are on <a href="/purchasing#cutoffs">Purchase orders</a>.</p>
+          <p className="hint">UK time now: {now.time}. Each supplier&apos;s order cut-off, and its Auto or Manual button, are on <a href="/purchasing?tab=auto">Purchase orders → Auto sending</a>.</p>
           {!emailConfigured() && <p className="warn">Email is not set up yet, so purchase orders will be created but not sent. Add the SMTP settings in your hosting variables.</p>}
           {check("shipping_auto", "Create the shipping file automatically at the dispatch cut-off")}
           <div className="grid2">

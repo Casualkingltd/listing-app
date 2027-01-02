@@ -24,9 +24,9 @@ export function CutoffPicker({ cut, back }: { cut: Cut; back: string }) {
         </form>
       </div>
       <p className="hint" style={{ margin: "8px 0 0" }}>
-        {cut.mode === "now" ? <><strong>Till now, {ukText(cut.at)}.</strong> Every order that was in ListFlow at that moment. Orders that come in later wait for the next time. Press Till now again to include them.</>
+        {cut.mode === "now" ? <><strong>Till now, {ukText(cut.at)}.</strong> Every order awaiting dispatch at that moment, whatever day it was placed. Orders that come in later wait for the next time. Press Till now again to include them.</>
           : cut.mode === "time" ? <><strong>Up to {ukText(cut.at)} (UK time).</strong> Only orders placed by then.</>
-          : <><strong>No cut-off time.</strong> Every order, with no time limit. Till now first gets the newest orders from your shops, then stops there.</>}
+          : <><strong>No cut-off time.</strong> Every order awaiting dispatch, whatever day it was placed. Till now first gets the newest orders from your shops, then stops there.</>}
       </p>
     </div>
   );

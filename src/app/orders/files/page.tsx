@@ -48,7 +48,7 @@ export default async function OrderFilesPage({ searchParams }: { searchParams: P
       <div className="spread">
         <h1>Orders files (CSV)</h1>
         <div className="row">
-          <Link className="button secondary" href={`/purchasing${cutQ && `?${cutQ}`}#toorder`}>Purchase orders with this cut-off</Link>
+          <Link className="button secondary" href={`/purchasing${cutQ && `?${cutQ}`}`}>Purchase orders with this cut-off</Link>
           <Link className="button secondary" href="/orders">Orders</Link>
         </div>
       </div>

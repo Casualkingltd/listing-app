@@ -1,198 +1,155 @@
 import Link from "next/link";
-import { allShortfalls, getPO, listPOs, sendsByEmail } from "@/lib/purchasing";
+import { allShortfalls, awaitingCheck, getPO, listPOs, poQueues } from "@/lib/purchasing";
 import { cutText, readCut, ukText } from "@/lib/cutoff";
-import { CutoffPicker } from "@/components/CutoffPicker";
-import { listSuppliers } from "@/lib/products";
-import { initials } from "@/lib/skus";
-import { emailConfigured } from "@/lib/email";
-import { createAllPOsAction, createPOAction, deletePOAction, doneOrderingAction, restorePOAction, saveCutoffsAction } from "@/app/workflow-actions";
+import { ukNow } from "@/lib/settings";
+import { setCutAction } from "@/app/order-file-actions";
+import { createAllPOsAction, createPOAction, doneOrderingAction, restorePOAction } from "@/app/workflow-actions";
+import { MoreMenu } from "@/components/MoreMenu";
 import { SubmitButton } from "@/components/SubmitButton";
-import { Queues } from "./Queues";
-import { AutoSend } from "./AutoSend";
-import type { Supplier } from "@/lib/db";
+import { AutoTab } from "./AutoTab";
+import { Finished, Ordered, ToSend } from "./Lists";
 
 export const dynamic = "force-dynamic";
 
-/** What will happen by itself for this supplier, and what is still missing for it. */
-function sendNote(x: Supplier): { text: string; missing?: boolean } {
-  if (!x.auto_send) return { text: "Nothing goes until you press send." };
-  const instant = x.order_mode === "instant";
-  if (!instant && !x.cutoff_time) return { text: "Set a daily cut-off. Until then nothing goes by itself.", missing: true };
-  const when = instant ? "when customer orders come in" : `at ${x.cutoff_time} every day`;
-  if (!sendsByEmail(x.send_via))
-    return { text: `Order made ready ${when}. ${x.send_via === "webstore" ? "You pay on their website." : "You press send in WhatsApp."}` };
-  if (!x.email?.trim()) return { text: `No email address, so orders are made ${when} but wait in Ready to send.`, missing: true };
-  return { text: `Emailed ${when}.` };
-}
+const TABS = ["order", "send", "ordered", "finished", "auto"] as const;
+type Tab = (typeof TABS)[number];
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const sum = (lines: { need: number }[]) => lines.reduce((n, l) => n + l.need, 0);
+const seen = (lines: { product_id: number; need: number }[]) => lines.map((l) => `${l.product_id}:${l.need}`).join(",");
 
-/** With no cut-off, an order took everything up to when it was made. */
-function upToOf(text: string, created: string) {
-  const c = readCut(text);
-  return ukText(c.mode === "none" ? created : c.at);
-}
-
-export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; cut?: string; deleted?: string }> }) {
+export default async function PurchasingPage({ searchParams }: { searchParams: Promise<{ msg?: string; cut?: string; deleted?: string; tab?: string }> }) {
   const sp = await searchParams;
-  const { msg, deleted } = sp;
-  const gone = deleted ? getPO(Number(deleted)) : null;
+  const tab: Tab = TABS.find((t) => t === sp.tab) ?? "order";
+  const gone = sp.deleted ? getPO(Number(sp.deleted)) : null;
   const cut = readCut(sp.cut);
-  const upTo = cut.mode !== "none";
-  const cutQ = upTo ? `cut=${encodeURIComponent(cutText(cut))}` : "";
-  const groups = allShortfalls(cut);
-  const suppliers = listSuppliers();
-  const code = (x: { short_code: string | null; name: string }) => (x.short_code?.trim() || initials(x.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-  const upToText = cut.mode === "none" ? "" : ukText(cut.at);
-  const needed = groups.filter((g) => g.lines.length);
-  const seen = (lines: { product_id: number; need: number }[]) => lines.map((l) => `${l.product_id}:${l.need}`).join(",");
-  const doneText = upTo ? `Done up to ${upToText}` : "Done till now";
-  const pos = listPOs();
+  const cutQ = cut.mode !== "none" ? `cut=${encodeURIComponent(cutText(cut))}` : "";
+  const cutField = cut.mode !== "none" && <input type="hidden" name="cut" value={cutText(cut)} />;
+  const needed = allShortfalls(cut).filter((g) => g.lines.length);
+  const check = awaitingCheck(cut);
+  const shown = ukNow(cut.mode === "none" ? new Date() : new Date(cut.at));
+  const q = poQueues();
+  const send = [...q.toSend, ...q.toPay, ...q.paidToNotify];
+  const ordered = [...q.toCollect, ...q.toArrive];
+  const tabs: [Tab, string, number | null][] = [
+    ["order", "To order", needed.length],
+    ["send", "To send", send.length],
+    ["ordered", "Ordered", ordered.length],
+    ["finished", "Finished", null],
+    ["auto", "Auto sending", null],
+  ];
   return (
     <>
       <div className="spread">
         <h1>Purchase orders</h1>
-        <div className="row">
-          <Link className="button secondary" href={`/print?type=shortfall&group=supplier${cutQ && `&${cutQ}`}`}>Print what to order</Link>
-          <Link className="button secondary" href="/print?type=packlist">Packing list</Link>
-        </div>
+        <MoreMenu label="Print">
+          <Link className="linkish" href={`/print?type=shortfall&group=supplier${cutQ && `&${cutQ}`}`}>What to order</Link>
+          <Link className="linkish" href="/print?type=packlist">Packing list</Link>
+          <Link className="linkish" href="/print?type=collection&group=supplier">Collection run</Link>
+          <Link className="linkish" href={`/orders/files${cutQ && `?${cutQ}`}#new`}>Customer orders (CSV file)</Link>
+        </MoreMenu>
       </div>
-      {msg && <p className="warn" id="notice">{msg}</p>}
-      <p className="muted">
-        Choose Auto or Manual for each supplier below. <strong>Auto</strong>: the purchase order for what you have sold beyond your stock is made and emailed by itself.
-        {" "}<strong>Manual</strong>: nothing is made or sent until you press a button under To order now.
-        {!emailConfigured() && " Email is not set up yet, so orders are created but not emailed."}
-      </p>
-
-      <h2 id="cutoffs">Auto or manual sending, and cut-off times</h2>
-      <p className="hint">Auto and Manual are saved as soon as you press them. Times are UK time. If you press Auto after today&apos;s cut-off, the first order goes tomorrow. &quot;No cut-off time&quot; suppliers on Auto are sent everything on their To order list each time new customer orders come in.</p>
-      {suppliers.length === 0 ? <p className="muted">No suppliers yet. <a href="/suppliers?add=1">Add a supplier</a>.</p> : (
-        <form action={saveCutoffsAction} className="card">
-          <table className="po-cut">
-            <thead><tr><th>Code</th><th>Supplier</th><th>Sending</th><th>When to send</th><th>Daily cut-off</th><th>Sends by</th></tr></thead>
-            <tbody>
-              {suppliers.map((x) => (
-                <tr key={x.id}>
-                  <td><span className="sup-code">{code(x)}</span><input type="hidden" name="sid" value={x.id} /></td>
-                  <td><a href={`/suppliers/${x.id}`}>{x.name}</a></td>
-                  <td className="po-send">
-                    <AutoSend id={x.id} name={x.name} on={!!x.auto_send} />
-                    <div className={sendNote(x).missing ? "error" : "hint"}>{sendNote(x).text}</div>
-                  </td>
-                  <td>
-                    <select name={`mode_${x.id}`} defaultValue={x.order_mode}>
-                      <option value="cutoff">Once a day at the cut-off</option>
-                      <option value="instant">No cut-off time (straight away)</option>
-                    </select>
-                  </td>
-                  <td><input type="time" name={`cut_${x.id}`} defaultValue={x.cutoff_time ?? ""} /></td>
-                  <td className="muted">{({ whatsapp: "WhatsApp", both: "Email + WhatsApp", webstore: "Their website" } as Record<string, string>)[x.send_via] ?? "Email"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div style={{ marginTop: 10 }}><SubmitButton pending="Saving...">Save cut-off times</SubmitButton></div>
+      {sp.msg && <p className="warn" id="notice">{sp.msg}</p>}
+      {gone?.status === "deleted" && (
+        <form action={restorePOAction} className="warn row" style={{ marginBottom: 14 }}>
+          <input type="hidden" name="id" value={gone.id} />
+          <span>{gone.po_number} deleted. Anything not received is back under To order.</span>
+          <button className="secondary">Undo</button>
         </form>
       )}
 
-      <h2>Ready to send</h2>
-      <Queues />
+      <nav className="tabs" aria-label="Purchase orders">
+        {tabs.map(([key, label, n]) => (
+          <Link key={key} href={key === "order" ? "/purchasing" : `/purchasing?tab=${key}`} className={`tab-link${tab === key ? " active" : ""}`} aria-current={tab === key ? "page" : undefined}>
+            {label}{n ? <span className="ot-count">{n}</span> : null}
+          </Link>
+        ))}
+      </nav>
 
-      <h2 id="toorder">To order now</h2>
-      <CutoffPicker cut={cut} back="/purchasing#toorder" />
-      <p className="hint">Purchase orders you create here use this cut-off. <Link href={`/orders/files${cutQ && `?${cutQ}`}#new`}>Download the same customer orders as a CSV file</Link></p>
-      {needed.length === 0 ? (
-        <p className="muted">Nothing to order{upTo ? ` for orders up to ${upToText}` : ""}. Every sold item is covered by stock or an open purchase order.</p>
-      ) : (
+      {tab === "order" && (
         <>
-          <p className="hint">Already ordered these yourself, by phone or in the shop? Press <strong>{doneText}</strong>. Nothing is sent to the supplier, the list is cleared, and orders that come in afterwards start a new list. To stop at an earlier time, choose it above first.</p>
-          {needed.map(({ supplier, lines }) => (
-            <div className="card" key={supplier.id}>
-              <div className="spread">
-                <h3 style={{ margin: 0 }}>
-                  {supplier.name} <span className="muted">{supplier.auto_send ? "Auto" : "Manual"}, {supplier.order_mode === "instant" ? "no cut-off, straight away" : `cut-off ${supplier.cutoff_time || "not set"}`}</span>
-                </h3>
-                <div className="row">
-                <form action={doneOrderingAction}>
-                  <input type="hidden" name="supplier_id" value={supplier.id} />
-                  <input type="hidden" name="seen" value={seen(lines)} />
-                  {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
-                  <SubmitButton className="secondary" pending="Saving...">{doneText}</SubmitButton>
-                </form>
-                <form action={createPOAction} className="row">
-                  <input type="hidden" name="supplier_id" value={supplier.id} />
-                  {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
-                  <button className="secondary" name="send" value="0">Create PO</button>
-                  <SubmitButton pending="Sending...">{supplier.send_via === "whatsapp" || supplier.send_via === "webstore" ? "Create and get ready" : "Create and send"}</SubmitButton>
-                  <input type="hidden" name="send" value="1" />
-                </form>
-                </div>
-              </div>
+          <div className="spread" style={{ marginBottom: 8 }}>
+            <div>
+              <strong>{plural(check.orders, "order")} awaiting dispatch</strong>{cut.mode !== "none" && ` up to ${ukText(cut.at)}`}: {plural(check.toOrder, "unit")} to order, {check.covered} already in stock or on a purchase order.
+            </div>
+            {needed.length > 1 && (
+              <form action={createAllPOsAction} className="row">
+                {cutField}
+                <input type="hidden" name="seen" value={seen(needed.flatMap((g) => g.lines))} />
+                <SubmitButton pending="Making...">{`Create all ${needed.length} purchase orders`}</SubmitButton>
+                <MoreMenu><button className="linkish" formAction={doneOrderingAction}>All already ordered</button></MoreMenu>
+              </form>
+            )}
+          </div>
+          <div className="row" style={{ marginBottom: 14 }}>
+            <form action={setCutAction}>
+              <input type="hidden" name="back" value="/purchasing" />
+              <input type="hidden" name="mode" value="now" />
+              <SubmitButton className="secondary" pending="Getting the newest orders...">Get newest orders</SubmitButton>
+            </form>
+            {cut.mode === "time" && <Link className="button secondary" href="/purchasing">Show all orders</Link>}
+            <details className="more-details" open={cut.mode === "time"}>
+              <summary className="hint">Only orders up to a date and time</summary>
+              <form action={setCutAction} className="row cut-time" key={cut.mode === "none" ? "" : cut.at}>
+                <input type="hidden" name="back" value="/purchasing" />
+                <input type="hidden" name="mode" value="time" />
+                <input type="date" name="d" defaultValue={shown.date} aria-label="Date" required />
+                <input type="time" name="t" defaultValue={shown.time} aria-label="Time (UK)" required />
+                <SubmitButton className="secondary">Use this time</SubmitButton>
+              </form>
+            </details>
+          </div>
+          {check.look.length > 0 && (
+            <details className="warn" open={check.look.length <= 5} style={{ marginBottom: 16 }}>
+              <summary><strong>{plural(check.look.reduce((n, x) => n + x.qty, 0), "unit")} to check:</strong> sold, but not on any list below</summary>
               <table style={{ marginTop: 8 }}>
-                <thead><tr><th>SKU</th><th>Supplier code</th><th>Title</th><th>Row</th><th>In hand</th><th>Sold</th><th>On order</th><th>To order</th></tr></thead>
+                <thead><tr><th>Item</th><th className="num">Units</th><th>Why</th></tr></thead>
+                <tbody>{check.look.map((x, i) => <tr key={i}><td>{x.title || x.sku || "-"}<div className="hint">{x.sku}</div></td><td className="num">{x.qty}</td><td>{x.why}</td></tr>)}</tbody>
+              </table>
+            </details>
+          )}
+          {needed.length === 0 && <p className="card muted">Nothing to order. Every order awaiting dispatch is in stock or already on a purchase order{check.look.length > 0 && ", apart from the ones to check above"}.</p>}
+          {needed.map(({ supplier, lines }) => (
+            <section className="card" key={supplier.id}>
+              <form action={createPOAction} className="spread">
+                <input type="hidden" name="supplier_id" value={supplier.id} />
+                <input type="hidden" name="seen" value={seen(lines)} />
+                {cutField}
+                <h2 style={{ margin: 0 }}>{supplier.name} <span className="muted po-count">{plural(sum(lines), "unit")}</span></h2>
+                <div className="row">
+                  <SubmitButton className={needed.length > 1 ? "secondary" : ""} pending="Making...">Create purchase order</SubmitButton>
+                  <MoreMenu><button className="linkish" formAction={doneOrderingAction}>Already ordered</button></MoreMenu>
+                </div>
+              </form>
+              <table style={{ marginTop: 12 }}>
+                <thead><tr><th>Item</th><th>Supplier code</th><th className="num">In stock</th><th className="num">Awaiting dispatch</th><th className="num">Already ordered</th><th className="num">To order</th></tr></thead>
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.product_id}>
-                      <td>{l.sku}</td><td>{l.supplier_sku}</td><td>{l.title}</td><td>{l.stock_location}</td>
-                      <td>{Math.max(l.level, l.stock_qty)}</td><td>{l.level - l.stock_qty}</td><td>{l.on_order || ""}</td><td><strong>{l.need}</strong></td>
+                      <td>{l.title || l.sku}<div className="hint">{l.sku}</div></td>
+                      <td>{l.supplier_sku}</td>
+                      <td className="num">{Math.max(0, l.stock_qty)}</td>
+                      <td className="num">{l.awaiting}</td>
+                      <td className="num">{l.on_order || ""}</td>
+                      <td className="num"><strong>{l.need}</strong></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </section>
           ))}
-          <div className="row">
-          <form action={doneOrderingAction}>
-            <input type="hidden" name="seen" value={seen(needed.flatMap((g) => g.lines))} />
-            {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
-            <SubmitButton className="secondary" pending="Saving...">{`${doneText}, all suppliers`}</SubmitButton>
-          </form>
-          <form action={createAllPOsAction} className="row">
-            <input type="hidden" name="send" value="1" />
-            {upTo && <input type="hidden" name="cut" value={cutText(cut)} />}
-            <SubmitButton pending="Creating and sending...">Create all (email ones are sent)</SubmitButton>
-          </form>
-          </div>
+          {check.sent.length > 0 && (
+            <details>
+              <summary className="hint">{plural(check.sent.reduce((n, x) => n + x.qty, 0), "unit")} left out: already dispatched, and never on a purchase order</summary>
+              <p className="hint">Still need to buy any of these? Create the purchase order, press Change items and add them.</p>
+              <ul className="plain">{check.sent.map((x) => <li key={x.sku}>{x.qty} x {x.title || x.sku} <span className="muted">{x.sku}</span></li>)}</ul>
+            </details>
+          )}
         </>
       )}
-
-      <h2 id="recent">Recent purchase orders</h2>
-      {gone?.status === "deleted" && (
-        <form action={restorePOAction} className="warn row">
-          <input type="hidden" name="id" value={gone.id} />
-          <span>{gone.po_number} deleted. Anything not received is back under To order now.</span>
-          <button className="secondary">Undo</button>
-        </form>
-      )}
-      {pos.length === 0 ? <p className="muted">None yet.</p> : (
-        <table>
-          <thead><tr><th>PO</th><th>Supplier</th><th>Created</th><th>Customer orders up to</th><th>Lines</th><th>Units</th><th>Collect / deliver</th><th>Sent</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            {pos.map((p) => (
-              <tr key={p.id}>
-                <td><Link href={`/purchasing/${p.id}`}>{p.po_number}</Link></td>
-                <td>{p.supplier_name}</td>
-                <td>{ukText(p.created_at)}</td>
-                <td>{p.cut ? upToOf(p.cut, p.created_at) : <span className="muted">-</span>}</td>
-                <td>{p.line_count}</td>
-                <td>{p.units}</td>
-                <td>{p.fulfilment === "delivery" ? "Delivery" : "Collection"}</td>
-                <td>
-                  {p.email_status === "sent" && <span className="badge listed">email</span>} {p.whatsapp_sent_at && <span className="badge listed">WhatsApp</span>} {p.paid_at && <span className="badge listed">paid online</span>} {p.done_at && <span className="badge listed">done</span>}
-                  {p.email_status === "failed" && !p.done_at && <span className="badge error">email failed</span>}
-                  {p.email_status !== "sent" && !p.whatsapp_sent_at && !p.paid_at && !p.done_at && p.email_status !== "failed" && <span className="badge">not yet</span>}
-                </td>
-                <td>{p.status}</td>
-                <td>
-                  <form action={deletePOAction} className="row" style={{ flexWrap: "nowrap" }}>
-                    <input type="hidden" name="id" value={p.id} />
-                    {p.status === "open" && <Link className="button secondary" href={`/purchasing/${p.id}?edit=1#edit`}>Edit</Link>}
-                    <button className="secondary">Delete</button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      {tab === "send" && <ToSend rows={send} />}
+      {tab === "ordered" && <Ordered rows={ordered} />}
+      {tab === "finished" && <Finished rows={listPOs(5000).filter((p) => p.status !== "open").slice(0, 100)} />}
+      {tab === "auto" && <AutoTab />}
     </>
   );
 }

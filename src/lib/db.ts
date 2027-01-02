@@ -844,6 +844,10 @@ const MIGRATIONS: string[] = [
   // ship_by: when the shop says the order must go out by (UTC). archived_at: moved to Archived on the Orders page (src/lib/orderStatus.ts).
   `ALTER TABLE orders ADD COLUMN ship_by TEXT;
    ALTER TABLE orders ADD COLUMN archived_at TEXT;`,
+  // Every supplier on Manual once: daily cut-off ones could be on Auto from the old single switch, not because Auto was pressed for them.
+  `UPDATE suppliers SET auto_send = 0;`,
+  // Units counted into stock when the order was dispatched without a purchase order, as {product: units} (goodsNotNeeded in src/lib/purchasing.ts).
+  `ALTER TABLE orders ADD COLUMN goods_in TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
