@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPO, getTemplate, listTemplates, orderableItems, renderTemplate, supplierTemplate } from "@/lib/purchasing";
+import { getPO, orderableItems } from "@/lib/purchasing";
 import { ukText } from "@/lib/cutoff";
-import { db } from "@/lib/db";
 import { cancelPOAction, deletePOAction, editPOAction, markPOAction, receivePOAction, restorePOAction } from "@/app/workflow-actions";
 import { MoreMenu } from "@/components/MoreMenu";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -14,20 +13,15 @@ export const dynamic = "force-dynamic";
 const NOT_LISTED = "Not in your Products, so your stock does not change";
 const Photo = ({ name }: { name?: string | null }) => (name ? <img src={`/files/${encodeURIComponent(name)}`} alt="" style={{ width: 56, height: 56, objectFit: "contain", background: "#fff", borderRadius: 4 }} /> : null);
 
-export default async function POPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tpl?: string; edit?: string; msg?: string }> }) {
+export default async function POPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ edit?: string; msg?: string }> }) {
   const po = getPO(Number((await params).id));
   if (!po) notFound();
-  const { tpl, edit, msg } = await searchParams;
+  const { edit, msg } = await searchParams;
   const open = po.status === "open";
   const ordered = open && !!po.done_at;
   const editing = open && (!ordered || !!edit); // until it is sent, its quantities can be typed over straight away
   const lastSent = [po.whatsapp_sent_at, po.email_status === "sent" ? po.sent_at : null].filter((x): x is string => !!x).sort().pop();
   const changedSinceSent = open && !!lastSent && !!po.edited_at && po.edited_at >= lastSent;
-  const templates = listTemplates();
-  const chosen = getTemplate(Number(tpl)) ?? supplierTemplate(po.supplier_id);
-  const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null } | undefined)?.contact_name;
-  const message = tpl || !po.message ? renderTemplate(chosen?.body ?? "", po, contact) : po.message;
-  const subject = renderTemplate(chosen?.subject ?? "Purchase order {po_number}", po, contact);
   const units = po.lines.reduce((n, l) => n + l.qty, 0);
   const got = po.lines.reduce((n, l) => n + l.received_qty, 0);
   const steps: [string, string | null][] = [["Made", po.created_at], ["Ordered", po.done_at], ["Goods received", po.status === "received" ? po.received_at : null]];
@@ -42,20 +36,8 @@ export default async function POPage({ params, searchParams }: { params: Promise
           <h2 style={{ margin: 0 }}>{ordered ? "Send it again" : `Send to ${po.supplier_name}`}</h2>
           {po.email_status === "failed" && <div className="error">Email failed: {po.email_error}</div>}
         </div>
-        <div className="row"><SendButtons po={po} message={message} /></div>
+        <div className="row"><SendButtons po={po} /></div>
       </div>
-      <details className="more-details" open={!!tpl}>
-        <summary className="hint">Change the message</summary>
-        <div className="stack">
-          {templates.length > 1 && (
-            <div className="row">
-              {templates.map((t) => <Link key={t.id} href={`/purchasing/${po.id}?tpl=${t.id}`} className={`button ${chosen?.id === t.id ? "" : "secondary"}`}>{t.name}</Link>)}
-            </div>
-          )}
-          <label>Email subject<input name="subject" defaultValue={subject} key={`s-${chosen?.id}`} /></label>
-          <label>Message<textarea name="message" rows={6} defaultValue={message} key={`m-${chosen?.id}`} /><span className="hint">The items are added below it, with photos in the email. Words you type here go in the email; WhatsApp takes the saved message, and you can change it there before you press send.</span></label>
-        </div>
-      </details>
     </form>
   );
 

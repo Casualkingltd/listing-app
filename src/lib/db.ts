@@ -858,6 +858,9 @@ const MIGRATIONS: string[] = [
    );
    ALTER TABLE order_items ADD COLUMN po_line_id INTEGER;
    CREATE INDEX order_items_po_line ON order_items(po_line_id);`,
+  // The message of one purchase order: its template and its own subject, when not the supplier's usual ones (message is already there).
+  `ALTER TABLE purchase_orders ADD COLUMN subject TEXT;
+   ALTER TABLE purchase_orders ADD COLUMN template_id INTEGER;`,
 ];
 
 function migrate(db: Database.Database) {

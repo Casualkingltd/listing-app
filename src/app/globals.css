@@ -996,7 +996,7 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .po-list { overflow: visible; }
 .po-phone { display: none; }
 .po-list td { vertical-align: middle; }
-.po-acts { justify-content: flex-end; }
+.po-acts { justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; }
 .po-count { font-weight: 400; font-size: 14px; margin-left: 6px; }
 th.num, td.num { text-align: right; white-space: nowrap; }
 @media (max-width: 700px) {
@@ -1005,7 +1005,7 @@ th.num, td.num { text-align: right; white-space: nowrap; }
   .po-phone { display: inline; }
   .po-list tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
   .po-list td { border: 0; padding: 3px 12px; }
-  .po-acts { justify-content: flex-start; margin: 6px 0; }
+  .po-acts { justify-content: flex-start; flex-wrap: wrap; margin: 6px 0; }
   .more-box { right: auto; left: 0; }
 }
 .po-add { align-items: flex-start; }
@@ -1015,3 +1015,11 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .need-sup { border-color: #fedf89; }
 .need-sup td { vertical-align: middle; }
 .need-sup select { min-width: 190px; max-width: 320px; }
+
+/* Purchase order: the message before it is sent */
+.msg-head { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+.msg-head dt { color: var(--muted); }
+.msg-head dd { margin: 0; overflow-wrap: anywhere; }
+.msg-frame { width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.msg-chat { background: #efeae2; border-radius: 8px; padding: 16px; }
+.msg-bubble { width: fit-content; max-width: min(100%, 520px); margin-left: auto; background: #d9fdd3; color: #111b21; border-radius: 8px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
