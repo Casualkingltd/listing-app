@@ -180,7 +180,10 @@ export type PO = {
   sent_at: string | null;
   received_at: string | null;
   created_at: string;
+  /** Its own words, when they were changed for this order. Empty: the template's (poWords). */
   message: string | null;
+  subject: string | null;
+  template_id: number | null;
   supplier_id: number;
   supplier_name: string;
   supplier_email: string | null;
@@ -266,6 +269,7 @@ export function poCsv(po: PO & { lines: POLine[] }) {
   return toCsv(po.lines.map((l) => ({ "Your code": l.supplier_sku ?? "", "Our SKU": l.sku, Description: l.title ?? "", Quantity: l.qty })));
 }
 
+export type FullPO = PO & { lines: POLine[] };
 export type Template = { id: number; name: string; subject: string; body: string };
 
 export function listTemplates(): Template[] {
@@ -303,23 +307,39 @@ export function supplierTemplate(supplierId: number): Template | null {
   return getTemplate(row?.template_id) ?? listTemplates()[0] ?? null;
 }
 
-/**
- * Emails a PO. The message is, in order of preference: the text given here,
- * the message saved on the PO, or the supplier's default template.
- */
-export async function emailPurchaseOrder(id: number, opts: { subject?: string; message?: string } = {}) {
+/** The words of a PO's message and the email's subject: the ones saved on it, or else its template filled in. */
+export function poWords(po: FullPO) {
+  const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null } | undefined)?.contact_name;
+  const template = getTemplate(po.template_id) ?? supplierTemplate(po.supplier_id);
+  return {
+    template,
+    message: po.message ?? renderTemplate(template?.body ?? "Please supply the items below.", po, contact),
+    subject: po.subject || renderTemplate(template?.subject ?? "Purchase order {po_number} from {business_name}", po, contact),
+  };
+}
+
+/** Saves the words of a PO's message, for its email and WhatsApp alike. Words left as the template has them are not kept,
+ *  so they stay right when the order's quantities change. Emptied ones go back to the template's. */
+export function savePOWords(id: number, w: { subject: string; message: string }) {
   const po = getPO(id);
-  if (!po) throw new Error("Purchase order not found");
-  if (!po.supplier_email) {
-    db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run("Supplier has no email address", id);
-    throw new Error(`${po.supplier_name} has no email address`);
-  }
+  if (!po || po.status !== "open") return;
+  const usual = poWords({ ...po, message: null, subject: null });
+  const own = (typed: string, same: string) => {
+    const t = typed.replace(/\r\n/g, "\n").trim();
+    return t && t !== same.replace(/\r\n/g, "\n").trim() ? t : null;
+  };
+  db().prepare(`UPDATE purchase_orders SET subject = ?, message = ? WHERE id = ?`).run(own(w.subject.replace(/\s+/g, " "), usual.subject), own(w.message, usual.message), id);
+}
+
+/** Starts a PO's message again from another template. */
+export function setPOTemplate(id: number, templateId: number) {
+  if (getTemplate(templateId)) db().prepare(`UPDATE purchase_orders SET template_id = ?, subject = NULL, message = NULL WHERE id = ? AND status = 'open'`).run(templateId, id);
+}
+
+/** The email for a PO, exactly as it is sent. The preview shows this too. */
+export async function poEmail(po: FullPO) {
   const s = getSettings();
-  const contact = (db().prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null }).contact_name;
-  const tpl = supplierTemplate(po.supplier_id);
-  const message = opts.message ?? po.message ?? renderTemplate(tpl?.body ?? "Please supply the items below.", po, contact);
-  const subject = opts.subject || renderTemplate(tpl?.subject ?? "Purchase order {po_number} from {business_name}", po, contact);
-  db().prepare(`UPDATE purchase_orders SET message = ? WHERE id = ?`).run(message, id);
+  const { message, subject } = poWords(po);
 
   // Each item's photo goes in the email itself (attached inline), so the supplier sees exactly what to pick.
   const photos = await poThumbnails(po.lines);
@@ -340,18 +360,29 @@ ${po.fulfilment === "delivery"
     : "<p><strong>We will collect this order. Please let us know when it is ready.</strong></p>"}
 ${s.vat_number ? `<p>Our VAT number: ${esc(s.vat_number)}</p>` : ""}`;
   const text = `${message}\n\nPurchase order ${po.po_number}\n${po.lines.map((l) => `${l.supplier_sku ?? ""}\t${l.sku}\t${l.title ?? ""}\tx${l.qty}`).join("\n")}\n\n${po.fulfilment === "delivery" ? "Please deliver." : "We will collect this order."}${s.vat_number ? `\nOur VAT number: ${s.vat_number}` : ""}`;
+  return {
+    to: po.supplier_email ?? "",
+    subject,
+    html,
+    text,
+    replyTo: s.business_email || undefined,
+    attachments: [
+      { filename: `${po.po_number}.csv`, content: poCsv(po), contentType: "text/csv" },
+      ...[...photos.values()].map((p) => ({ filename: `${p.cid.split("@")[0]}.jpg`, content: p.buf, contentType: "image/jpeg", cid: p.cid })),
+    ],
+  };
+}
+
+/** Emails a PO to its supplier. */
+export async function emailPurchaseOrder(id: number) {
+  const po = getPO(id);
+  if (!po) throw new Error("Purchase order not found");
+  if (!po.supplier_email) {
+    db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run("Supplier has no email address", id);
+    throw new Error(`${po.supplier_name} has no email address`);
+  }
   try {
-    await sendEmail({
-      to: po.supplier_email,
-      subject,
-      html,
-      text,
-      replyTo: s.business_email || undefined,
-      attachments: [
-        { filename: `${po.po_number}.csv`, content: poCsv(po), contentType: "text/csv" },
-        ...[...photos.values()].map((p) => ({ filename: `${p.cid.split("@")[0]}.jpg`, content: p.buf, contentType: "image/jpeg", cid: p.cid })),
-      ],
-    });
+    await sendEmail(await poEmail(po));
     db().prepare(`UPDATE purchase_orders SET email_status = 'sent', email_error = NULL, sent_at = datetime('now') WHERE id = ?`).run(id);
     doneOnceSent(id);
   } catch (e) {
@@ -679,9 +710,13 @@ export function waNumber(n: string | null | undefined) {
   return d.length >= 10 ? d : null;
 }
 
-/** WhatsApp message text for a PO: the message, then the item list. */
-export function whatsappText(po: PO & { lines: POLine[] }, message: string, note?: string) {
+/** The WhatsApp message for a PO, exactly as it is typed in for you: the message, then the item list.
+ *  A website order that is paid only tells the supplier so. */
+export function whatsappText(po: FullPO) {
   const s = getSettings();
+  const paid = po.send_via === "webstore" && !!po.paid_at;
+  const message = paid ? "" : poWords(po).message;
+  const note = paid ? "We have paid online for this order. Please notify us when it is ready to collect." : null;
   // Plain text only: no links. Photos go in the emailed PO.
   const lines = po.lines.map((l) => `• ${l.qty} x ${l.supplier_sku ? l.supplier_sku + " " : ""}${l.title ?? l.sku}`).join("\n");
   return [

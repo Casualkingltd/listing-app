@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createManualPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, setItemSupplier, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { cancelPO, createManualPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, savePOWords, sendInstantOrders, setAutoSend, setItemSupplier, setPOTemplate, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -141,13 +141,20 @@ function afterSend(f: FormData, id: number): never {
   redirect(`/purchasing/${id}`);
 }
 
+/** The message of a purchase order, changed on its preview page. A template button starts it again from that template. */
+export async function savePOWordsAction(template: number | null, f: FormData) {
+  await requireUser();
+  const id = Number(f.get("id"));
+  if (template) setPOTemplate(id, template);
+  else savePOWords(id, { subject: String(f.get("subject") ?? ""), message: String(f.get("message") ?? "") });
+  redirect(`/purchasing/${id}/preview` + q({ ...(f.get("from") === "list" ? { from: "list" } : {}), saved: "1" }));
+}
+
 export async function emailPOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  const subject = typeof f.get("subject") === "string" ? String(f.get("subject")).trim() : undefined;
-  const message = typeof f.get("message") === "string" ? String(f.get("message")) : undefined;
   try {
-    await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
+    await emailPurchaseOrder(id);
   } catch {
     /* error is stored and shown with the order */
   }
@@ -159,8 +166,6 @@ export async function emailPOAction(f: FormData) {
 export async function sendBothPOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  const subject = typeof f.get("subject") === "string" ? String(f.get("subject")).trim() : undefined;
-  const message = typeof f.get("message") === "string" ? String(f.get("message")) : undefined;
   // Sends through whichever the supplier has: a WhatsApp number, an email address, or both.
   const sup = db()
     .prepare(`SELECT s.email, s.whatsapp, s.phone FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`)
@@ -169,7 +174,7 @@ export async function sendBothPOAction(f: FormData) {
   if (waNumber(sup.whatsapp || sup.phone)) markPO(id, "whatsapp");
   if (sup.email?.trim())
     try {
-      await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
+      await emailPurchaseOrder(id);
     } catch {
       /* error is stored and shown on the PO page */
     }

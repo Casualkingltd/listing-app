@@ -36,7 +36,7 @@ export function ToSend({ rows }: { rows: Row[] }) {
               <form className="row po-acts">
                 <input type="hidden" name="id" value={p.id} />
                 <input type="hidden" name="back" value="/purchasing?tab=send" />
-                <SendButtons po={getPO(p.id)!} more={<><Link className="linkish" href={`/purchasing/${p.id}?edit=1`}>Change items</Link><Delete /></>} />
+                <SendButtons po={getPO(p.id)!} from="list" more={<><Link className="linkish" href={`/purchasing/${p.id}?edit=1`}>Change items</Link><Delete /></>} />
               </form>
             </td>
           </tr>
