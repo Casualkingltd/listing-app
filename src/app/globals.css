@@ -1012,3 +1012,6 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .po-add .grow { flex: 1 1 260px; }
 .po-add > button { margin-top: 25px; }
 .po-add button:disabled { cursor: default; }
+.need-sup { border-color: #fedf89; }
+.need-sup td { vertical-align: middle; }
+.need-sup select { min-width: 190px; max-width: 320px; }

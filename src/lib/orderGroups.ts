@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { ITEM_KEY } from "./unlisted";
 
 // Orders are grouped by supplier: an order whose items all come from one supplier sits in that
 // supplier's group. Everything else (no supplier, unknown SKU, or items from several suppliers)
@@ -32,9 +33,10 @@ export function groupKeys(orderIds?: number[]): Map<number, GroupKey> {
   const rows = d
     .prepare(
       `SELECT o.id, o.group_key,
-         (SELECT GROUP_CONCAT(DISTINCT COALESCE(COALESCE(p.supplier_id, pp.supplier_id), 0)) FROM order_items oi
-            LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN products pp ON pp.id = p.parent_id
-            WHERE oi.order_id = o.id) AS sups
+         (SELECT GROUP_CONCAT(DISTINCT COALESCE(p.supplier_id, pp.supplier_id, u.supplier_id, 0)) FROM order_items i
+            LEFT JOIN products p ON p.id = i.product_id LEFT JOIN products pp ON pp.id = p.parent_id
+            LEFT JOIN unlisted_items u ON i.product_id IS NULL AND u.key = ${ITEM_KEY}
+            WHERE i.order_id = o.id) AS sups
        FROM orders o WHERE ${where}`,
     )
     .all(...(orderIds ?? [])) as { id: number; group_key: string | null; sups: string | null }[];

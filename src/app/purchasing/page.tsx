@@ -7,6 +7,7 @@ import { createAllPOsAction, createPOAction, doneOrderingAction, restorePOAction
 import { MoreMenu } from "@/components/MoreMenu";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AutoTab } from "./AutoTab";
+import { NeedSupplier, NotListed } from "./NeedSupplier";
 import { Finished, Ordered, ToSend } from "./Lists";
 
 export const dynamic = "force-dynamic";
@@ -73,7 +74,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         <>
           <div className="spread" style={{ marginBottom: 8 }}>
             <div>
-              <strong>{plural(check.orders, "order")} awaiting dispatch</strong>{cut.mode !== "none" && ` up to ${ukText(cut.at)}`}: {plural(check.toOrder, "unit")} to order, {check.covered} already in stock or on a purchase order.
+              <strong>{plural(check.orders, "order")} awaiting dispatch</strong>{cut.mode !== "none" && ` up to ${ukText(cut.at)}`}: {plural(check.units, "unit")}. {check.toOrder} to order below{check.look.length > 0 && <>, <strong className="error">{check.look.reduce((n, x) => n + x.qty, 0)} need a supplier</strong></>}, {check.covered} already in stock or on a purchase order.
             </div>
             {needed.length > 1 && (
               <form action={createAllPOsAction} className="row">
@@ -102,16 +103,8 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
               </form>
             </details>
           </div>
-          {check.look.length > 0 && (
-            <details className="warn" open={check.look.length <= 5} style={{ marginBottom: 16 }}>
-              <summary><strong>{plural(check.look.reduce((n, x) => n + x.qty, 0), "unit")} to check:</strong> sold, but not on any list below</summary>
-              <table style={{ marginTop: 8 }}>
-                <thead><tr><th>Item</th><th className="num">Units</th><th>Why</th></tr></thead>
-                <tbody>{check.look.map((x, i) => <tr key={i}><td>{x.title || x.sku || "-"}<div className="hint">{x.sku}</div></td><td className="num">{x.qty}</td><td>{x.why}</td></tr>)}</tbody>
-              </table>
-            </details>
-          )}
-          {needed.length === 0 && <p className="card muted">Nothing to order. Every order awaiting dispatch is in stock or already on a purchase order{check.look.length > 0 && ", apart from the ones to check above"}.</p>}
+          {check.look.length > 0 && <NeedSupplier items={check.look} cut={cut.mode === "none" ? "" : cutText(cut)} />}
+          {needed.length === 0 && <p className="card muted">Nothing to order. Every order awaiting dispatch is in stock or already on a purchase order{check.look.length > 0 && ", apart from the ones above"}.</p>}
           {needed.map(({ supplier, lines }) => (
             <section className="card" key={supplier.id}>
               <form action={createPOAction} className="spread">
@@ -129,9 +122,9 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.product_id}>
-                      <td>{l.title || l.sku}<div className="hint">{l.sku}</div></td>
+                      <td>{l.title || l.sku}<div className="hint">{l.sku}</div>{l.product_id < 0 && <NotListed item={(l.sku.trim() || l.title || "").trim().toLowerCase()} />}</td>
                       <td>{l.supplier_sku}</td>
-                      <td className="num">{Math.max(0, l.stock_qty)}</td>
+                      <td className="num">{Math.max(0, l.stock_qty - l.level)}{l.level > 0 && <div className="hint">Picked up from supplier</div>}</td>
                       <td className="num">{l.awaiting}</td>
                       <td className="num">{l.on_order || ""}</td>
                       <td className="num"><strong>{l.need}</strong></td>
@@ -141,6 +134,12 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
               </table>
             </section>
           ))}
+          {check.have.length > 0 && (
+            <details style={{ marginBottom: 8 }}>
+              <summary className="hint">{plural(check.covered, "unit")} already in stock or on a purchase order</summary>
+              <ul className="plain">{check.have.map((x, i) => <li key={i}>{x.qty} x {x.title || x.sku} <span className="muted">{x.sku} · {x.where}</span></li>)}</ul>
+            </details>
+          )}
           {check.sent.length > 0 && (
             <details>
               <summary className="hint">{plural(check.sent.reduce((n, x) => n + x.qty, 0), "unit")} left out: already dispatched, and never on a purchase order</summary>
