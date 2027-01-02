@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ukText } from "@/lib/cutoff";
 import { getPO, type listPOs } from "@/lib/purchasing";
-import { deletePOAction, receiveAllAction } from "@/app/workflow-actions";
+import { deletePOAction, mergePOsAction, putBackPOAction, receiveAllAction } from "@/app/workflow-actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { MoreMenu } from "@/components/MoreMenu";
 import { SendButtons } from "./SendButtons";
@@ -14,6 +14,10 @@ const Name = ({ p }: { p: Row }) => (
     <div className="hint">{p.po_number}</div>
   </>
 );
+/** Marked as sent by mistake. Goes inside a form that has the order's id. */
+export const PutBack = ({ po }: { po: { po_number: string; supplier_name: string; email_status: string } }) => (
+  <ConfirmButton className="linkish" formAction={putBackPOAction} message={`Put ${po.po_number} back to not sent?${po.email_status === "sent" ? ` It was emailed to ${po.supplier_name}, so only do this if they know not to supply it.` : ""}\n\nIt goes back under To send with everything waiting for ${po.supplier_name} on it. Nothing is sent.`}>Not sent yet</ConfirmButton>
+);
 const Delete = () => <button className="linkish danger-text" formAction={deletePOAction}>Delete</button>;
 
 /** Made, but the supplier does not have it yet. */
@@ -23,11 +27,14 @@ export function ToSend({ rows }: { rows: Row[] }) {
     <table className="po-list">
       <thead><tr><th>Supplier</th><th>Made</th><th>Units</th><th></th></tr></thead>
       <tbody>
-        {rows.map((p) => (
+        {rows.map((p, i) => (
           <tr key={p.id}>
             <td>
               <Name p={p} />
               {p.email_status === "failed" && <div className="error">Email failed: {p.email_error}</div>}
+              {!p.paid_at && rows.findIndex((x) => x.supplier_id === p.supplier_id && !x.paid_at) !== i && (
+                <form action={mergePOsAction}><input type="hidden" name="supplier_id" value={p.supplier_id} /><button className="linklike">Merge with their other one</button></form>
+              )}
               {p.send_via === "webstore" && <div className="hint">{p.paid_at ? `Paid ${ukText(p.paid_at)}. Tell the supplier.` : "Order and pay on their website, then press Mark as paid."}</div>}
             </td>
             <td>{ukText(p.created_at)}</td>
@@ -68,6 +75,7 @@ export function Ordered({ rows }: { rows: Row[] }) {
                   <MoreMenu>
                     <Link className="linkish" href={`/purchasing/${p.id}`}>Only part of it came</Link>
                     <Link className="linkish" href={`/purchasing/${p.id}?edit=1`}>Change items</Link>
+                    <PutBack po={p} />
                     <Delete />
                   </MoreMenu>
                 </form>

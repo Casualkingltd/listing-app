@@ -113,7 +113,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 {cutField}
                 <h2 style={{ margin: 0 }}>{supplier.name} <span className="muted po-count">{plural(sum(lines), "unit")}</span></h2>
                 <div className="row">
-                  <SubmitButton className={needed.length > 1 ? "secondary" : ""} pending="Making...">Create purchase order</SubmitButton>
+                  <SubmitButton className={needed.length > 1 ? "secondary" : ""} pending="Making...">{[...q.toSend, ...q.toPay].some((p) => p.supplier_id === supplier.id) ? "Add to purchase order" : "Create purchase order"}</SubmitButton>
                   <MoreMenu><button className="linkish" formAction={doneOrderingAction}>Already ordered</button></MoreMenu>
                 </div>
               </form>

@@ -866,6 +866,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE suppliers ADD COLUMN last_send TEXT;
    CREATE TRIGGER suppliers_last_send AFTER UPDATE OF send_via ON suppliers WHEN NEW.send_via IS NOT OLD.send_via
    BEGIN UPDATE suppliers SET last_send = NULL WHERE id = NEW.id; END;`,
+  // When units were last added to a line of a purchase order not sent yet: orders up to then are on it. Empty: when the order was made.
+  `ALTER TABLE po_lines ADD COLUMN topped_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

@@ -67,7 +67,7 @@ function allocate(productIds: number[]) {
     .all(...productIds) as { id: number; product_id: number; qty: number; created_at: string; waiting: number }[];
   const poLines = d
     .prepare(
-      `SELECT l.*, po.status, po.supplier_id, po.created_at FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
+      `SELECT l.*, po.status, po.supplier_id, COALESCE(l.topped_at, po.created_at) AS created_at FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
        WHERE l.product_id IN (${marks(productIds)}) ORDER BY po.created_at DESC, po.id DESC, l.id DESC`,
     )
     .all(...productIds) as Line[];
