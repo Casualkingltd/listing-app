@@ -37,6 +37,16 @@ export function sameSize(a: string, b: string): boolean {
   return !!ka && ka === (sizeKey(b) ?? plusKey(b));
 }
 
+/** A size that covers two letter sizes, with or without its measurement: "S/M (58-59cm)" is S to M, "L-XL" is L to XL. Null for other values. */
+export function sizePair(v: string): [string, string] | null {
+  const m = v.replace(/\([^)]*\)/g, " ").trim().match(/^(.+?)\s*(?:\/|-|–|\bto\b)\s*(.+)$/i);
+  if (!m) return null;
+  // X-Large and 2X-Large are one size with a hyphen in it.
+  if (sizeKey(v.replace(/\([^)]*\)/g, " "))) return null;
+  const [a, b] = [sizeKey(m[1]), sizeKey(m[2])];
+  return a && b && a !== b && a !== "onesize" && b !== "onesize" ? [m[1].trim(), m[2].trim()] : null;
+}
+
 /** "Age 5-6", "5-6Y", "5 - 6 yrs", "5/6 years" → "5-6years"; "12 months" → "12months". */
 function ageForm(v: string): string | null {
   const n = norm(v).replace(/^age /, "");
@@ -46,6 +56,12 @@ function ageForm(v: string): string | null {
   const mo = n.match(/^(\d{1,2})\s*(?:-|to)?\s*(\d{1,2})?\s*(m|mth|mths|month|months)$/);
   if (mo) return mo[2] ? `${Number(mo[1])}-${Number(mo[2])}months` : `${Number(mo[1])}months`;
   return null;
+}
+
+/** Shoe and other number sizes: "UK 6", "6 UK" and "6" are all "6"; "UK 6.5" is "6.5". Null for other values (EU 39, 6-7). */
+function ukNumber(v: string): string | null {
+  const m = v.trim().match(/^(?:uk\s*)?(\d{1,2}(?:\.5)?)(?:\s*uk)?$/i);
+  return m ? String(Number(m[1])) : null;
 }
 
 const COLOUR_SYNONYMS: Record<string, string[]> = {
@@ -75,6 +91,11 @@ export function matchByRules(value: string, allowed: string[], loose = true): st
   const age = ageForm(value);
   if (age) {
     const hit = allowed.find((a) => ageForm(a) === age || flat(a) === age);
+    if (hit) return hit;
+  }
+  const uk = ukNumber(value);
+  if (uk) {
+    const hit = allowed.find((a) => ukNumber(a) === uk);
     if (hit) return hit;
   }
   if (!loose) return null;

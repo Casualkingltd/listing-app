@@ -1,7 +1,8 @@
 import { db, type Supplier } from "./db";
 import { sendEmail } from "./email";
 import { getSettings, ukNow } from "./settings";
-import { moveStock } from "./orders";
+import { moveStock, TO_BUY_FOR } from "./orders";
+import { afterCutSql, cutArgs, cutText, NO_CUT, type Cut } from "./cutoff";
 import { toCsv } from "./csv";
 import sharp from "sharp";
 import fs from "node:fs";
@@ -17,49 +18,95 @@ export type ShortfallLine = {
   on_order: number;
   /** stock level (0 = order only what was sold beyond stock) */
   level: number;
+  /** units in orders awaiting dispatch, up to the cut-off */
+  awaiting: number;
   need: number;
+  /** units sold and dispatched that were never on a purchase order: not bought again */
+  sent: number;
   cost_price: number | null;
 };
 
+/** SQL: a purchase order (po) that has not gone to the supplier. */
+const UNSENT = `(po.done_at IS NULL AND po.sent_at IS NULL AND po.whatsapp_sent_at IS NULL AND po.paid_at IS NULL)`;
+
+/** SQL for a product's (p) own supplier, or its main product's (pp). */
+const SUPPLIER_SQL = `COALESCE(p.supplier_id, pp.supplier_id)`;
+
 /**
- * What to order from a supplier: for each of its SKUs, enough to bring stock back up to its
- * stock level (or to zero when it has none: units sold beyond stock in hand),
- * minus anything already on an open PO. Stock above the level absorbs sales, so nothing is
- * ordered until it drops below it. SKUs whose supplier is out of stock are left off.
+ * Every SKU in an order awaiting dispatch, whatever day it was placed, and every SKU sold beyond stock: how many units
+ * to buy for those orders. Stock in hand (above the level) and open purchase orders are used first, so nothing is ordered
+ * twice. Never more than the orders awaiting dispatch need: units already dispatched
+ * came off a purchase order already with the supplier, or were bought some other way.
+ * With a cut-off, only orders up to it count; later ones wait for the next purchase order.
  */
-/** What to order from a supplier. With upTo (UTC ISO time), only customer orders placed up to then count:
- *  units sold after it are added back to stock first. */
-export function shortfall(supplierId: number, upTo?: string | null): ShortfallLine[] {
-  const later = upTo
-    ? `COALESCE((SELECT SUM(i.qty) FROM order_items i JOIN orders o ON o.id = i.order_id
-                 WHERE i.product_id = p.id AND o.status != 'cancelled' AND replace(o.order_date, ' ', 'T') > @upTo), 0)`
-    : "0";
+function needs(cut: Cut, where = "1", args: Record<string, unknown> = {}) {
+  const sold = (extra: string) => `COALESCE((SELECT SUM(i.qty) FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id = p.id AND ${TO_BUY_FOR} AND ${extra}), 0)`;
   const rows = db()
     .prepare(
-      `SELECT * FROM (SELECT p.id AS product_id, p.sku, p.supplier_sku, p.title, p.stock_location, p.stock_qty + ${later} AS stock_qty, p.cost_price,
+      `SELECT p.id AS product_id, p.sku, p.supplier_sku, p.title, p.stock_location, p.stock_qty, p.cost_price, p.supplier_oos AS oos, ${SUPPLIER_SQL} AS supplier_id,
+         EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id) AS main,
          MAX(COALESCE(p.keep_qty, 0), 0) AS level,
          COALESCE((SELECT SUM(l.qty - l.received_qty) FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
-                   WHERE l.product_id = p.id AND po.status = 'open'), 0) AS on_order
-       FROM products p WHERE p.supplier_id = @sid AND p.supplier_oos = 0 AND p.stock_qty < MAX(COALESCE(p.keep_qty, 0), 0)
-         AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)) WHERE stock_qty < level`,
+                   WHERE l.product_id = p.id AND po.status = 'open'), 0) AS on_order,
+         COALESCE((SELECT SUM(l.qty - l.received_qty) FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
+                   WHERE l.product_id = p.id AND po.status = 'open' AND ${UNSENT}), 0) AS unsent,
+         ${sold(`NOT (${afterCutSql(cut)})`)} AS awaiting, ${sold(afterCutSql(cut))} AS later
+       FROM products p LEFT JOIN products pp ON pp.id = p.parent_id
+       WHERE ${where} AND (p.stock_qty < MAX(COALESCE(p.keep_qty, 0), 0) OR p.id IN (SELECT i.product_id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE ${TO_BUY_FOR}))`,
     )
-    .all(upTo ? { sid: supplierId, upTo } : { sid: supplierId }) as (Omit<ShortfallLine, "need"> & { level: number })[];
-  return rows
-    .map(({ level, ...r }) => ({ ...r, level, need: level - r.stock_qty - r.on_order }))
-    .filter((r) => r.need > 0)
+    .all({ ...args, ...cutArgs(cut) }) as (Omit<ShortfallLine, "need" | "sent"> & { oos: number; supplier_id: number | null; main: number; later: number; unsent: number })[];
+  return rows.map((r) => {
+    const spare = r.awaiting + r.later - (r.level - r.stock_qty); // above 0: in stock for them. Below: dispatched, never booked in
+    const sentPo = r.on_order - r.unsent;
+    const have = Math.max(0, spare) + r.unsent + Math.max(0, sentPo + Math.min(0, spare));
+    return { ...r, need: Math.max(0, r.awaiting - have), sent: Math.max(0, -spare - sentPo) };
+  });
+}
+
+/** What to order from a supplier. SKUs whose supplier is out of stock are left off. */
+export function shortfall(supplierId: number, cut: Cut = NO_CUT): ShortfallLine[] {
+  return needs(cut, `${SUPPLIER_SQL} = @sid AND p.supplier_oos = 0`, { sid: supplierId })
+    .filter((r) => r.need > 0 && !r.main)
     .sort((a, b) => a.sku.localeCompare(b.sku));
 }
 
-export function allShortfalls(upTo?: string | null) {
+/** How the orders awaiting dispatch add up to the lists under "To order now", and what needs a look because it is on none of them. */
+export function awaitingCheck(cut: Cut = NO_CUT) {
+  const d = db();
+  const upTo = `${TO_BUY_FOR} AND NOT (${afterCutSql(cut)})`;
+  const { orders, units } = d
+    .prepare(`SELECT COUNT(DISTINCT o.id) AS orders, COALESCE(SUM(i.qty), 0) AS units FROM orders o LEFT JOIN order_items i ON i.order_id = o.id WHERE ${upTo}`)
+    .get(cutArgs(cut)) as { orders: number; units: number };
+  const all = needs(cut);
+  const look: { sku: string; title: string; qty: number; why: string }[] = [];
+  let toOrder = 0;
+  for (const r of all) {
+    if (!r.need) continue;
+    const why = r.oos ? "Supplier out of stock" : r.main ? "Sold without a size or colour" : !r.supplier_id ? "No supplier set" : "";
+    if (why) look.push({ sku: r.sku, title: r.title ?? "", qty: r.need, why });
+    else toOrder += r.need;
+  }
+  const unknown = d
+    .prepare(`SELECT COALESCE(i.sku, '') AS sku, COALESCE(i.title, '') AS title, SUM(i.qty) AS qty FROM orders o JOIN order_items i ON i.order_id = o.id WHERE i.product_id IS NULL AND ${upTo} GROUP BY i.sku, i.title`)
+    .all(cutArgs(cut)) as { sku: string; title: string; qty: number }[];
+  look.push(...unknown.map((u) => ({ ...u, why: "SKU not in your Products" })));
+  return {
+    orders, units, toOrder, look,
+    covered: units - toOrder - look.reduce((a, x) => a + x.qty, 0),
+    sent: all.filter((r) => r.sent > 0 && !r.main).map((r) => ({ sku: r.sku, title: r.title ?? "", qty: r.sent })),
+  };
+}
+
+export function allShortfalls(cut: Cut = NO_CUT) {
   const suppliers = db().prepare(`SELECT * FROM suppliers ORDER BY name`).all() as Supplier[];
-  return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id, upTo) }));
+  return suppliers.map((s) => ({ supplier: s, lines: shortfall(s.id, cut) }));
 }
 
 /** Creates a PO for the current shortfall. Returns the PO id, or null if nothing is needed.
  *  With done (product id -> units shown on the screen), the PO is saved as already ordered: nothing is sent,
  *  and units sold since the page was opened are left for the next order. */
-export function createPurchaseOrder(supplierId: number, upTo?: string | null, done?: Map<number, number>): number | null {
-  let lines = shortfall(supplierId, upTo);
+export function createPurchaseOrder(supplierId: number, cut: Cut = NO_CUT, done?: Map<number, number>): number | null {
+  let lines = shortfall(supplierId, cut);
   if (done) lines = lines.map((l) => ({ ...l, need: Math.min(l.need, done.get(l.product_id) ?? 0) })).filter((l) => l.need > 0);
   if (!lines.length) return null;
   const d = db();
@@ -71,12 +118,16 @@ export function createPurchaseOrder(supplierId: number, upTo?: string | null, do
   d.transaction(() => {
     const sup = d.prepare(`SELECT fulfilment FROM suppliers WHERE id = ?`).get(supplierId) as { fulfilment: string | null } | undefined;
     const ful = sup?.fulfilment === "delivery" ? "delivery" : "collection";
-    id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number, fulfilment) VALUES (?, ?, ?)`).run(supplierId, poNumber, ful).lastInsertRowid);
+    id = Number(d.prepare(`INSERT INTO purchase_orders (supplier_id, po_number, fulfilment, cut) VALUES (?, ?, ?, ?)`).run(supplierId, poNumber, ful, cutText(cut)).lastInsertRowid);
     if (done) markPO(id, "done");
     const ins = d.prepare(
       `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    for (const l of lines) ins.run(id, l.product_id, l.sku, l.supplier_sku, l.title, l.stock_location, l.need, l.cost_price);
+    for (const l of lines) {
+      ins.run(id, l.product_id, l.sku, l.supplier_sku, l.title, l.stock_location, l.need, l.cost_price);
+      // Dispatched without a purchase order, so those goods were here: counted in now, or this order's own goods would seem to go to them.
+      if (l.sent) moveStock(l.product_id, l.sent, "dispatched, not on a purchase order", poNumber);
+    }
   })();
   return id;
 }
@@ -108,6 +159,8 @@ export type PO = {
   done_at: string | null;
   /** Last time its items or quantities were changed. */
   edited_at: string | null;
+  /** The cut-off it was made with (src/lib/cutoff.ts); null on ones made before this was kept. */
+  cut: string | null;
 };
 export type POLine = {
   id: number;
@@ -124,7 +177,7 @@ export type POLine = {
 };
 
 /** SQL for a product's photo (p = the product, pp = its parent). */
-const PHOTO_SQL = `COALESCE(NULLIF(p.image, ''), json_extract(CASE WHEN json_valid(p.images) THEN p.images END, '$[0]'), json_extract(CASE WHEN json_valid(pp.images) THEN pp.images END, '$[0]'))`;
+export const PHOTO_SQL = `COALESCE(NULLIF(p.image, ''), json_extract(CASE WHEN json_valid(p.images) THEN p.images END, '$[0]'), json_extract(CASE WHEN json_valid(pp.images) THEN pp.images END, '$[0]'))`;
 
 export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   const po = db()
@@ -288,10 +341,30 @@ async function poThumbnails(lines: POLine[]): Promise<Map<number, { cid: string;
   return out;
 }
 
-/** For suppliers set to "send straight away": order any shortfall now. */
+/** Auto or Manual for one supplier's purchase orders. */
+export function setAutoSend(supplierId: number, on: boolean) {
+  const old = db().prepare(`SELECT auto_send FROM suppliers WHERE id = ?`).get(supplierId) as { auto_send: number } | undefined;
+  if (!old || !!old.auto_send === on) return;
+  if (on) skipPassedCutoff(supplierId);
+  db().prepare(`UPDATE suppliers SET auto_send = ? WHERE id = ?`).run(on ? 1 : 0, supplierId);
+}
+
+/** When Auto is pressed, or a cut-off is typed, after that time has gone today, the first automatic order is tomorrow's.
+ *  Otherwise the supplier would be emailed within a minute, before the seller could look at it. */
+export function skipPassedCutoff(supplierId: number): boolean {
+  const { date, time } = ukNow();
+  const s = db().prepare(`SELECT cutoff_time FROM suppliers WHERE id = ?`).get(supplierId) as { cutoff_time: string | null } | undefined;
+  if (!s?.cutoff_time || s.cutoff_time > time) return false;
+  db()
+    .prepare(`INSERT INTO job_runs (key, last_date) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET last_date = excluded.last_date`)
+    .run(`po:${supplierId}`, date);
+  return true;
+}
+
+/** For suppliers on Auto set to "send straight away": order any shortfall now. */
 export async function sendInstantOrders(): Promise<number[]> {
   const ids: number[] = [];
-  const sups = db().prepare(`SELECT id, send_via FROM suppliers WHERE order_mode = 'instant'`).all() as { id: number; send_via: string }[];
+  const sups = db().prepare(`SELECT id, send_via FROM suppliers WHERE order_mode = 'instant' AND auto_send = 1`).all() as { id: number; send_via: string }[];
   for (const s of sups) {
     const id = createPurchaseOrder(s.id);
     if (!id) continue;
@@ -304,6 +377,17 @@ export async function sendInstantOrders(): Promise<number[]> {
     }
   }
   return ids;
+}
+
+/** Runs after every sync: when customer orders have come in since last time (a shop, a CSV or typed by hand),
+ *  suppliers on Auto and "straight away" are ordered from. */
+export async function sendInstantForNewOrders(): Promise<number[]> {
+  const d = db();
+  const last = (d.prepare(`SELECT COALESCE(MAX(id), 0) n FROM orders`).get() as { n: number }).n;
+  const seen = Number((d.prepare(`SELECT last_date FROM job_runs WHERE key = 'po-last-order'`).get() as { last_date: string } | undefined)?.last_date ?? 0);
+  if (last <= seen) return [];
+  d.prepare(`INSERT INTO job_runs (key, last_date) VALUES ('po-last-order', ?) ON CONFLICT(key) DO UPDATE SET last_date = excluded.last_date`).run(String(last));
+  return sendInstantOrders();
 }
 
 /** Book goods in: adds received units to stock. Closes the PO when everything has arrived. */
@@ -321,6 +405,12 @@ export function receivePO(id: number, received: Record<number, number>, userId?:
     const left = (d.prepare(`SELECT COALESCE(SUM(qty - received_qty), 0) n FROM po_lines WHERE po_id = ?`).get(id) as { n: number }).n;
     if (left <= 0) d.prepare(`UPDATE purchase_orders SET status = 'received', received_at = datetime('now') WHERE id = ?`).run(id);
   })();
+}
+
+/** Everything still to come on this PO is in. */
+export function receiveAll(id: number, userId?: number) {
+  const po = getPO(id);
+  if (po) receivePO(id, Object.fromEntries(po.lines.map((l) => [l.id, l.qty - l.received_qty])), userId);
 }
 
 export function cancelPO(id: number) {
@@ -351,7 +441,7 @@ export function restorePO(id: number) {
 export function addableItems(po: PO & { lines: POLine[] }): { id: number; sku: string; title: string | null }[] {
   return db()
     .prepare(
-      `SELECT p.id, p.sku, p.title FROM products p WHERE p.supplier_id = ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)
+      `SELECT p.id, p.sku, p.title FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE ${SUPPLIER_SQL} = ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)
          AND p.id NOT IN (SELECT product_id FROM po_lines WHERE po_id = ? AND product_id IS NOT NULL) ORDER BY p.sku`,
     )
     .all(po.supplier_id, po.id) as { id: number; sku: string; title: string | null }[];
@@ -389,6 +479,70 @@ export function editPO(id: number, qty: Record<number, number>, add?: { sku: str
   return null;
 }
 
+/**
+ * Orders that were just dispatched (on their shop, or marked here) or deleted no longer need goods bought.
+ *  - Goods on a purchase order already with the supplier and not booked in yet are taken to be the ones they used.
+ *  - Otherwise the goods came from elsewhere: those units are counted in, and come off a purchase order made for them
+ *    that has not gone to the supplier. What other waiting orders need, and anything added by hand, stays on it.
+ * What was counted in is kept on the order (goods_in), so goodsNeededAgain can take it back.
+ * Returns the numbers of the purchase orders changed.
+ */
+export function goodsNotNeeded(orderIds: number[]): string[] {
+  const d = db();
+  const changed = new Set<string>();
+  const order = d.prepare(`SELECT o.created_at, o.order_ref FROM orders o WHERE o.id = ? AND (o.status = 'shipped' OR (o.status = 'deleted' AND o.deleted_from != 'cancelled')) AND NOT ${TO_BUY_FOR} AND o.goods_in IS NULL`);
+  const items = d.prepare(`SELECT product_id AS id, SUM(qty) AS qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id`);
+  const poLines = d.prepare(
+    `SELECT l.id, l.po_id, l.qty, l.qty - l.received_qty AS open, po.created_at, ${UNSENT} AS unsent
+     FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.product_id = ? AND po.status = 'open' ORDER BY po.id DESC`,
+  );
+  const level = d.prepare(
+    `SELECT MAX(COALESCE(p.keep_qty, 0), 0) - p.stock_qty AS short,
+       COALESCE((SELECT SUM(i.qty) FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id = p.id AND ${TO_BUY_FOR}), 0) AS waiting
+     FROM products p WHERE p.id = ?`,
+  );
+  const sum = (x: { open: number }[]) => x.reduce((a, l) => a + l.open, 0);
+  d.transaction(() => {
+    for (const orderId of orderIds) {
+      const o = order.get(orderId) as { created_at: string; order_ref: string } | undefined;
+      if (!o) continue;
+      const counted: Record<number, number> = {};
+      for (const g of items.all(orderId) as { id: number; qty: number }[]) {
+        const lines = poLines.all(g.id) as { id: number; po_id: number; qty: number; open: number; created_at: string; unsent: number }[];
+        const { short, waiting } = level.get(g.id) as { short: number; waiting: number };
+        const elsewhere = Math.min(g.qty, short - waiting - sum(lines.filter((l) => !l.unsent)));
+        if (elsewhere <= 0) continue;
+        counted[g.id] = elsewhere;
+        moveStock(g.id, elsewhere, "dispatched, not on a purchase order", o.order_ref);
+        const unsent = lines.filter((l) => l.unsent);
+        let off = Math.min(elsewhere, sum(unsent) - Math.max(0, Math.min(short - elsewhere, waiting)));
+        for (const l of unsent) {
+          if (off <= 0) break;
+          if (l.created_at < o.created_at) continue; // made before this order came in, so not for it
+          const q = Math.min(off, l.open);
+          off -= q;
+          const po = getPO(l.po_id)!;
+          // Nothing left on it: the whole purchase order goes.
+          if (q >= l.qty && po.lines.length === 1) deletePO(po.id);
+          else editPO(po.id, { [l.id]: l.qty - q });
+          changed.add(po.po_number);
+        }
+      }
+      d.prepare(`UPDATE orders SET goods_in = ? WHERE id = ?`).run(JSON.stringify(counted), orderId);
+    }
+  })();
+  return [...changed];
+}
+
+/** An order put back to awaiting dispatch needs its goods again: undoes goodsNotNeeded, so they show under To order. */
+export function goodsNeededAgain(orderId: number) {
+  const d = db();
+  const o = d.prepare(`SELECT o.goods_in, o.order_ref FROM orders o WHERE o.id = ? AND ${TO_BUY_FOR} AND o.goods_in IS NOT NULL`).get(orderId) as { goods_in: string; order_ref: string } | undefined;
+  if (!o) return;
+  for (const [id, qty] of Object.entries(JSON.parse(o.goods_in) as Record<string, number>)) moveStock(Number(id), -qty, "waiting for dispatch again", o.order_ref);
+  d.prepare(`UPDATE orders SET goods_in = NULL WHERE id = ?`).run(orderId);
+}
+
 export const sendsByEmail = (via: string | null | undefined) => !via || via === "email" || via === "both";
 
 /** International number for wa.me links: UK 07... becomes 447... */
@@ -421,15 +575,16 @@ export function waLink(number: string | null | undefined, text: string) {
   return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
-/** Open POs sorted into the three piles shown on the Purchase orders page. */
+/** Open POs sorted into the piles shown on the Purchase orders page. One stays in a pile until its goods are booked in. */
 export function poQueues() {
-  const open = listPOs(500).filter((p) => p.status === "open");
+  const open = listPOs(5000).filter((p) => p.status === "open");
   const waiting = open.filter((p) => !p.done_at);
   return {
     toSend: waiting.filter((p) => p.send_via !== "webstore"),
     toPay: waiting.filter((p) => p.send_via === "webstore" && !p.paid_at),
     paidToNotify: waiting.filter((p) => p.send_via === "webstore" && p.paid_at),
-    toCollect: open.filter((p) => p.fulfilment !== "delivery" && (p.email_status === "sent" || p.whatsapp_sent_at || p.paid_at || p.done_at)),
+    toCollect: open.filter((p) => p.done_at && p.fulfilment !== "delivery"),
+    toArrive: open.filter((p) => p.done_at && p.fulfilment === "delivery"),
   };
 }
 

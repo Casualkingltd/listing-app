@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { db } from "../db";
-import { api, ApiError, appUrl, carrierFor, getAccount, readCreds, saveCreds, type Creds, type PublishInput, type PublishResult } from "./common";
+import { api, ApiError, appUrl, carrierFor, getAccount, readCreds, saveCreds, type Dispatched, type OpenOrder, type Creds, type PublishInput, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 
 // Etsy Open API v3. An Etsy seller app only opens its owner's own shop, so each shop has its own
@@ -235,13 +235,14 @@ type Receipt = {
   transactions: { transaction_id: number; sku: string; title: string; quantity: number; price: { amount: number; divisor: number } }[];
 };
 
-export async function etsyFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
+/** Paid orders placed since then. waiting: only the ones not dispatched yet. */
+export async function etsyFetchOrders(accountId: number, since: Date, waiting = false): Promise<NormalOrder[]> {
   const shop = shopId(accountId);
   const out: NormalOrder[] = [];
   for (let offset = 0; offset < 2000; offset += 100) {
     const r = await call<{ results: Receipt[]; count: number }>(
       accountId,
-      `/shops/${shop}/receipts?was_paid=true&limit=100&offset=${offset}&min_created=${Math.floor(since.getTime() / 1000)}`,
+      `/shops/${shop}/receipts?was_paid=true${waiting ? "&was_shipped=false" : ""}&limit=100&offset=${offset}&min_created=${Math.floor(since.getTime() / 1000)}`,
     );
     for (const o of r.results) {
       if (o.status === "Canceled") continue;
@@ -260,6 +261,39 @@ export async function etsyFetchOrders(accountId: number, since: Date): Promise<N
         items: o.transactions.map((t) => ({ sku: t.sku, title: t.title, qty: t.quantity, price: t.price.amount / t.price.divisor, external_line_id: String(t.transaction_id) })),
       });
     }
+    if (r.results.length < 100) break;
+  }
+  return out;
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+/** Which of these orders Etsy already shows as dispatched or cancelled. Asks for the shop's receipts of the same days. */
+export async function etsyDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  type Sent = { receipt_id: number; status: string; is_shipped?: boolean; shipments?: { tracking_code?: string | null; carrier_name?: string | null; shipment_notification_timestamp?: number | null }[] };
+  const want = new Set(orders.map((o) => o.order_ref));
+  const days = orders.map((o) => new Date(o.order_date.replace(" ", "T") + "Z").getTime() / 1000).filter(Number.isFinite);
+  if (!days.length) return [];
+  const from = Math.floor(Math.min(...days)) - 86400;
+  const to = Math.ceil(Math.max(...days)) + 86400;
+  const out: Dispatched[] = [];
+  for (let offset = 0; offset < 2000; offset += 100) {
+    const r = await call<{ results: Sent[] }>(accountId, `/shops/${shopId(accountId)}/receipts?was_paid=true&was_shipped=true&limit=100&offset=${offset}&min_created=${from}&max_created=${to}`);
+    for (const o of r.results) {
+      if (!o.is_shipped || o.status === "Canceled" || !want.has(String(o.receipt_id))) continue;
+      const s = o.shipments?.find((x) => x.tracking_code) ?? o.shipments?.[0];
+      out.push({
+        order_ref: String(o.receipt_id),
+        shipped_at: s?.shipment_notification_timestamp ? new Date(s.shipment_notification_timestamp * 1000).toISOString() : null,
+        tracking: s?.tracking_code,
+        carrier: s?.carrier_name,
+      });
+    }
+    if (r.results.length < 100 || out.length >= want.size) break;
+  }
+  for (let offset = 0; offset < 2000; offset += 100) {
+    const r = await call<{ results: Sent[] }>(accountId, `/shops/${shopId(accountId)}/receipts?was_canceled=true&limit=100&offset=${offset}&min_created=${from}&max_created=${to}`);
+    for (const o of r.results) if (/^cancell?ed$/i.test(o.status) && want.has(String(o.receipt_id))) out.push({ order_ref: String(o.receipt_id), state: "cancelled" });
     if (r.results.length < 100) break;
   }
   return out;

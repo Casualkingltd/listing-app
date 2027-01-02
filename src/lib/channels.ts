@@ -11,7 +11,7 @@ export const MasterSchema = z.object({
   sku_words: z
     .string()
     .describe("Short SKU body for the seller's stock system: product type in Title case, then colour as a 3-letter code, joined with hyphens, e.g. 'Hoodie-BLK', 'Joggers-GRY', 'Socks-MIX'. Colour codes: BLK WHT GRY NVY BLU RED GRN PNK PUR YEL ORG BRN BGE CRM MIX. No size, no brand, no supplier code, no spaces, max 12 characters (the whole SKU, with the shop code and size, must fit in 20)"),
-  brand: z.string().nullable().describe("Brand, or null if unbranded/unknown"),
+  brand: z.string().nullable().describe("The seller's own brand if they gave one, never the supplier's brand from the page or photos. Otherwise null"),
   mpn: z.string().nullable().describe("Manufacturer part number if known"),
   gtin: z.string().nullable().describe("EAN/UPC/barcode only if it appears in the sources, never invented"),
   condition: z.string().describe("New, Used, Refurbished etc. Default New"),

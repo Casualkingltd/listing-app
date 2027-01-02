@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { aiKey } from "./aiKey";
+import { SITE_TEXT_RULE, cleanSiteList } from "./siteText";
 
 // Add product → the price research (and the fallback of "Read everything with AI"): looks at the product photos, the link and anything typed, and picks
 // the seller's own category and AI prompt from their lists, says who the product is for, collects key
@@ -36,6 +37,8 @@ export async function suggestProduct(input: {
     text: [
       `${input.images.length ? `Above are ${input.images.length} photo(s) of ONE product` : "This is ONE product"} a UK seller is about to list on eBay, Amazon and other marketplaces.`,
       "Pick from the seller's own lists below by id. Getting who it is for right matters most: a men's product in a women's category is refused by eBay (its Department has no match). If the photos and text disagree, trust the text.",
+      SITE_TEXT_RULE,
+      "Never write the supplier's or maker's brand in the product name or features.",
       `THE SELLER'S CATEGORIES (id: path):\n${input.categories.map((c) => `${c.id}: ${c.path}`).join("\n") || "(none)"}`,
       `THE SELLER'S AI PROMPTS (id: name):\n${input.prompts.map((p) => `${p.id}: ${p.name}`).join("\n") || "(none)"}`,
       input.typed ? `WHAT THE SELLER TYPED:\n${input.typed.slice(0, 4000)}` : null,
@@ -56,6 +59,6 @@ export async function suggestProduct(input: {
     ...s,
     category_id: input.categories.some((c) => c.id === s.category_id) ? s.category_id : 0,
     prompt_id: input.prompts.some((p) => p.id === s.prompt_id) ? s.prompt_id : 0,
-    features: s.features.map((x) => x.trim()).filter(Boolean).slice(0, 8),
+    features: cleanSiteList(s.features).map((x) => x.trim()).slice(0, 8),
   };
 }

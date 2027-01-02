@@ -2,11 +2,13 @@ import crypto from "node:crypto";
 import { getSettings } from "../settings";
 import { matchByRules, toAccepted } from "../valueMatch";
 import { audiencesIn, sameAudience } from "../audience";
-import { api, ApiError, carrierFor, ebayPackage, readCreds, saveCreds, type ChannelField, type PublishInput, type ValueCheck, type PublishResult } from "./common";
+import { api, ApiError, carrierFor, ebayPackage, inGroups, type Dispatched, type OpenOrder, readCreds, saveCreds, type ChannelField, type PublishInput, type ValueCheck, type PublishResult } from "./common";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
 import { eanFor } from "../skus";
 import { ebayKeys } from "../ebayKeys";
+import { COLOUR_PHOTO_MAX } from "../colourPhotos";
+import { packOf, samePack } from "../packSize";
 
 // eBay Sell APIs (Inventory, Fulfillment, Account, Taxonomy), eBay UK.
 // App keys: Settings → Channels and integration → eBay keys (stored encrypted), or Railway Variables.
@@ -42,6 +44,7 @@ export function ebayAuthUrl(state: string) {
     response_type: "code",
     scope: SCOPES.join(" "),
     state,
+    prompt: "login", // always asks who is signing in: otherwise eBay takes whoever used this browser last
   });
   return `${AUTH}/oauth2/authorize?${q}`;
 }
@@ -55,14 +58,33 @@ export async function ebayFinishAuth(accountId: number, code: string) {
       body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: ebayKeys().runame }).toString(),
     },
   );
+  const { checkNewLogin, moveListingsToOwner, shopSharingListings, shopWithLogin } = await import("../ebayStores");
+  const { before, now } = await checkNewLogin(accountId, t.access_token);
+  // The shop whose eBay account this one was signed in to until now (after Disconnect, its listings still tell).
+  const owner = !now || before === now ? null : before ? await shopWithLogin(before, accountId) : shopSharingListings(accountId);
   saveCreds(accountId, {
+    ...(now ? { login: now } : {}),
     access_token: t.access_token,
     access_expires: Date.now() + (t.expires_in - 120) * 1000,
     refresh_token: t.refresh_token,
     refresh_expires: Date.now() + t.refresh_token_expires_in * 1000,
     scopes: SCOPES.join(" "),
   });
+  if (owner) return moveListingsToOwner(accountId, owner);
+  const same = now ? await shopWithLogin(now, accountId) : null;
+  return same ? `Warning: this shop and ${same.name} are both signed in to the eBay account "${now}", so they share one listing for each product. If that is not right, press Connect again on the shop that is wrong and sign in with its own eBay login.` : null;
 }
+
+/** The eBay username behind an access token (Trading API GetUser, which takes the same sign-in). */
+export async function ebayLoginOfToken(accessToken: string): Promise<string | null> {
+  const xml = await api<unknown>(`${API}/ws/api.dll`, {
+    method: "POST",
+    headers: { "content-type": "text/xml", "x-ebay-api-call-name": "GetUser", "x-ebay-api-siteid": "3", "x-ebay-api-compatibility-level": "1193", "x-ebay-api-iaf-token": accessToken },
+    body: `<?xml version="1.0" encoding="utf-8"?><GetUserRequest xmlns="urn:ebay:apis:eBLBaseComponents"/>`,
+  });
+  return (typeof xml === "string" && xml.match(/<UserID>([^<]+)<\/UserID>/)?.[1].trim()) || null;
+}
+export const ebayLoginOf = async (accountId: number) => ebayLoginOfToken(await token(accountId));
 
 async function token(accountId: number): Promise<string> {
   const c = readCreds(accountId);
@@ -351,7 +373,8 @@ export async function ebayPublish(p: PublishInput): Promise<PublishResult> {
         aspects: fixedAspects,
         imageUrls: p.imageUrls.slice(0, 24),
         ...(p.extra.Brand ? { brand: String(p.extra.Brand) } : {}),
-        ...(master.mpn ? { mpn: String(master.mpn) } : {}),
+        // eBay takes the brand only together with a part number (error 25002 "BrandMPN" without one).
+        ...(master.mpn || p.extra.Brand ? { mpn: String(master.mpn || "Does not apply") } : {}),
         ean: [eanFor(p.ean, master.gtin as string | null)],
       },
     },
@@ -456,6 +479,19 @@ export function cleanAspects(a: Record<string, string[]>): Record<string, string
   return out;
 }
 
+/**
+ * The photos eBay gets for each variation, and the choice they change with (its name for Colour).
+ * eBay shows a variation's photos only when the group says which choice they belong to, and then adds them to the
+ * listing's own photos. So a variation sends its main photo, then only photos the listing does not show already.
+ * Without a colour, or with the same main photo for every colour, there is nothing to change between.
+ */
+export function variationPhotos(shared: string[], variants: NonNullable<PublishInput["variants"]>, options: Record<string, string>[]): { variesBy: string | null; photos: string[][] } {
+  const all = variants.map((v) => (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl] : shared));
+  const colour = options.flatMap((o) => Object.keys(o)).find((n) => /colou?r/i.test(n)) ?? null;
+  const variesBy = colour && new Set(all.map((x) => x[0])).size > 1 ? colour : null;
+  return { variesBy, photos: all.map((x) => (variesBy ? x.filter((u, i) => i === 0 || !shared.includes(u)).slice(0, COLOUR_PHOTO_MAX) : x.slice(0, 24))) };
+}
+
 /** A product with variations: one inventory item per variation, grouped, then published as one listing. */
 async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const l = p.listing;
@@ -475,6 +511,8 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
   const condition = conditionEnum(l.condition ?? p.extra.Condition);
   const title = String(l.title).slice(0, 80);
   const description = String(l.description_html ?? "");
+  const shared = p.imageUrls.slice(0, 24);
+  const { variesBy, photos } = variationPhotos(shared, variants, ebayOpts);
 
   for (const [i, v] of variants.entries()) {
     if (v.price == null) throw new Error(`Set a price for variation ${v.sku}.`);
@@ -487,7 +525,7 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
         product: {
           title,
           description: itemDescription(description),
-          imageUrls: (v.imageUrls?.length ? v.imageUrls : v.imageUrl ? [v.imageUrl, ...p.imageUrls.filter((u) => u !== v.imageUrl)] : p.imageUrls).slice(0, 24),
+          imageUrls: photos[i],
           aspects: cleanAspects({ ...fixed, ...Object.fromEntries(Object.entries(ebayOpts[i]).map(([k, x]) => [k, [x]])) }),
           ean: [eanFor(v.ean ?? p.ean, null)],
         },
@@ -499,10 +537,10 @@ async function ebayPublishGroup(p: PublishInput): Promise<PublishResult> {
     json: {
       title,
       description,
-      imageUrls: p.imageUrls.slice(0, 24),
+      imageUrls: shared,
       aspects: fixed,
       variantSKUs: variants.map((v) => v.sku),
-      variesBy: { specifications: names.map((n) => ({ name: n, values: [...new Set(ebayOpts.map((o) => o[n]).filter(Boolean))] })) },
+      variesBy: { ...(variesBy ? { aspectsImageVariesBy: [variesBy] } : {}), specifications: names.map((n) => ({ name: n, values: [...new Set(ebayOpts.map((o) => o[n]).filter(Boolean))] })) },
     },
   }));
 
@@ -576,12 +614,17 @@ type EbayOrder = {
       };
     };
   }[];
-  lineItems: { lineItemId: string; legacyItemId?: string; legacyVariationId?: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
+  lineItems: { lineItemFulfillmentInstructions?: { shipByDate?: string }; lineItemId: string; legacyItemId?: string; legacyVariationId?: string; sku?: string; title: string; quantity: number; lineItemCost?: { value: string } }[];
 };
 
-export async function ebayFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
+/**
+ * Orders placed since then. waiting: every order not dispatched yet instead, whatever its date (eBay keeps 90 days). eBay leaves
+ * an order out until it is paid, with the date it was placed, so one paid late is only found this way.
+ */
+export async function ebayFetchOrders(accountId: number, since: Date, waiting = false): Promise<NormalOrder[]> {
   const out: NormalOrder[] = [];
-  let path = `/sell/fulfillment/v1/order?limit=200&filter=${encodeURIComponent(`creationdate:[${since.toISOString()}..]`)}`;
+  const filter = waiting ? "orderfulfillmentstatus:{NOT_STARTED|IN_PROGRESS}" : `creationdate:[${since.toISOString()}..]`;
+  let path = `/sell/fulfillment/v1/order?limit=200&filter=${encodeURIComponent(filter)}`;
   for (let page = 0; page < 20 && path; page++) {
     const r = await call<{ orders?: EbayOrder[]; next?: string }>(accountId, path);
     for (const o of r.orders ?? []) {
@@ -602,6 +645,8 @@ export async function ebayFetchOrders(accountId: number, since: Date): Promise<N
         email: ship?.shipTo?.email ?? o.buyer?.buyerRegistrationAddress?.email,
         shipping_service: ship?.shippingServiceCode,
         total: o.pricingSummary?.total ? Number(o.pricingSummary.total.value) : null,
+        // The soonest of its items.
+        ship_by: o.lineItems.map((li) => li.lineItemFulfillmentInstructions?.shipByDate).filter(Boolean).sort()[0] ?? null,
         items: o.lineItems.map((li) => ({
           sku: li.sku ?? null,
           title: li.title,
@@ -614,6 +659,29 @@ export async function ebayFetchOrders(accountId: number, since: Date): Promise<N
       });
     }
     path = r.next ? r.next.replace(API, "") : "";
+  }
+  return out;
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+/** What eBay says about these orders: fully dispatched (with the tracking number added there), cancelled, or still waiting. Another seller's orders are left out. */
+export async function ebayDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  const refs = orders.map((o) => o.order_ref).filter((r) => /^[\d-]+$/.test(r));
+  const done = (await inGroups(refs, 50, async (g) => (await call<{ orders?: EbayOrder[] }>(accountId, `/sell/fulfillment/v1/order?orderIds=${g.map(encodeURIComponent).join(",")}`)).orders ?? []));
+  const out: Dispatched[] = [];
+  for (const o of done) {
+    if (o.cancelStatus?.cancelState === "CANCELED" || o.orderFulfillmentStatus !== "FULFILLED") {
+      out.push({ order_ref: o.orderId, state: o.cancelStatus?.cancelState === "CANCELED" ? "cancelled" : "waiting" });
+      continue;
+    }
+    try {
+      const r = await call<{ fulfillments?: { shipmentTrackingNumber?: string; shippingCarrierCode?: string; shippedDate?: string }[] }>(accountId, `/sell/fulfillment/v1/order/${encodeURIComponent(o.orderId)}/shipping_fulfillment`);
+      const f = r.fulfillments?.find((x) => x.shipmentTrackingNumber) ?? r.fulfillments?.[0];
+      out.push({ order_ref: o.orderId, shipped_at: f?.shippedDate, tracking: f?.shipmentTrackingNumber, carrier: f?.shippingCarrierCode });
+    } catch (e) {
+      out.push({ order_ref: o.orderId, problem: e instanceof Error ? e.message : String(e) });
+    }
   }
   return out;
 }
@@ -816,6 +884,10 @@ const sameName = (a: string, b: string) => {
   const n = (x: string) => x.toLowerCase().replace(/colou?r/g, "colour").replace(/[^a-z0-9]+/g, "");
   return n(a) === n(b);
 };
+/** eBay's detail for a name. A product's "Size" is "UK Shoe Size" in eBay's shoe categories, which have no plain Size. */
+const aspectFor = (meta: EbayAspect[], name: string) =>
+  meta.find((a) => sameName(a.localizedAspectName, name)) ??
+  (/^(shoe )?size$/i.test(name.trim()) ? meta.find((a) => /^uk (shoe )?size$/i.test(a.localizedAspectName)) : undefined);
 /** Values eBay wants from its list only: selection-only details, and sizes (eBay no longer takes custom sizes in many categories). */
 const strictAspect = (a: EbayAspect, cat: string) =>
   a.aspectConstraint?.aspectMode === "SELECTION_ONLY" || /\bsize\b/i.test(a.localizedAspectName) || strictLearned(cat).includes(a.localizedAspectName.toLowerCase());
@@ -849,7 +921,7 @@ function onlyListed(m: EbayAspect, allowed: string[], vals: string[], map: Recor
 async function acceptedAspects(meta: EbayAspect[], cat: string, aspects: Record<string, string[]>): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   for (const [name, vals] of Object.entries(aspects)) {
-    const m = meta.find((a) => sameName(a.localizedAspectName, name));
+    const m = aspectFor(meta, name);
     const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
     if (!m || !allowed.length) {
       out[name] = vals;
@@ -862,12 +934,19 @@ async function acceptedAspects(meta: EbayAspect[], cat: string, aspects: Record<
   return out;
 }
 
+/** eBay's detail for a variation name. Where eBay needs a Size and the product has a Waist instead, the waist is the Size. */
+function optionAspect(meta: EbayAspect[], names: string[], n: string): EbayAspect | undefined {
+  const size = meta.find((a) => sameName(a.localizedAspectName, "Size"));
+  if (size?.aspectConstraint?.aspectRequired && /^waist( size)?$/i.test(n.trim()) && !names.some((x) => sameName(x, "Size"))) return size;
+  return aspectFor(meta, n);
+}
+
 /** Variation options with eBay's names and accepted values. Two variations never end up the same. */
 async function acceptedOptions(meta: EbayAspect[], cat: string, variants: { options: Record<string, string> }[]): Promise<Record<string, string>[]> {
   const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
   const maps: Record<string, { to: string; values: Record<string, string> }> = {};
   for (const n of names) {
-    const m = meta.find((a) => sameName(a.localizedAspectName, n));
+    const m = optionAspect(meta, names, n);
     const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
     const vals = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
     maps[n] = { to: m?.localizedAspectName ?? n, values: m && allowed.length ? await toAccepted("ebay", cat, m.localizedAspectName, vals, allowed, strictAspect(m, cat)) : {} };
@@ -889,7 +968,7 @@ export async function ebayCheckValues(p: PublishInput): Promise<ValueCheck[]> {
   const { cat, meta } = await fitCategory(p);
   const variants = p.variants ?? [];
   const optionNames = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
-  const isOption = (k: string) => optionNames.some((n) => sameName(n, k));
+  const isOption = (k: string) => optionNames.some((n) => sameName(n, k) || sameName(optionAspect(meta, optionNames, n)?.localizedAspectName ?? n, k));
   const fields: Record<string, string[]> = {};
   for (const n of optionNames) fields[n] = [...new Set(variants.map((v) => v.options[n]).filter(Boolean))];
   const specifics = (Array.isArray(l.item_specifics) ? l.item_specifics : []) as { name: string; value: string }[];
@@ -897,7 +976,7 @@ export async function ebayCheckValues(p: PublishInput): Promise<ValueCheck[]> {
   for (const [k, v] of Object.entries(p.channelFields?.ebay ?? {})) if (String(v).trim() && !isOption(k)) fields[k] = [String(v).trim()];
   const rows: ValueCheck[] = [];
   for (const [name, vals] of Object.entries(fields)) {
-    const m = meta.find((a) => sameName(a.localizedAspectName, name));
+    const m = optionNames.includes(name) ? optionAspect(meta, optionNames, name) : aspectFor(meta, name);
     const allowed = m?.aspectValues?.map((x) => x.localizedValue) ?? [];
     if (!m || !allowed.length) continue;
     const strict = strictAspect(m, cat);
@@ -1045,6 +1124,24 @@ export async function ebayRemove(accountId: number, sku: string, variantSkus: st
   await call(accountId, `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`, { method: "DELETE" }).catch((e) => (gone(e) ? null : Promise.reject(e)));
 }
 
+// ---------- Similar items ----------
+
+/** New fixed-price items on eBay UK for these words, best match first, and the brands among them. */
+export async function ebaySearch(accountId: number, query: string, excludeItemIds: string[] = []): Promise<{ items: { title: string; url: string; seller: string }[]; brands: string[] }> {
+  type Found = {
+    itemSummaries?: { legacyItemId?: string; title?: string; itemWebUrl?: string; seller?: { username?: string } }[];
+    refinement?: { aspectDistributions?: { localizedAspectName?: string; aspectValueDistributions?: { localizedAspectValue?: string }[] }[] };
+  };
+  const q = query.replace(/[^\p{L}\p{N}\s'&-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (!q) return { items: [], brands: [] };
+  const filter = encodeURIComponent("buyingOptions:{FIXED_PRICE},conditions:{NEW},itemLocationCountry:GB");
+  const r = await call<Found>(accountId, `/buy/browse/v1/item_summary/search?q=${encodeURIComponent(q)}&filter=${filter}&fieldgroups=MATCHING_ITEMS,ASPECT_REFINEMENTS&limit=100`);
+  return {
+    items: (r.itemSummaries ?? []).filter((i) => !excludeItemIds.includes(String(i.legacyItemId ?? ""))).map((i) => ({ title: String(i.title ?? ""), url: String(i.itemWebUrl ?? ""), seller: String(i.seller?.username ?? "") })),
+    brands: (r.refinement?.aspectDistributions ?? []).filter((a) => a.localizedAspectName === "Brand").flatMap((a) => a.aspectValueDistributions ?? []).map((v) => String(v.localizedAspectValue ?? "")).filter(Boolean),
+  };
+}
+
 // ---------- Prices of similar items ----------
 
 export type MarketPrices = { count: number; low: number; middle: number; high: number; examples: { title: string; price: number; url: string }[] };
@@ -1053,14 +1150,17 @@ export type MarketPrices = { count: number; low: number; middle: number; high: n
  * What similar new items sell for on eBay UK now (item price plus postage), from eBay's Browse search:
  * the cheapest quarter, the middle and the dearest quarter, ignoring the far ends. Null when too few are found.
  */
-export async function ebayMarketPrices(accountId: number, query: string, excludeItemIds: string[] = []): Promise<MarketPrices | null> {
+export async function ebayMarketPrices(accountId: number, query: string, excludeItemIds: string[] = [], product = query): Promise<MarketPrices | null> {
   type Summary = { legacyItemId?: string; title?: string; price?: { value?: string; currency?: string }; shippingOptions?: { shippingCost?: { value?: string } }[]; itemWebUrl?: string };
-  const q = query.replace(/[^\p{L}\p{N}\s'&-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
-  if (!q) return null;
+  const pack = packOf(product);
+  const words = query.replace(/[^\p{L}\p{N}\s'&-]+/gu, " ").replace(/\s+/g, " ").trim();
+  const q = (pack && packOf(words)?.count !== pack.count ? `${pack.words} ${words}` : words).slice(0, 100);
+  if (!words) return null;
   const filter = encodeURIComponent("buyingOptions:{FIXED_PRICE},conditions:{NEW},itemLocationCountry:GB,priceCurrency:GBP");
   const r = await call<{ itemSummaries?: Summary[] }>(accountId, `/buy/browse/v1/item_summary/search?q=${encodeURIComponent(q)}&filter=${filter}&limit=60`);
   const items = (r.itemSummaries ?? [])
     .filter((i) => i.price?.currency === "GBP" && Number(i.price.value) > 0 && !excludeItemIds.includes(String(i.legacyItemId ?? "")))
+    .filter((i) => !pack || samePack(String(i.title ?? ""), pack.count))
     .map((i) => ({ title: String(i.title ?? ""), price: Math.round((Number(i.price!.value) + (Number(i.shippingOptions?.[0]?.shippingCost?.value) || 0)) * 100) / 100, url: String(i.itemWebUrl ?? "") }));
   if (items.length < 4) return null;
   const sorted = [...items].sort((a, b) => a.price - b.price);

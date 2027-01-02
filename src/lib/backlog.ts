@@ -50,6 +50,12 @@ function categoryFilter(accountId: number): Set<number> | null {
   return out;
 }
 
+/** Whether this account sells products of this category (accounts with no categories picked sell everything). */
+export function suitsAccount(accountId: number, categoryId: number | null): boolean {
+  const cats = categoryFilter(accountId);
+  return !cats || cats.has(categoryId ?? NO_CATEGORY);
+}
+
 export function skipBacklog(accountId: number, productIds: number[]) {
   const ins = db().prepare(`INSERT OR IGNORE INTO backlog_skips (account_id, product_id) VALUES (?, ?)`);
   for (const id of productIds) ins.run(accountId, id);
@@ -121,8 +127,10 @@ export async function writeMissingListing(productId: number, channelKey: string)
     variantText: variantSummary(listVariants(p.id)),
     sizeChart: (await import("./sizeCharts")).parseChart(p.size_chart),
     defaultsText: (await import("./listingDefaults")).defaultsForAi(p.id),
+    ownBrands: (await import("./listingDefaults")).ownBrandNames(p.id),
     refImages: (() => { try { return JSON.parse(p.ref_images || "[]") as string[]; } catch { return []; } })(),
     refText: p.ref_text ?? null,
+    keywords: (await import("./keywords")).keywordsForAi((await import("./keywords")).getKeywords(p.id)),
   });
   let data: unknown;
   if (channelKey.startsWith("c_")) {

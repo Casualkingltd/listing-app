@@ -1,5 +1,6 @@
 import { db, type Account, type ListingRow, type ProductRow, type Supplier } from "./db";
 import { CHANNELS, type Generation } from "./channels";
+import { forAmazon } from "./amazonPhotos";
 
 export type Product = Omit<ProductRow, "images" | "master"> & {
   images: string[];
@@ -96,6 +97,8 @@ export function imagesForChannel(p: { images: string[]; channel_main: string | n
     only = p.channel_only ? JSON.parse(p.channel_only) : {};
   } catch {}
   let images = p.images.filter((i) => !only[i] || only[i] === listingKey);
+  // Photos with seller or delivery badges are left off Amazon.
+  if (listingKey === "amazon") images = forAmazon(images);
   let order: string[] = [];
   try {
     order = (p.channel_order ? (JSON.parse(p.channel_order) as Record<string, string[]>)[listingKey] : null) ?? [];

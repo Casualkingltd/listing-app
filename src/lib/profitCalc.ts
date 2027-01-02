@@ -123,8 +123,14 @@ export const CATEGORIES: Category[] = [
   { key: "other", label: "Other", amazon: flat(15) },
 ];
 
-/** An account's price from your selling price: markup %, then a fixed amount, then the price ending. */
-export function markupPrice(base: number, m: { pct?: number; add?: number; ending?: string; addVat?: number }): number {
+/** A price moved by an account's difference from the other shops. Left as it is if that would take it to nothing. */
+export function withGap(price: number, gap: number): number {
+  const p = r2(price + gap);
+  return p > 0 ? p : price;
+}
+
+/** An account's price from your selling price: markup %, then a fixed amount, then the price ending, then its difference from the other shops. */
+export function markupPrice(base: number, m: { pct?: number; add?: number; ending?: string; addVat?: number; gap?: number }): number {
   let p = base * (1 + (m.pct || 0) / 100) + (m.add || 0);
   // Account set to "prices do not include VAT": VAT goes on top.
   if (m.addVat) p *= 1 + m.addVat / 100;
@@ -133,7 +139,7 @@ export function markupPrice(base: number, m: { pct?: number; add?: number; endin
     const whole = Math.floor(p);
     p = whole + cents >= p - 1e-9 ? whole + cents : whole + 1 + cents;
   }
-  return Math.round(p * 100) / 100;
+  return withGap(r2(p), m.gap || 0);
 }
 
 /** The item price that gives a target profit (pct of what the buyer pays, or pounds) on one account.

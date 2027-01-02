@@ -757,6 +757,97 @@ const MIGRATIONS: string[] = [
   // GS1 barcodes used for OnBuy only (src/lib/onbuyBarcodes.ts); eBay and Amazon keep using products.ean.
   `ALTER TABLE products ADD COLUMN onbuy_ean TEXT;
    CREATE UNIQUE INDEX products_onbuy_ean ON products(onbuy_ean) WHERE onbuy_ean IS NOT NULL;`,
+  // A cost added after an item sold is used for those past sales, wherever it is typed (product page, SKU table,
+  // Stock, Profit). Only sales with no cost take it: one already recorded stays when the cost changes later.
+  `CREATE TRIGGER products_cost_past_sales AFTER UPDATE OF cost_price ON products WHEN NEW.cost_price IS NOT NULL
+   BEGIN
+     UPDATE order_items SET unit_cost = NEW.cost_price
+     WHERE unit_cost IS NULL AND (product_id = NEW.id OR product_id IN (SELECT id FROM products WHERE parent_id = NEW.id AND cost_price IS NULL));
+   END;
+   UPDATE order_items SET unit_cost = (SELECT COALESCE(p.cost_price, pp.cost_price) FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id = order_items.product_id)
+     WHERE unit_cost IS NULL AND product_id IS NOT NULL;`,
+  // Products Claude added from folders (Settings → Claude, src/lib/claudeImport.ts). ref: the folder ("Kapton/1"), once only.
+  // meta: what was sent with it; checks and version: what was found the last time the listings were checked.
+  `CREATE TABLE claude_imports (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     ref TEXT NOT NULL COLLATE NOCASE UNIQUE,
+     product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
+     state TEXT NOT NULL DEFAULT 'working',      -- working, ready or failed
+     step TEXT NOT NULL DEFAULT '',
+     error TEXT,
+     meta TEXT NOT NULL,
+     photo_hash TEXT,
+     checks TEXT,
+     version TEXT,
+     user_id INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
+  // Purchase orders: Auto or Manual for each supplier, in place of one switch for all of them (Settings → Miscellaneous).
+  // Daily cut-off suppliers keep what that switch said. "Straight away" ones start on Manual: they now also order when
+  // a shop's own orders come in (it was CSV imports only), so that waits until the seller presses Auto.
+  `ALTER TABLE suppliers ADD COLUMN auto_send INTEGER NOT NULL DEFAULT 0;
+   UPDATE suppliers SET auto_send = 1 WHERE order_mode != 'instant' AND EXISTS (SELECT 1 FROM settings WHERE key = 'po_auto_send' AND value = '1');
+   DELETE FROM settings WHERE key = 'po_auto_send';
+   INSERT INTO job_runs (key, last_date) SELECT 'po-last-order', COALESCE(MAX(id), 0) FROM orders WHERE 1 ON CONFLICT(key) DO NOTHING;`,
+  // When the order was ticked off the packing list (src/lib/packingList.ts).
+  `ALTER TABLE orders ADD COLUMN packed_at TEXT;`,
+  // Orders CSV files, downloaded and imported, with the order lines in each (src/lib/orderFiles.ts).
+  // A file for one supplier holds only that supplier's lines. item_id is 0 for an order that came in without items. cut: the cut-off used (src/lib/cutoff.ts).
+  `CREATE TABLE order_files (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     kind TEXT NOT NULL,                         -- export (downloaded) or import
+     name TEXT,
+     cut TEXT NOT NULL DEFAULT 'none',
+     user_id INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );
+   CREATE TABLE order_file_items (
+     file_id INTEGER NOT NULL REFERENCES order_files(id) ON DELETE CASCADE,
+     order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+     item_id INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (file_id, order_id, item_id)
+   ) WITHOUT ROWID;
+   CREATE INDEX order_file_items_order ON order_file_items(order_id);
+   ALTER TABLE purchase_orders ADD COLUMN cut TEXT;`,
+  // The status an order had when it was deleted, to bring it back. Empty on orders deleted before this was kept.
+  `ALTER TABLE orders ADD COLUMN deleted_from TEXT;`,
+  // Set when ListFlow found the order already dispatched on its marketplace. channel_check = 0: put back to To ship by hand, so never marked again.
+  `ALTER TABLE orders ADD COLUMN channel_shipped_at TEXT;
+   ALTER TABLE orders ADD COLUMN channel_check INTEGER NOT NULL DEFAULT 1;`,
+  // Keywords of competing listings, for the AI to write from (src/lib/keywords.ts). words and rivals are JSON lists.
+  `CREATE TABLE product_keywords (
+     product_id INTEGER PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+     query TEXT NOT NULL DEFAULT '',
+     words TEXT NOT NULL DEFAULT '[]',
+     rivals TEXT NOT NULL DEFAULT '[]',
+     note TEXT,
+     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+   );`,
+  // Researched keywords for a type of product ("hi vis polo shirt"), given to every new product of that type.
+  `CREATE TABLE keyword_types (
+     phrase TEXT NOT NULL,
+     source TEXT NOT NULL,
+     words TEXT NOT NULL DEFAULT '[]',
+     rivals TEXT NOT NULL DEFAULT '[]',
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     PRIMARY KEY (phrase, source)
+   );`,
+  // Photos looked at before going to Amazon (src/lib/amazonPhotos.ts). off = 1: left off Amazon. by_hand = 1: the seller's own choice.
+  `CREATE TABLE amazon_photos (
+     name TEXT PRIMARY KEY,
+     off INTEGER NOT NULL,
+     why TEXT NOT NULL DEFAULT '',
+     by_hand INTEGER NOT NULL DEFAULT 0,
+     checked_at TEXT NOT NULL DEFAULT (datetime('now'))
+   ) WITHOUT ROWID;`,
+  // ship_by: when the shop says the order must go out by (UTC). archived_at: moved to Archived on the Orders page (src/lib/orderStatus.ts).
+  `ALTER TABLE orders ADD COLUMN ship_by TEXT;
+   ALTER TABLE orders ADD COLUMN archived_at TEXT;`,
+  // Every supplier on Manual once: daily cut-off ones could be on Auto from the old single switch, not because Auto was pressed for them.
+  `UPDATE suppliers SET auto_send = 0;`,
+  // Units counted into stock when the order was dispatched without a purchase order, as {product: units} (goodsNotNeeded in src/lib/purchasing.ts).
+  `ALTER TABLE orders ADD COLUMN goods_in TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
@@ -797,6 +888,7 @@ export type Supplier = {
   basket_mode: string;
   basket_url: string | null;
   fulfilment: string; // collection | delivery
+  auto_send: number; // 1: purchase orders are made and sent by themselves; 0: only when the seller presses a button
 };
 
 export type ProductRow = {

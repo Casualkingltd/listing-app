@@ -3,8 +3,8 @@ import { ACCOUNT_FIELDS as ALL_FIELDS, type AccountSettings } from "@/lib/accoun
 /** The settings inputs. `placeholder` shows the account default when editing one product. */
 export function AccountSettingsFields({ values, placeholder, channel }: { values: AccountSettings; placeholder?: AccountSettings; channel?: string }) {
   // Amazon-only and eBay-only settings are shown only on those accounts.
-  // SKU prefix and stock buffer are whole-account settings, so not changed for one product.
-  const ACCOUNT_FIELDS = ALL_FIELDS.filter((f) => (!("channel" in f) || !channel || f.channel === channel) && !(placeholder && ["sku_prefix", "stock_buffer"].includes(f.key)));
+  // SKU prefix, stock buffer and the difference from your other shops are whole-account settings, so not changed for one product.
+  const ACCOUNT_FIELDS = ALL_FIELDS.filter((f) => (!("channel" in f) || !channel || f.channel === channel) && !(placeholder && ["sku_prefix", "stock_buffer", "price_gap"].includes(f.key)));
   const long = ACCOUNT_FIELDS.filter((f) => "type" in f && f.type === "textarea");
   const short = ACCOUNT_FIELDS.filter((f) => !("type" in f && f.type === "textarea"));
   return (

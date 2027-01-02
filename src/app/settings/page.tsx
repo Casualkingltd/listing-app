@@ -26,6 +26,7 @@ const GROUPS: { title: string; tiles: Tile[] }[] = [
     title: "Products and AI",
     tiles: [
       { href: "/settings/ai", title: "AI keys", text: "The Claude key that writes listings, and the Gemini key that makes pictures", icon: "✦", color: "#7c3aed" },
+      { href: "/settings/claude", title: "Claude", text: "Let Claude add products from your folders and publish them when you say so (admins only)", icon: "✳", color: "#c2410c" },
       { href: "/categories", title: "Categories", text: "Your product categories, matched to each channel's category, with size charts", icon: "⊞", color: "#1971c2" },
       { href: "/prompts", title: "AI prompts", text: "How the AI writes listings for each category and channel", icon: "✎", color: "#9c36b5" },
       { href: "/settings/misc", title: "Defaults and cut-offs", text: "Listing and product defaults, stock control, daily cut-off times and shipping file defaults", icon: "⋯", color: "#94a52b" },

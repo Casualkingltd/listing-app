@@ -3,41 +3,30 @@ import { profitReport } from "./profit";
 import { getAccountSettings } from "./accountSettings";
 import { poQueues } from "./purchasing";
 import { listAccounts } from "./products";
+import { dispatchDeadline } from "./orderStatus";
 
 const TZ = "Europe/London";
 export const londonDay = (d: Date) => {
   const [dd, mm, yy] = d.toLocaleDateString("en-GB", { timeZone: TZ }).split("/");
   return `${yy}-${mm}-${dd}`;
 };
-const parse = (s: string) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(" ", "T") + "Z");
-
-function addWorkingDays(d: Date, n: number) {
-  const x = new Date(d);
-  let left = n;
-  while (left > 0) {
-    x.setUTCDate(x.getUTCDate() + 1);
-    if (x.getUTCDay() !== 0 && x.getUTCDay() !== 6) left--;
-  }
-  return x;
-}
-
 /** Everything the Home dashboard shows, in one read. */
 export function dashboard(days = 14) {
   const d = db();
   const accounts = listAccounts();
   const handling = new Map(accounts.map((a) => [a.id, Number(getAccountSettings(a.id).handling_days || 1)]));
 
-  // Orders waiting to be sent: same "Dispatch by" rule as the Orders page.
-  const open = d.prepare(`SELECT id, order_date, account_id, label_file FROM orders WHERE status = 'new'`).all() as { id: number; order_date: string; account_id: number | null; label_file: string | null }[];
+  // Orders waiting to be sent: same "Dispatch by" rule as the Orders page. One with a label counts until it is dispatched.
+  const waiting = d.prepare(`SELECT status, order_date, ship_by, account_id FROM orders WHERE status IN ('new','labelling')`).all() as { status: string; order_date: string; ship_by: string | null; account_id: number | null }[];
   const today = londonDay(new Date());
-  let late = 0;
+  let overdue = 0;
   let dueToday = 0;
-  for (const o of open) {
-    const by = addWorkingDays(parse(o.order_date), o.account_id ? handling.get(o.account_id) ?? 1 : 1);
-    if (by.getTime() < Date.now() - 864e5) late++;
+  for (const o of waiting) {
+    const by = dispatchDeadline(o, (o.account_id && handling.get(o.account_id)) || 1);
+    if (by.getTime() < Date.now()) overdue++;
     else if (londonDay(by) <= today) dueToday++;
   }
-  const labelsWaiting = (d.prepare(`SELECT COUNT(*) AS n FROM orders WHERE status = 'labelling'`).get() as { n: number } | undefined)?.n ?? 0;
+  const labelsWaiting = waiting.filter((o) => o.status === "labelling").length;
 
   // Sales and profit per day, oldest first, with empty days filled in.
   const from = londonDay(new Date(Date.now() - (days - 1) * 864e5));
@@ -78,14 +67,14 @@ export function dashboard(days = 14) {
   const channelProblems = accounts.filter((a) => a.active && (a.sync_error || (["ebay", "etsy", "amazon", "temu", "onbuy"].includes(a.channel) && !a.connected)));
 
   return {
-    orders: { open: open.length, late, dueToday, labelsWaiting },
+    orders: { waiting: waiting.length, overdue, dueToday, labelsWaiting },
     today: { sales: t?.sales ?? 0, profit: t?.profit ?? 0, orders: t?.orders ?? 0 },
     yesterday: { sales: y?.sales ?? 0, orders: y?.orders ?? 0 },
     period: { sales: rep.total.sales, profit: rep.total.profit, orders: rep.total.orders },
     series,
     byAccount: rep.accounts,
     stock: { low: stock, lowCount, alertCount },
-    po: { toSend: q.toSend.length, toPay: q.toPay.length, toCollect: q.toCollect.length },
+    po: { toSend: q.toSend.length, toPay: q.toPay.length, toNotify: q.paidToNotify.length, toCollect: q.toCollect.length, toArrive: q.toArrive.length },
     listings,
     channelProblems,
   };

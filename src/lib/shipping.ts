@@ -42,9 +42,13 @@ export type OrderRow = {
   clone_of?: number | null;
   label_printed_at?: string | null;
   note_printed_at?: string | null;
+  channel_shipped_at?: string | null;
+  ship_by?: string | null;
+  archived_at?: string | null;
 };
 
 export type ItemRow = {
+  id: number;
   order_id: number;
   order_ref: string;
   product_id: number | null;
@@ -62,12 +66,13 @@ export type ItemRow = {
 
 const ORDER_SELECT = `SELECT o.*, a.name AS account_name, a.channel AS account_channel FROM orders o LEFT JOIN accounts a ON a.id = o.account_id`;
 
-export function listOrders(filter: { status?: string; batch?: number; q?: string; limit?: number } = {}): OrderRow[] {
+export function listOrders(filter: { status?: string | string[]; batch?: number; q?: string; limit?: number } = {}): OrderRow[] {
   const where: string[] = [];
   const args: unknown[] = [];
   if (filter.status) {
-    where.push(`o.status = ?`);
-    args.push(filter.status);
+    const list = [filter.status].flat();
+    where.push(`o.status IN (${list.map(() => "?").join(",")})`);
+    args.push(...list);
   } else where.push(`o.status != 'deleted'`);
   if (filter.batch) {
     where.push(`o.shipping_batch_id = ?`);
@@ -89,7 +94,7 @@ export function itemsFor(orderIds: number[]): ItemRow[] {
   if (!orderIds.length) return [];
   return db()
     .prepare(
-      `SELECT oi.order_id, o.order_ref, oi.product_id, oi.sku, oi.title, oi.qty, oi.price, oi.item_ref, oi.image_url,
+      `SELECT oi.id, oi.order_id, o.order_ref, oi.product_id, oi.sku, oi.title, oi.qty, oi.price, oi.item_ref, oi.image_url,
          p.stock_location, p.weight_g, p.title AS product_title, s.name AS supplier_name
        FROM order_items oi JOIN orders o ON o.id = oi.order_id
        LEFT JOIN products p ON p.id = oi.product_id LEFT JOIN suppliers s ON s.id = p.supplier_id

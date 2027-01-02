@@ -1,5 +1,6 @@
 import { db } from "./db";
-import { cancelOrder, deleteOrder, moveStock } from "./orders";
+import { cancelOrder, deleteOrder, moveStock, restoreOrder } from "./orders";
+import { goodsNeededAgain, goodsNotNeeded } from "./purchasing";
 import { assignCouriers } from "./shipping";
 import { setGroup } from "./orderGroups";
 
@@ -68,7 +69,7 @@ export function cloneOrder(id: number, userId?: number) {
 /** Marks orders as despatched. With a tracking number, it is sent back to the marketplace on the next sync. */
 export function markDespatched(ids: number[], opts: { carrier?: string; tracking?: string } = {}) {
   const d = db();
-  let n = 0;
+  const done: number[] = [];
   for (const id of ids) {
     const st = statusOf(id);
     if (st !== "new" && st !== "labelling") continue;
@@ -80,9 +81,10 @@ export function markDespatched(ids: number[], opts: { carrier?: string; tracking
          tracking_sent = CASE WHEN COALESCE(?, tracking_number) IS NULL THEN 1 ELSE 0 END
        WHERE id = ?`,
     ).run(carrier, tracking, tracking, id);
-    n++;
+    done.push(id);
   }
-  return n ? `Marked ${n} order(s) as dispatched.` : "Only orders still to ship can be marked as dispatched.";
+  goodsNotNeeded(done);
+  return done.length ? `Marked ${done.length} order(s) as dispatched.` : "Only orders still to ship can be marked as dispatched.";
 }
 
 /** Puts orders back to "To ship". A cancelled order takes its items off stock again. */
@@ -98,8 +100,10 @@ export function resetStatus(ids: number[], userId?: number) {
         for (const i of items) moveStock(i.product_id, -i.qty, "order reset", o.order_ref, userId);
       }
       d.prepare(
-        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL WHERE id = ?`,
+        `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL, archived_at = NULL,
+           channel_shipped_at = NULL, channel_check = CASE WHEN status IN ('shipped','cancelled') THEN 0 ELSE channel_check END WHERE id = ?`, // put back by hand: not marked as dispatched or cancelled again by itself
       ).run(id);
+      goodsNeededAgain(id);
     })();
     n++;
   }
@@ -212,9 +216,18 @@ export function runSimple(op: string, ids: number[], userId: number, data: Recor
       }
       return n ? `Cancelled ${n} order(s). Their items are back in stock.` : "Only orders still to ship can be cancelled.";
     }
+    case "archive": {
+      const n = d.prepare(`UPDATE orders SET archived_at = datetime('now') WHERE id IN (${ph(ids)}) AND status IN ('shipped','cancelled') AND archived_at IS NULL`).run(...ids).changes;
+      const left = ids.length - n;
+      return n ? `Archived ${n} order(s).${left ? ` ${left} left where they were: only dispatched or cancelled orders can be archived.` : ""} Find them under Status, Archived.` : "Only dispatched or cancelled orders can be archived.";
+    }
+    case "unarchive":
+      return `Moved ${d.prepare(`UPDATE orders SET archived_at = NULL WHERE id IN (${ph(ids)}) AND archived_at IS NOT NULL`).run(...ids).changes} order(s) out of Archived.`;
     case "delete":
-      for (const id of ids) deleteOrder(id, userId);
-      return `Deleted ${ids.length} order(s).`;
+      for (const id of ids) deleteOrder(id);
+      return `Deleted ${ids.length} order(s) from ListFlow. Nothing changed on your shops. They are under Deleted if you need them back.`;
+    case "restore":
+      return `Restored ${ids.filter((id) => restoreOrder(id)).length} order(s).`;
   }
   return "Unknown action.";
 }

@@ -1,8 +1,8 @@
-import { api, ApiError, carrierFor, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
+import { api, ApiError, carrierFor, inGroups, type Dispatched, type OpenOrder, readCreds, saveCreds, type ChannelField, type PublishInput, type PublishResult, type ValueCheck } from "./common";
 import { realEan } from "../skus";
 import type { NormalOrder } from "../orders";
 import { db } from "../db";
-import { matchByRules, remember, sameSize, toAccepted } from "../valueMatch";
+import { matchByRules, remember, sameSize, sizePair, toAccepted } from "../valueMatch";
 import { allowedFor, notAllowedParts, refusedParts } from "./amazonRules";
 import { aiAmazonFields, type AmazonFill, type FieldAsk } from "../amazonFill";
 
@@ -186,9 +186,14 @@ async function resolveProductType(p: PublishInput, mk: Market, dims?: string[]):
     }
     return null;
   };
+  // A type ListFlow found itself came from another product in the category or the one above it: a cap filed under
+  // Men makes every sub-category without its own type a HAT. It goes first only when it suits this product too.
+  const hints = TYPE_HINTS.filter(([re]) => re.test(title)).flatMap(([, t]) => t);
+  const doubtful = !!p.category?.found && ![p.listing.product_type_suggestion, ...hints].map(typeName).includes(typeName(p.category.marketplace));
   const sources: (() => Promise<unknown[]> | unknown[])[] = [
-    () => [p.category?.marketplace],
+    () => (doubtful ? [] : [p.category?.marketplace]),
     () => [p.listing.product_type_suggestion, p.extra.Category],
+    ...(doubtful ? [() => [...hints, p.category?.marketplace]] : []),
     () => amazonTypeSearch(p.accountId, mk, { itemName: title }),
     () => TYPE_HINTS.filter(([re]) => re.test(words)).flatMap(([, t]) => t),
     () => amazonTypeSearch(p.accountId, mk, { keywords: path.split(">").pop() ?? "" }),
@@ -199,8 +204,8 @@ async function resolveProductType(p: PublishInput, mk: Market, dims?: string[]):
     // Remember it on the product's category when that category (and the one above it) has no Amazon type yet.
     if (!p.category?.marketplace && p.category?.categoryId) {
       try {
-        const { saveChannelMap } = await import("../categories");
-        saveChannelMap(p.category.categoryId, { amazon: { value: found.productType, label: "Found by ListFlow" } });
+        const { saveChannelMap, FOUND_LABEL } = await import("../categories");
+        saveChannelMap(p.category.categoryId, { amazon: { value: found.productType, label: FOUND_LABEL } });
       } catch {}
     }
     return found;
@@ -601,7 +606,7 @@ async function sendItem(ctx: Ctx, it: Item) {
       const shown = [...new Set(size.alts.map((a) => String(a.size)))].join(", ");
       throw new Error(`Amazon did not take the size "${size.raw}" written any of the ways it lists (${shown}). Amazon said: ${r.errors.filter(aboutSize).map((e) => e.message).join("; ")}`);
     }
-    if (tried > 1) remember("amazon", productType, `${size.key}.size`, size.raw, String((it.attrs[size.key] as Record<string, unknown>[])[0].size));
+    if (tried > 1 && !(it.attrs[size.key] as Record<string, unknown>[])[0].size_to) remember("amazon", productType, `${size.key}.size`, size.raw, String((it.attrs[size.key] as Record<string, unknown>[])[0].size));
   }
   for (let round = 0; round < 2 && r.errors.length; round++) {
     const fix = refusedFields(ctx, it, r.errors);
@@ -621,6 +626,12 @@ async function sendItem(ctx: Ctx, it: Item) {
   return r.submissionId;
 }
 
+/** A product without variations whose listing gives its Size as one size ("One Size", "One Size (UK 4-6.5)"). */
+function isOneSize(p: PublishInput): boolean {
+  const attributes = Array.isArray(p.listing.attributes) ? (p.listing.attributes as { name: string; value: string }[]) : [];
+  return attributes.some((x) => /^size$/i.test(String(x.name).trim()) && /^one[ -]?size\b/i.test(String(x.value).trim()));
+}
+
 export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
   if (p.variants?.length) return amazonPublishFamily(p);
   const mk = market(p.accountId);
@@ -636,10 +647,18 @@ export async function amazonPublish(p: PublishInput): Promise<PublishResult> {
     },
   };
   let submissionId: string;
+  let sizeProblem = "";
   try {
+    // "One Size" is sent as Amazon's own code for it, looked up in its lists like a variation's Size. The AI does not
+    // see those lists (they are too long), so it would write the words, which Amazon refuses.
+    if (isOneSize(p)) {
+      await completeItems(ctx, [item]);
+      const { problems } = await setSizeDetails(ctx, [{ sku: p.sku, options: { Size: "One Size" }, price: p.price, quantity: p.quantity } as NonNullable<PublishInput["variants"]>[number]], [item]);
+      sizeProblem = problems[p.sku] ?? "";
+    }
     submissionId = await sendItem(ctx, item);
   } catch (e) {
-    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e} (Amazon product type sent: ${productType})`);
+    throw new Error(`Amazon needs changes: ${e instanceof Error ? e.message : e}${sizeProblem ? ` ${sizeProblem}` : ""} (Amazon product type sent: ${productType})`);
   }
   return { externalId: submissionId, url: `https://sellercentral.amazon.co.uk/inventory?search=${encodeURIComponent(p.sku)}`, offerId: productType };
 }
@@ -672,6 +691,30 @@ export function pickTheme(dims: string[], allowed: string[]): string | null {
   return [...dims].sort((a, b) => (order.indexOf(a) + 1 || 9) - (order.indexOf(b) + 1 || 9)).join("/");
 }
 
+const WAIST = /^waist( size)?$/i;
+const LEG = /^(inside |inner )?leg( length)?$|^inseam( length)?$/i;
+/** "30W x 29L": the waist and the leg. Null for any other size. */
+export function waistLeg(size: string): { waist: string; leg: string } | null {
+  const m = size.trim().match(/^(\d+(?:\.\d+)?)W x (\d+(?:\.\d+)?)L$/i);
+  return m ? { waist: m[1], leg: m[2] } : null;
+}
+/**
+ * Amazon's trousers vary by Colour and Size, with the waist and leg both inside Size. A product with a Waist and a
+ * Leg choice is sent with one Size, "30W x 29L". Every other product is left as it is.
+ */
+export function joinWaistLeg<T extends { options: Record<string, string> }>(variants: T[]): T[] {
+  const names = [...new Set(variants.flatMap((v) => Object.keys(v.options)))];
+  const w = names.find((n) => WAIST.test(n.trim()));
+  const l = names.find((n) => LEG.test(n.trim()));
+  if (!w || !l || names.some((n) => dimOf(n) === "SIZE")) return variants;
+  const num = (x: string) => x.match(/\d+(?:\.\d+)?/)?.[0];
+  if (!variants.every((v) => num(v.options[w] ?? "") && num(v.options[l] ?? ""))) return variants;
+  return variants.map((v) => {
+    const { [w]: waist, [l]: leg, ...rest } = v.options;
+    return { ...v, options: { ...rest, Size: `${num(waist)}W x ${num(leg)}L` } };
+  });
+}
+
 type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumNames?: string[] }> } };
 
 /**
@@ -680,6 +723,37 @@ type SizeProp = { items?: { properties?: Record<string, { enum?: string[]; enumN
  * so the size is matched against the list that applies to that child; where the Size is not on it, another
  * size system or class whose list has it is used. Returns, by SKU, the children whose Size Amazon has no value for.
  */
+/**
+ * A size that covers two sizes (a hat in "S/M (58-59cm)") goes to Amazon as from S (size) to M (size_to). Every way its
+ * lists have it, letter sizes and the size system set first. Empty when this detail has no "to" part or not these sizes.
+ */
+export function pairSizes(root: unknown, attrs: Record<string, unknown>, key: string, props: Record<string, { enum?: string[]; enumNames?: string[] }>, raw: string, base: Record<string, unknown>): Record<string, unknown>[] {
+  const pair = props.size_to ? sizePair(raw) : null;
+  if (!pair) return [];
+  const find = (el: Record<string, unknown>, field: string, want: string): string | null => {
+    const all = props[field]?.enum ?? [];
+    const rule = root ? allowedFor(root, { ...attrs, [key]: [el] }, key, field) : null;
+    const shown = props[field]?.enumNames?.length === all.length ? props[field]!.enumNames! : all;
+    return (rule?.codes ?? all).find((c) => sameSize(want, c) || sameSize(want, rule?.names[c] ?? shown[all.indexOf(c)] ?? c)) ?? null;
+  };
+  const first = <T,>(list: T[], front: (x: T) => boolean) => [...list.filter(front), ...list.filter((x) => !front(x))];
+  const systems = props.size_system?.enum ?? [];
+  const classes = props.size_class?.enum ?? [];
+  const out: Record<string, unknown>[] = [];
+  for (const sys of systems.length ? first(first(systems, (x) => /uk|as4/i.test(x)), (x) => x === base.size_system) : [undefined]) {
+    for (const cls of classes.length ? first(classes, (x) => x === "alpha") : [undefined]) {
+      const el: Record<string, unknown> = { ...base, ...(sys ? { size_system: sys } : {}), ...(cls ? { size_class: cls } : {}) };
+      const okClasses = cls && root ? allowedFor(root, { ...attrs, [key]: [el] }, key, "size_class")?.codes : null;
+      if (okClasses && !okClasses.includes(cls!)) continue;
+      const from = find(el, "size", pair[0]);
+      if (!from) continue;
+      const to = find({ ...el, size: from }, "size_to", pair[1]);
+      if (to) out.push({ ...el, size: from, size_to: to });
+    }
+  }
+  return out;
+}
+
 type SizeResult = { problems: Record<string, string>; checks: ValueCheck[] };
 async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["variants"]>, children: Item[]): Promise<SizeResult> {
   const { ts, mk, productType } = ctx;
@@ -696,19 +770,22 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
     const codes = props.size!.enum ?? [];
     const names = props.size!.enumNames?.length === codes.length ? props.size!.enumNames! : codes;
     const nameOf = (c: string, extra: Record<string, string>) => extra[c] ?? names[codes.indexOf(c)] ?? c;
-    const values = [...new Set(variants.map((v) => v.options[sizeName]).filter(Boolean))];
+    const values = [...new Set(variants.map((v) => v.options[sizeName]).filter(Boolean).map((x) => waistLeg(x)?.waist ?? x))];
     // Match against the names Amazon shows ("XX-Large", "5-6 Years") and the codes ("xx_l", "5_6_years").
     const byName = codes.length ? await toAccepted("amazon", productType, `${key}.size`, values, [...names, ...codes]) : {};
     const classes = props.size_class?.enum ?? [];
     const systems = props.size_system?.enum ?? [];
     for (const [i, v] of variants.entries()) {
-      const raw = v.options[sizeName];
-      if (!raw) continue;
+      const full = v.options[sizeName];
+      if (!full) continue;
+      // A waist and leg size: the waist is matched as the size, the leg goes in its own part.
+      const wl = waistLeg(full);
+      const raw = wl?.waist ?? full;
       const hit = byName[raw];
       const idx = names.indexOf(hit) >= 0 ? names.indexOf(hit) : codes.indexOf(hit);
       const old = ((children[i].attrs[key] as Record<string, unknown>[] | undefined)?.[0] ?? {}) as Record<string, unknown>;
       const label = idx >= 0 ? names[idx] + codes[idx] : raw;
-      const cls = /year|month|age/i.test(label) ? "age" : /^\d+(\.\d+)?$/.test(String(raw).trim()) ? "numeric" : "alpha";
+      const cls = wl ? (classes.find((x) => /waist.*inseam/i.test(x)) ?? classes.find((x) => /waist/i.test(x)) ?? "numeric") : /year|month|age/i.test(label) ? "age" : /^(uk\s*)?\d+(\.\d+)?$/i.test(String(raw).trim()) ? "numeric" : "alpha";
       const next: Record<string, unknown> = { ...old, marketplace_id: mk.id };
       delete next.size;
       delete next.size_to;
@@ -717,6 +794,17 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
       if (systems.length && !systems.includes(String(next.size_system))) next.size_system = systems.find((x) => /uk|as4/i.test(x)) ?? systems[0];
       if (props.body_type?.enum?.length && !props.body_type.enum.includes(String(old.body_type))) next.body_type = props.body_type.enum.includes("regular") ? "regular" : props.body_type.enum[0];
       if (props.height_type?.enum?.length && !props.height_type.enum.includes(String(old.height_type))) next.height_type = props.height_type.enum.includes("regular") ? "regular" : props.height_type.enum[0];
+
+      const field = String((ts.props[key] as { title?: string }).title || key);
+      const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
+      const pairs = pairSizes(ts.root, children[i].attrs, key, props, raw, next);
+      if (pairs.length) {
+        children[i].attrs[key] = [pairs[0]];
+        (ctx.sizeAlts ??= new Map()).set(v.sku, { key, raw, alts: pairs.slice(0, 8) });
+        const sent = `${pairs[0].size} to ${pairs[0].size_to}`;
+        if (!checks.some((c) => c.value === raw && c.aspect === check.aspect)) checks.push({ ...check, sentAs: sent, options: [sent] });
+        continue;
+      }
 
       // The size system and class as set first, then the others (UK ones first), until one's list has this Size.
       const sysTry = [...new Set([next.size_system, ...systems.filter((x) => /uk|as4/i.test(x)), ...systems].filter(Boolean))] as (string | undefined)[];
@@ -761,10 +849,23 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
         const code = allowed.includes(got) ? got : labels.includes(got) ? allowed[labels.indexOf(got)] : null;
         if (code) chosen = { ...tryItem, size: code };
       }
-      const field = String((ts.props[key] as { title?: string }).title || key);
-      const check = { field, value: raw, mustMatch: true, channel: "amazon", category: productType, aspect: `${key}.size` };
       // Every other size code that is the same Size (4XL: 4x_l, 4x...), with each size system and class, in case
       // Amazon refuses the first: its rules can depend on details only it knows, so the next one is tried then.
+      if (chosen && wl && props.inseam_size) {
+        const all = props.inseam_size.enum ?? [];
+        const shown = props.inseam_size.enumNames?.length === all.length ? props.inseam_size.enumNames! : all;
+        const rule = ts.root ? allowedFor(ts.root, { ...children[i].attrs, [key]: [chosen] }, key, "inseam_size") : null;
+        const list = rule?.codes ?? all;
+        const labels = list.map((x) => rule?.names?.[x] ?? shown[all.indexOf(x)] ?? x);
+        const m = matchByRules(wl.leg, [...labels, ...list], false);
+        const leg = !list.length ? wl.leg : m === null ? null : list.includes(m) ? m : list[labels.indexOf(m)];
+        if (leg) chosen = { ...chosen, inseam_size: leg };
+        else {
+          problems[v.sku] = `Amazon has no leg length "${wl.leg}" for this item. It takes: ${labels.slice(0, 30).join(", ")}.`;
+          const aspect = `${key}.inseam_size`;
+          if (!checks.some((c) => c.value === wl.leg && c.aspect === aspect)) checks.push({ ...check, field: "Leg", value: wl.leg, aspect, sentAs: null, options: labels });
+        }
+      }
       if (chosen) {
         const alts = [chosen];
         const seen = new Set([JSON.stringify(chosen)]);
@@ -775,7 +876,7 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
         for (const sys of sysTry) {
           for (const c of clsTry) {
             const { tryItem, allowed, extra } = listFor(sys, c);
-            for (const code of allowed) if (sameSize(raw, code) || sameSize(raw, nameOf(code, extra))) add({ ...tryItem, size: code });
+            for (const code of allowed) if (sameSize(raw, code) || sameSize(raw, nameOf(code, extra))) add({ ...tryItem, size: code, ...(chosen.inseam_size ? { inseam_size: chosen.inseam_size } : {}) });
           }
         }
         for (const code of codes) if (sameSize(raw, code) || sameSize(raw, nameOf(code, {}))) add({ ...(chosen as Record<string, unknown>), size: code });
@@ -801,10 +902,11 @@ async function setSizeDetails(ctx: Ctx, variants: NonNullable<PublishInput["vari
 }
 
 /** The parent and child items of a variation family, with every detail worked out, ready to send. */
-async function buildFamily(p: PublishInput) {
+async function buildFamily(input: PublishInput) {
+  const p = { ...input, variants: joinWaistLeg(input.variants!) };
   const mk = market(p.accountId);
   const mp = mk.id;
-  const variants = p.variants!;
+  const variants = p.variants;
   const names = [...new Set(variants.flatMap((x) => Object.keys(x.options)))];
   const { productType, ts } = await resolveProductType(p, mk, names.map(dimOf));
   const theme = pickTheme(names.map(dimOf), ts.themes);
@@ -859,7 +961,9 @@ async function buildFamily(p: PublishInput) {
   await completeItems(ctx, [parent, ...children]);
   // Each child's size details (apparel_size and the like) come from its own Size, never from a guess:
   // two children with the same size and colour are shown by Amazon as one, hiding the others.
-  const sizes = await setSizeDetails(ctx, variants, children);
+  // One size in several colours: every child gets Amazon's code for One Size.
+  const oneSize = !names.some((n) => dimOf(n) === "SIZE") && isOneSize(p);
+  const sizes = await setSizeDetails(ctx, oneSize ? variants.map((v) => ({ ...v, options: { Size: "One Size", ...v.options } })) : variants, children);
   return { ctx, parent, children, sizes, accepted, names, parentSku, productType, ts };
 }
 
@@ -995,12 +1099,14 @@ export async function amazonUpdateStock(accountId: number, items: { sku: string;
 
 // ---------- Orders ----------
 
-type AmzOrder = { AmazonOrderId: string; PurchaseDate: string; OrderStatus: string; OrderTotal?: { Amount: string }; FulfillmentChannel?: string; ShipServiceLevel?: string };
+type AmzOrder = { AmazonOrderId: string; PurchaseDate: string; OrderStatus: string; OrderTotal?: { Amount: string }; FulfillmentChannel?: string; ShipServiceLevel?: string; LatestShipDate?: string };
 type AmzItem = { OrderItemId: string; SellerSKU?: string; Title?: string; QuantityOrdered: number; ItemPrice?: { Amount: string } };
 type AmzAddress = { Name?: string; AddressLine1?: string; AddressLine2?: string; AddressLine3?: string; City?: string; County?: string; StateOrRegion?: string; PostalCode?: string; CountryCode?: string; Phone?: string };
 
+/** Orders to send placed since then. Ones already in ListFlow come back without items or address, for their dispatch-by time only. */
 export async function amazonFetchOrders(accountId: number, since: Date): Promise<NormalOrder[]> {
   const out: NormalOrder[] = [];
+  const seen = db().prepare(`SELECT 1 FROM orders o LEFT JOIN accounts a ON a.id = o.account_id WHERE o.order_ref = ? AND (a.channel = 'amazon' OR o.account_id IS NULL) LIMIT 1`);
   let next: string | undefined;
   for (let page = 0; page < 20; page++) {
     const q = next
@@ -1009,6 +1115,10 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
     const r = await call<{ payload: { Orders: AmzOrder[]; NextToken?: string } }>(accountId, `/orders/v0/orders?${q}`);
     for (const o of r.payload.Orders) {
       if (o.FulfillmentChannel === "AFN") continue; // Fulfilled by Amazon: nothing for you to ship
+      if (seen.get(o.AmazonOrderId)) {
+        out.push({ order_ref: o.AmazonOrderId, order_date: o.PurchaseDate, ship_by: o.LatestShipDate, items: [] });
+        continue;
+      }
       const items = await call<{ payload: { OrderItems: AmzItem[] } }>(accountId, `/orders/v0/orders/${o.AmazonOrderId}/orderItems`);
       // The address needs Amazon's approval for buyer data (the "Direct-to-Consumer Shipping" role).
       const addr = await call<{ payload: { ShippingAddress?: AmzAddress } }>(accountId, `/orders/v0/orders/${o.AmazonOrderId}/address`).catch(() => ({ payload: {} as { ShippingAddress?: AmzAddress } }));
@@ -1027,6 +1137,7 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
         phone: a.Phone,
         shipping_service: o.ShipServiceLevel,
         total: o.OrderTotal ? Number(o.OrderTotal.Amount) : null,
+        ship_by: o.LatestShipDate,
         items: items.payload.OrderItems.map((i) => ({
           sku: i.SellerSKU,
           title: i.Title,
@@ -1038,6 +1149,32 @@ export async function amazonFetchOrders(accountId: number, since: Date): Promise
     }
     next = r.payload.NextToken;
     if (!next) break;
+  }
+  return out;
+}
+
+// ---------- Dispatched on the marketplace itself ----------
+
+/** Which of these orders Amazon already shows as fully dispatched or cancelled. The older Orders API has no tracking numbers; the 2026 one gives them per order. */
+export async function amazonDispatched(accountId: number, orders: OpenOrder[]): Promise<Dispatched[]> {
+  const refs = orders.map((o) => o.order_ref).filter((r) => /^\d{3}-\d{7}-\d{7}$/.test(r));
+  const done = (await inGroups(refs, 50, async (g) => (await call<{ payload: { Orders?: AmzOrder[] } }>(accountId, `/orders/v0/orders?MarketplaceIds=${market(accountId).id}&AmazonOrderIds=${g.join(",")}`)).payload.Orders ?? []))
+    .filter((o) => o.OrderStatus === "Shipped" || o.OrderStatus === "Canceled");
+  type Package = { trackingNumber?: string; carrier?: string; shipTime?: string; packageStatus?: { status?: string } };
+  const out: Dispatched[] = [];
+  for (const o of done) {
+    if (o.OrderStatus === "Canceled") {
+      out.push({ order_ref: o.AmazonOrderId, state: "cancelled" });
+      continue;
+    }
+    try {
+      const r = await call<{ order?: { packages?: Package[] } }>(accountId, `/orders/2026-01-01/orders/${o.AmazonOrderId}?includedData=PACKAGES`);
+      const sent = (r.order?.packages ?? []).filter((p) => p.packageStatus?.status !== "CANCELLED");
+      const p = sent.find((x) => x.trackingNumber) ?? sent[0];
+      out.push({ order_ref: o.AmazonOrderId, shipped_at: p?.shipTime, tracking: p?.trackingNumber, carrier: p?.carrier });
+    } catch (e) {
+      out.push({ order_ref: o.AmazonOrderId, problem: e instanceof Error ? e.message : String(e) });
+    }
   }
   return out;
 }
@@ -1090,6 +1227,21 @@ export async function amazonRemove(accountId: number, skus: string[]) {
       throw new Error(`Amazon refused deleting ${sku}: ${e instanceof Error ? e.message : e}`);
     });
   }
+}
+
+/** Items in Amazon's catalogue for these words, best match first, and their brands. */
+export async function amazonSearch(accountId: number, query: string): Promise<{ items: { title: string; url: string; seller: string }[]; brands: string[] }> {
+  const mk = market(accountId);
+  const words = query.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (!words) return { items: [], brands: [] };
+  const r = await call<{ items?: { asin?: string; summaries?: { itemName?: string; brand?: string }[] }[] }>(
+    accountId, `/catalog/2022-04-01/items?marketplaceIds=${mk.id}&keywords=${encodeURIComponent(words)}&includedData=summaries&pageSize=20`);
+  const items = (r.items ?? []).map((i) => ({ asin: String(i.asin ?? ""), title: String(i.summaries?.[0]?.itemName ?? ""), brand: String(i.summaries?.[0]?.brand ?? "") }));
+  return {
+    // The brand stands for the seller, so one brand's many listings count once.
+    items: items.map((i) => ({ title: i.title, url: i.asin ? `https://www.amazon.co.uk/dp/${i.asin}` : "", seller: i.brand.toLowerCase() })),
+    brands: [...new Set(items.map((i) => i.brand).filter(Boolean))],
+  };
 }
 
 // ---------- Shared with the A+ content connector ----------

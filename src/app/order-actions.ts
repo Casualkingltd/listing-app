@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/users";
 import { cloneOrder, createBatchFor, runSimple, updateOrder, type OrderEdit } from "@/lib/orderActions";
@@ -13,11 +14,12 @@ import { stepUndo, withUndo } from "@/lib/undo";
 import { audit } from "@/lib/audit";
 import { canSeeBuyers } from "@/lib/buyerData";
 import { orderNo } from "@/lib/orderNo";
+import { ORDER_PRINT_COOKIE, readOrderView, writeOrderView } from "@/lib/orderPrintView";
 
 const UNDO_LABEL: Record<string, string> = {
   postage: "Apply postage", service: "Set shipping service", batch: "Create batch", despatched: "Mark as dispatched",
   despatched_other: "Mark as dispatched with tracking", group: "Move to group", tag: "Add tag", untag: "Remove tags",
-  cancel: "Cancel order", delete: "Delete", reset: "Reset status",
+  cancel: "Cancel order", delete: "Delete", restore: "Restore", archive: "Archive", unarchive: "Move out of Archived", reset: "Reset status",
 };
 const undoLabel = (op: string, ids: number[]) => `${UNDO_LABEL[op] ?? op} (${ids.length === 1 ? "1 order" : `${ids.length} orders`})`;
 
@@ -29,6 +31,12 @@ const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export async function orderAction(op: string, ids: number[], data: Record<string, string> = {}): Promise<ActionResult> {
   const user = await requireUser();
   ids = ids.filter((n) => Number.isInteger(n) && n > 0);
+  if (op !== "restore" && ids.length) {
+    // Nothing is posted, sent or changed for a deleted order: restore it first.
+    const gone = new Set((db().prepare(`SELECT id FROM orders WHERE status = 'deleted' AND id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as { id: number }[]).map((r) => r.id));
+    ids = ids.filter((id) => !gone.has(id));
+    if (!ids.length && op !== "manifest") return { msg: "Deleted orders can only be restored.", ok: false };
+  }
   if (!ids.length && op !== "manifest") return { msg: "Tick at least one order.", ok: false };
   try {
     let r: ActionResult;
@@ -157,13 +165,18 @@ export async function saveOrderAction(f: FormData) {
 /** Refresh on the Orders page: pulls new orders from every connected selling account. */
 export async function refreshOrdersAction(): Promise<{ msg: string; ok: boolean }> {
   await requireUser();
-  const { pullOrders } = await import("@/lib/connectors");
+  const { pullDispatched, pullOrders } = await import("@/lib/connectors");
   const accts = db().prepare(`SELECT id, name FROM accounts WHERE connected = 1 AND credentials IS NOT NULL`).all() as { id: number; name: string }[];
   let added = 0;
+  let marked = 0;
+  let cancelled = 0;
   const failed: string[] = [];
   for (const a of accts) {
     try {
-      added += await pullOrders(a.id);
+      added += await pullOrders(a.id, true);
+      const done = await pullDispatched(a.id);
+      marked += done.sent;
+      cancelled += done.cancelled;
       db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(a.id);
     } catch (e) {
       failed.push(`${a.name}: ${msgOf(e)}`);
@@ -172,7 +185,7 @@ export async function refreshOrdersAction(): Promise<{ msg: string; ok: boolean 
   revalidatePath("/", "layout");
   if (!accts.length) return { msg: "List refreshed. No selling accounts are connected yet, so no new orders were fetched.", ok: true };
   return {
-    msg: `Checked ${accts.length} account(s): ${added} new order(s).${failed.length ? ` Failed: ${failed.join(" | ")}` : ""}`,
+    msg: `Checked ${accts.length} account(s): ${added} new order(s).${marked ? ` ${marked} already dispatched on your shops, now marked as dispatched here.` : ""}${cancelled ? ` ${cancelled} cancelled on your shops, now cancelled here.` : ""}${failed.length ? ` Failed: ${failed.join(" | ")}` : ""}`,
     ok: !failed.length,
   };
 }
@@ -183,4 +196,14 @@ export async function undoAction(dir: "undo" | "redo"): Promise<ActionResult> {
   const r = stepUndo(user.id, dir === "redo" ? "redo" : "undo");
   revalidatePath("/", "layout");
   return r;
+}
+
+/** Saves how this browser prints the orders list and fills its CSV file. */
+export async function orderPrintViewAction(f: FormData) {
+  await requireUser();
+  const text = (k: string) => String(f.get(k) ?? "");
+  const view = readOrderView(new URLSearchParams({ by: text("by"), sort: text("sort"), show: f.getAll("show").join(","), newpage: text("newpage"), rows: text("rows") }).toString());
+  (await cookies()).set(ORDER_PRINT_COOKIE, writeOrderView(view), { path: "/", maxAge: 365 * 24 * 3600, httpOnly: true, sameSite: "lax" });
+  const back = text("back");
+  redirect(back.startsWith("/print?") ? back : "/print?type=orders");
 }

@@ -12,6 +12,7 @@ import { listCategories } from "@/lib/prompts";
 import { listSuppliers } from "@/lib/products";
 import { shopCode } from "@/lib/skus";
 import { readEverything } from "@/lib/readAll";
+import { ownBrandNames } from "@/lib/listingDefaults";
 import type { Suggestion } from "@/lib/suggest";
 import type { FormRead } from "@/lib/formReader";
 import type { VariationRead } from "@/lib/variationReader";
@@ -97,6 +98,7 @@ export async function readAllAction(f: FormData): Promise<ReadAllResult> {
       pasted,
       categories: listProductCategories().map((c) => ({ id: c.id, path: c.path })),
       prompts: listCategories().map((p) => ({ id: p.id, name: p.name })),
+      ownBrands: ownBrandNames(),
     });
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

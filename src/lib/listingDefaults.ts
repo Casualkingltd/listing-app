@@ -47,6 +47,13 @@ export function defaultsCover(productId?: number | null): DefaultsCover {
   return { brand, gtin, brands: brands.filter((b) => b.brand), amazonBrand, eanDefault, hasAmazon };
 }
 
+/** Every brand that is the seller's own: account defaults, this product's account settings, Settings and prompts. */
+export function ownBrandNames(productId?: number | null): string[] {
+  const covers = [defaultsCover(), ...(productId ? [defaultsCover(productId)] : [])];
+  const prompts = (db().prepare(`SELECT defaults FROM prompts`).all() as { defaults: string | null }[]).map((r) => (r.defaults ? String(JSON.parse(r.defaults).brand ?? "") : ""));
+  return [...new Set([...covers.flatMap((c) => [c.amazonBrand, ...c.brands.map((b) => b.brand)]), ...prompts].map((b) => b.trim()).filter(Boolean))];
+}
+
 /** Tells the AI which details the seller's defaults already fill, so it does not ask for them. */
 export function defaultsForAi(productId?: number | null): string {
   const c = defaultsCover(productId);
@@ -55,7 +62,7 @@ export function defaultsForAi(productId?: number | null): string {
     const list = [...new Set(c.brands.map((b) => `${b.channel} (${b.account}): ${b.brand}`))].join("; ");
     lines.push(
       `- Brand: already set in the seller's account defaults and added to every listing by the app${list ? ` (${list})` : ""}.` +
-        ` Set master.brand only to a brand the photos, page or notes show for this product, otherwise null. Do not add any note about brand, brand name or brand rights to master.needs_checking.`,
+        ` Set master.brand only to a brand the seller's notes give for this product, otherwise null. Do not add any note about brand, brand name or brand rights to master.needs_checking.`,
     );
   }
   if (c.gtin) {

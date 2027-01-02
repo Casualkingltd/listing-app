@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VARIATION_TYPES, toGrams } from "@/lib/basics";
-import { boxMainSku, boxVariantSkus, mainForVariants, shortSku, sizeKey, stepWeights, variantSkus } from "@/lib/skuParts";
-import { applyPriceFormula } from "@/app/products/[id]/SkuTable";
+import { boxMainSku, boxVariantSkus, mainForVariants, shortSku, sizeKey, stepWeights, VARIATIONS_MAX, variantSkus } from "@/lib/skuParts";
+import { applyPriceFormula } from "@/lib/priceFormula";
 import { wasFormSent } from "@/components/FormMemory";
 import { VARIATIONS_READ, type VariationsRead } from "./AiReadAll";
 import { freeSkusAction } from "@/app/sku-check-actions";
@@ -140,7 +140,7 @@ export function VariationBuilder({ memoryKey = "addproduct", productId, code, se
     if (!ns.length || lists.some((l) => !l.length)) return setMsg({ ok: false, text: "Type the values first, e.g. S, M, L." });
     let combos: Record<string, string>[] = [{}];
     ns.forEach((n, i) => (combos = combos.flatMap((c) => lists[i].map((v) => ({ ...c, [n]: v })))));
-    if (combos.length > 100) return setMsg({ ok: false, text: "That makes more than 100 variations. Use fewer values." });
+    if (combos.length > VARIATIONS_MAX) return setMsg({ ok: false, text: `That makes more than ${VARIATIONS_MAX} variations. Use fewer values.` });
     setNames(ns);
     setRows(withSkus(combos.map((o, k) => ({ key: `m${k}-${Date.now()}`, options: o, supplier_sku: "", sku: "", cost: costPrice, price: sellPrice, qty: defaultQty, weight: weightG, touched: false, image: imgFor(o) })), ns, main));
     setMsg({ ok: true, text: `${combos.length} variation(s). Check the SKUs, prices and quantities below.` });

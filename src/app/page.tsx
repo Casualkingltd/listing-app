@@ -49,12 +49,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const nice = Math.ceil(max / 10 ** Math.floor(Math.log10(max))) * 10 ** Math.floor(Math.log10(max));
   const ticks = [nice, nice / 2, 0];
   const margin = d.period.sales > 0 ? (d.period.profit / d.period.sales) * 100 : 0;
+  // Every purchase order until its goods are booked in.
+  const poOpen: [number, string][] = [[d.po.toSend, "to send"], [d.po.toPay, "to pay"], [d.po.toNotify, "to tell supplier"], [d.po.toCollect, "to collect"], [d.po.toArrive, "to arrive"]];
   const todo = [
-    d.orders.late > 0 && { href: "/orders?status=new&sort=dispatch_asc", text: `${plural(d.orders.late, "order")} past the dispatch-by date`, tone: "bad" },
+    d.orders.overdue > 0 && { href: "/orders?status=overdue&period=all&sort=dispatch_asc", text: `${plural(d.orders.overdue, "order")} past the dispatch-by date`, tone: "bad" },
     d.channelProblems.length > 0 && { href: "/settings/integrations", text: `${plural(d.channelProblems.length, "channel")} not connected or failing to sync`, tone: "bad" },
     d.listings.errors > 0 && { href: "/products", text: `${plural(d.listings.errors, "listing")} failed to publish`, tone: "bad" },
-    d.po.toSend > 0 && { href: "/purchasing", text: `${plural(d.po.toSend, "purchase order")} ready to send`, tone: "warn" },
-    d.po.toPay > 0 && { href: "/purchasing", text: `${plural(d.po.toPay, "website order")} to pay`, tone: "warn" },
+    d.po.toSend > 0 && { href: "/purchasing?tab=send", text: `${plural(d.po.toSend, "purchase order")} ready to send`, tone: "warn" },
+    d.po.toPay > 0 && { href: "/purchasing?tab=send", text: `${plural(d.po.toPay, "website order")} to pay`, tone: "warn" },
     d.stock.lowCount > 0 && { href: "/stock", text: `${plural(d.stock.lowCount, "SKU")} at 2 or fewer`, tone: "warn" },
     priceWaiting > 0 && { href: "/#price-check", text: `${plural(priceWaiting, "product")} the price check could not reprice`, tone: "warn" },
     d.listings.drafts > 0 && { href: "/products", text: `${plural(d.listings.drafts, "product")} waiting for approval`, tone: "warn" },
@@ -70,6 +72,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </div>
         <div className="row" style={{ gap: 8 }}>
           <Link className="button secondary" href="/print">Print pick list</Link>
+          <Link className="button secondary" href="/print?type=packlist">Print packing list</Link>
           <Link className="button secondary" href="/orders">Orders</Link>
           <Link className="button" href="/products/new">＋ Add product</Link>
         </div>
@@ -77,11 +80,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
       {pw && <p className="ok">Your password has been changed.</p>}
       <div className="dash-stats">
-        <Stat href="/orders?status=new" label="To dispatch" value={d.orders.open} note={d.orders.late ? `${d.orders.late} late` : d.orders.dueToday ? `${d.orders.dueToday} due today` : "All on time"} tone={d.orders.late ? "bad" : undefined} />
-        <Stat href="/orders?status=labelling" label="Labels created" value={d.orders.labelsWaiting} note="Waiting to go out" />
+        <Stat href="/orders?status=awaiting&period=all" label="To dispatch" value={d.orders.waiting} note={d.orders.overdue ? `${d.orders.overdue} late` : d.orders.dueToday ? `${d.orders.dueToday} due today` : "All on time"} tone={d.orders.overdue ? "bad" : undefined} />
+        <Stat href="/orders?status=labelling&period=all" label="Labels created" value={d.orders.labelsWaiting} note={`Of the ${d.orders.waiting} to dispatch`} />
         <Stat href="/profit?tab=report" label="Sales today" value={gbp(d.today.sales)} note={`${plural(d.today.orders, "order")} · yesterday ${gbp(d.yesterday.sales)}`} />
         <Stat href="/profit?tab=report" label="Profit today" value={gbp(d.today.profit)} note={d.today.sales ? `${((d.today.profit / d.today.sales) * 100).toFixed(1)}% margin` : "No sales yet"} />
-        <Stat href="/purchasing" label="Purchase orders" value={d.po.toSend + d.po.toPay} note={d.po.toCollect ? `${d.po.toCollect} to collect` : "To send or pay"} tone={d.po.toSend + d.po.toPay ? "warn" : undefined} />
+        <Stat href="/purchasing" label="Purchase orders" value={poOpen.reduce((t, [n]) => t + n, 0)} note={poOpen.filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(" · ") || "None open"} tone={d.po.toSend + d.po.toPay ? "warn" : undefined} />
       </div>
 
       <div className="dash-grid">

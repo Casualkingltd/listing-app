@@ -26,7 +26,7 @@ export type OrderView = {
   email: string;
   postcode: string;
   countryName: string;
-  items: { qty: number; title: string; sku: string; image: string | null; productId: number | null; options?: Record<string, string>; stock?: number | null; listingId?: string | null; price?: number | null }[];
+  items: { itemId?: number; qty: number; title: string; sku: string; image: string | null; productId: number | null; options?: Record<string, string>; stock?: number | null; listingId?: string | null; price?: number | null; row?: string; supplier?: string }[];
   packageFormat: string;
   weightG: number;
   courierId: number | null;
@@ -47,10 +47,15 @@ export type OrderView = {
   postage?: number | null;
   dispatchBy?: string;
   dispatchLate?: boolean;
+  /** When it must go out by, as a time to sort on. */
+  dispatchDue?: number;
+  archived?: boolean;
   dateFull?: string;
   /** Small status icons shown on the order (label created, printed, late...). */
   signs?: Sign[];
   hasLabel?: boolean;
+  /** Orders CSV files this order was downloaded or imported in, newest first. */
+  csvFiles?: { id: number; kind: "export" | "import"; text: string }[];
 };
 export type Sign = { key: string; label: string; tone: "ok" | "info" | "warn" | "bad" };
 
@@ -273,7 +278,7 @@ export function OrdersGrid({
                   <Link href={`/orders/${o.id}`} className="ot-num" title="Manage order">
                     <b>{o.no}</b>
                   </Link>
-                  <OrderMenu ids={[o.id]} status={o.status} couriers={couriers} groups={groups} button="⋯" />
+                  <OrderMenu ids={[o.id]} status={o.archived ? "archived" : o.status} couriers={couriers} groups={groups} button="⋯" />
                 </div>
                 <div className="signs-under"><OrderSigns signs={o.signs} /></div>
               </td>

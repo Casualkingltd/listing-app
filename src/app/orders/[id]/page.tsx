@@ -46,7 +46,7 @@ export default async function ManageOrder({ params, searchParams }: { params: Pr
         </h1>
         <OrderMenu
           ids={[Number(id)]}
-          status={String(o.status)}
+          status={o.archived_at && !live ? "archived" : String(o.status)}
           couriers={couriers.map((c) => ({ id: c.id, name: c.name }))}
           groups={orderGroups().map((g) => ({ key: g.key, label: g.label, kind: g.kind }))}
           button="Actions"

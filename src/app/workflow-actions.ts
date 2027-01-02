@@ -4,6 +4,7 @@ import { TABLE_KEYS } from "@/lib/accountSettings";
 import { courierInfo, deleteShippingAccount, forgetShippingCreds, getShippingAccount, saveShippingAccount, setDefaultShippingAccount } from "@/lib/shippingAccounts";
 import { evriTest } from "@/lib/connectors/evri";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -11,7 +12,11 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, markPO, receivePO, restorePO, sendInstantOrders, waNumber } from "@/lib/purchasing";
+import { cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { markPacked, undoPacked } from "@/lib/packingList";
+import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
+import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
+import { linesOf, recordFile } from "@/lib/orderFiles";
 import { assignCouriers } from "@/lib/shipping";
 import { createShippingBatch, markTrackingSent } from "@/lib/shipping";
 import { SETTING_KEYS, setSetting, type SettingKey } from "@/lib/settings";
@@ -31,11 +36,15 @@ export async function importOrdersAction(f: FormData) {
   const text = await fileText(f, "file");
   if (!text) redirect("/orders?msg=" + encodeURIComponent("Choose a CSV file first."));
   const account = Number(f.get("account_id")) || null;
-  const r = importOrders(text, account, user.id);
+  const upTo = f.get("take") === "time" ? cutFromDate(String(f.get("d") ?? ""), String(f.get("t") ?? "")) : NO_CUT;
+  if (!upTo) redirect("/orders?msg=" + encodeURIComponent("Choose the date and time to import orders up to. Nothing was imported."));
+  const r = importOrders(text, account, user.id, upTo);
+  const file = f.get("file");
+  recordFile("import", linesOf(r.ids), { cut: upTo, name: file instanceof File ? file.name : null, userId: user.id });
   let msg: string;
   if (r.missing.length) msg = `Could not find these columns in the file: ${r.missing.join(", ")}.`;
   else {
-    msg = `Imported ${r.added} new orders (${r.items} items). ${r.skipped ? `${r.skipped} were already in and were skipped. ` : ""}`;
+    msg = `Imported ${r.added} new orders (${r.items} items). ${r.skipped ? `${r.skipped} were already in and were skipped. ` : ""}${r.later && upTo.mode !== "none" ? `${r.later} placed after ${ukText(upTo.at)} left out: import the file again when you want them. ` : ""}`;
     const instant = r.added ? await sendInstantOrders() : [];
     if (instant.length) msg += `${instant.length} purchase order(s) sent straight away to local suppliers. `;
     if (r.added) assignCouriers();
@@ -70,39 +79,66 @@ export async function adjustStockAction(f: FormData) {
 export async function createPOAction(f: FormData) {
   await requireUser();
   const supplierId = Number(f.get("supplier_id"));
-  const id = createPurchaseOrder(supplierId, String(f.get("upto") ?? "") || null);
+  const id = createPurchaseOrder(supplierId, readCut(f.get("cut")));
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
-  if (f.get("send") === "1") await autoSend(id);
-  redirect(`/purchasing/${id}`);
+  redirect(`/purchasing/${id}`); // nothing is sent: the seller looks at it and presses send there
 }
 
 /** "Done": what the page shows is already ordered. It is saved as a purchase order that is not sent,
  *  so only orders that come in afterwards are collected for the next one. */
 export async function doneOrderingAction(f: FormData) {
   await requireUser();
-  const upTo = String(f.get("upto") ?? "") || null;
+  const cut = readCut(f.get("cut"));
   const only = Number(f.get("supplier_id")) || null;
   const seen = new Map(String(f.get("seen") ?? "").split(",").filter(Boolean).map((x) => x.split(":").map(Number) as [number, number]));
   const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
-  const made = suppliers.filter((id) => createPurchaseOrder(id, upTo, seen)).length;
-  redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods arrive, open the purchase order below and book them in." : "Nothing left to mark as done." }) + "#notice");
+  const made = suppliers.filter((id) => createPurchaseOrder(id, cut, seen)).length;
+  redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods come, press Goods received." : "Nothing left to mark as ordered.", tab: made ? "ordered" : "" }));
+}
+
+const packBack = (f: FormData) => {
+  const back = String(f.get("back") ?? "");
+  return back.startsWith("/print?") ? back : "/print?type=packlist";
+};
+
+/** Saves how this browser prints the packing list. */
+export async function packViewAction(f: FormData) {
+  await requireUser();
+  const show = f.getAll("show").map(String);
+  const hide = (Object.keys(PACK_SHOW) as PackShow[]).filter((k) => !show.includes(k));
+  const view = readView(new URLSearchParams({ by: String(f.get("by") ?? ""), sort: String(f.get("sort") ?? ""), hide: hide.join(","), newpage: String(f.get("newpage") ?? "") }).toString());
+  (await cookies()).set(PACK_COOKIE, writeView(view), { path: "/", maxAge: 365 * 24 * 3600, httpOnly: true, sameSite: "lax" });
+  redirect(packBack(f));
+}
+
+export async function markPackedAction(f: FormData) {
+  await requireUser();
+  const ids = String(f.get("ids") ?? "").split(",").map(Number).filter((x) => x > 0);
+  const at = new Date().toISOString();
+  const n = markPacked(ids, at);
+  redirect(`${packBack(f)}&packed=${n}&at=${encodeURIComponent(at)}`);
+}
+
+export async function undoPackedAction(f: FormData) {
+  await requireUser();
+  undoPacked(String(f.get("at") ?? ""));
+  redirect(packBack(f));
 }
 
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
-  const send = f.get("send") === "1";
-  const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id, String(f.get("upto") ?? "") || null)).filter((x): x is number => !!x);
-  let failed = 0;
-  let emailed = 0;
-  if (send) {
-    for (const id of ids) {
-      const r = await autoSend(id);
-      if (r === "failed") failed++;
-      if (r === "emailed") emailed++;
-    }
-  }
-  const waiting = ids.length - emailed - failed;
-  redirect("/purchasing" + q({ msg: `Created ${ids.length} purchase orders${send ? `, ${emailed} emailed${failed ? `, ${failed} not sent (see below)` : ""}${waiting ? `, ${waiting} ready to send by WhatsApp or webstore` : ""}` : ""}.` }));
+  const made = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).filter((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).length;
+  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} made. Nothing is sent yet: press send on each one.` } : { msg: "Nothing to order right now." }));
+}
+
+/** After a send button: back to the list it was pressed on, saying what happened. On the order's own page it stays there. */
+function afterSend(f: FormData, id: number): never {
+  const po = getPO(id);
+  const back = String(f.get("back") || "");
+  const failed = po?.email_status === "failed" && !po.done_at;
+  const msg = !po || failed || !po.done_at ? "" : `${po.po_number} to ${po.supplier_name} is now under Ordered.`;
+  if (back.startsWith("/purchasing?")) redirect(back + (msg ? `&msg=${encodeURIComponent(msg)}` : ""));
+  redirect(`/purchasing/${id}`);
 }
 
 export async function emailPOAction(f: FormData) {
@@ -113,9 +149,9 @@ export async function emailPOAction(f: FormData) {
   try {
     await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
   } catch {
-    /* error is stored and shown on the PO page */
+    /* error is stored and shown with the order */
   }
-  revalidatePath(`/purchasing/${id}`);
+  afterSend(f, id);
 }
 
 /** "Send by WhatsApp and email": the button opens WhatsApp with the order typed in (in the browser),
@@ -137,8 +173,7 @@ export async function sendBothPOAction(f: FormData) {
     } catch {
       /* error is stored and shown on the PO page */
     }
-  revalidatePath(`/purchasing/${id}`);
-  revalidatePath("/purchasing");
+  afterSend(f, id);
 }
 
 export async function receivePOAction(f: FormData) {
@@ -151,6 +186,15 @@ export async function receivePOAction(f: FormData) {
   }
   receivePO(id, received, user.id);
   revalidatePath(`/purchasing/${id}`);
+}
+
+/** Collected or arrived: books in everything still to come and closes the PO. */
+export async function receiveAllAction(f: FormData) {
+  const user = await requireUser();
+  const id = Number(f.get("id"));
+  receiveAll(id, user.id);
+  revalidatePath("/", "layout");
+  redirect(`/purchasing?tab=ordered&msg=${encodeURIComponent(`${getPO(id)?.po_number ?? "Purchase order"} finished. Its items are in stock.`)}`);
 }
 
 export async function cancelPOAction(f: FormData) {
@@ -178,7 +222,7 @@ export async function deletePOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
   deletePO(id);
-  redirect("/purchasing" + q({ deleted: String(id) }) + "#recent");
+  redirect("/purchasing" + q({ deleted: String(id) }));
 }
 
 export async function restorePOAction(f: FormData) {
@@ -216,7 +260,7 @@ export async function saveSettingsAction(f: FormData) {
   // Each settings page saves only its own boxes; tick boxes only when the page shows them.
   for (const k of SETTING_KEYS) {
     if (k === "erase_months" || k === "temu_erase_days" || k === "privacy_email") continue; // admins only, on My data
-    if (k === "po_auto_send" || k === "shipping_auto" || k === "vary_titles" || k === "stock_auto" || k === "stock_alert_email") {
+    if (k === "shipping_auto" || k === "vary_titles" || k === "stock_auto" || k === "stock_alert_email") {
       if (f.has(`has_${k}`)) setSetting(k, f.get(k) === "on" ? "1" : "0");
     } else {
       const v = f.get(k);
@@ -412,21 +456,30 @@ export async function saveAccountSettingsAction(f: FormData) {
 
 export async function saveTargetOverridesAction(f: FormData) {
   await requireUser();
-  const { readSettingsForm } = await import("@/lib/accountSettings");
+  const { getTargetOverrides, readSettingsForm } = await import("@/lib/accountSettings");
   const pid = Number(f.get("product_id"));
   const aid = Number(f.get("account_id"));
-  const o = JSON.stringify(readSettingsForm(f, ["price", "title"]));
+  const form = readSettingsForm(f, ["price", "title"]);
+  // Each variation's kept price stays unless the price is changed here.
+  const old = getTargetOverrides(pid, aid) as { price?: string; sku_prices?: Record<string, string> };
+  const o = JSON.stringify(old.sku_prices && old.price === form.price ? { ...form, sku_prices: old.sku_prices } : form);
   db()
     .prepare(`INSERT INTO listing_targets (product_id, account_id, overrides) VALUES (?, ?, ?) ON CONFLICT(product_id, account_id) DO UPDATE SET overrides = excluded.overrides`)
     .run(pid, aid, o);
   revalidatePath(`/products/${pid}/account/${aid}`);
 }
 
+type PoMark = Parameters<typeof markPO>[1];
+
 export async function markPOAction(f: FormData) {
+  await markPOAsAction(String(f.get("what")) as PoMark, f);
+}
+
+export async function markPOAsAction(what: PoMark, f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  const what = String(f.get("what")) as "whatsapp" | "paid" | "unpaid" | "done" | "undone" | "fulfilment";
   markPO(id, what, String(f.get("value") || ""));
+  if (what === "whatsapp" || what === "done") afterSend(f, id);
   const back = String(f.get("back") || "");
   redirect(back.startsWith("/") ? back : `/purchasing/${id}`);
 }
@@ -434,7 +487,7 @@ export async function markPOAction(f: FormData) {
 export async function deleteOrderAction(f: FormData) {
   const user = await requireUser();
   const id = Number(f.get("id"));
-  deleteOrder(id, user.id);
+  deleteOrder(id);
   const back = String(f.get("back") || "");
   redirect(back.startsWith("/orders") ? back : "/orders");
 }
@@ -476,7 +529,7 @@ export async function bulkOrdersAction(f: FormData) {
       const st = (d.prepare(`SELECT status FROM orders WHERE id = ?`).get(id) as { status: string } | undefined)?.status;
       if (st === "new" || st === "labelling") cancelOrder(id, user.id);
     }
-    else if (op === "delete") deleteOrder(id, user.id);
+    else if (op === "delete") deleteOrder(id);
   }
   revalidatePath("/", "layout");
 }
@@ -595,18 +648,33 @@ export async function savePrivacyEmailAction(f: FormData) {
   redirect("/settings/data?privacy=1#privacy");
 }
 
+/** The Auto / Manual button for one supplier's purchase orders. */
+export async function setAutoSendAction(supplierId: number, on: boolean) {
+  await requireUser();
+  setAutoSend(Number(supplierId), on === true);
+  revalidatePath("/purchasing");
+  revalidatePath("/suppliers");
+  revalidatePath(`/suppliers/${Number(supplierId)}`);
+}
+
 /** Cut-off time and when-to-send for every supplier, from the Purchase orders page. */
 export async function saveCutoffsAction(f: FormData) {
   await requireUser();
   const d = db();
   const up = d.prepare(`UPDATE suppliers SET cutoff_time = ?, order_mode = ? WHERE id = ?`);
+  const get = d.prepare(`SELECT name, cutoff_time, order_mode, auto_send FROM suppliers WHERE id = ?`);
+  const tomorrow: string[] = [];
   d.transaction(() => {
     for (const id of f.getAll("sid").map(Number).filter(Boolean)) {
       const t = String(f.get(`cut_${id}`) ?? "").trim();
-      up.run(/^\d{2}:\d{2}$/.test(t) ? t : null, f.get(`mode_${id}`) === "instant" ? "instant" : "cutoff", id);
+      const old = get.get(id) as { name: string; cutoff_time: string | null; order_mode: string; auto_send: number } | undefined;
+      const cut = /^\d{2}:\d{2}$/.test(t) ? t : null;
+      const mode = f.get(`mode_${id}`) === "instant" ? "instant" : "cutoff";
+      up.run(cut, mode, id);
+      if (old?.auto_send && mode === "cutoff" && (cut !== old.cutoff_time || old.order_mode === "instant") && skipPassedCutoff(id)) tomorrow.push(old.name);
     }
   })();
-  redirect("/purchasing" + q({ msg: "Cut-off times saved." }) + "#cutoffs");
+  redirect("/purchasing" + q({ msg: `Times saved.${tomorrow.length ? ` That time has already passed today for ${tomorrow.join(", ")}, so automatic orders start tomorrow. To order today, use the buttons under To order.` : ""}`, tab: "auto" }));
 }
 
 // ---------- Stock control ----------

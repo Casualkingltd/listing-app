@@ -11,7 +11,7 @@ import { log } from "@/lib/connectors/common";
 import { approveSkus } from "@/lib/skus";
 import { ensureTitleVariants } from "@/lib/titleVariants";
 import { listingKeyFor } from "@/lib/channels";
-import { checkAmazonListing, clickDropFetchTracking, startPublish, startPublishAll, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
+import { checkAmazonListing, clickDropFetchTracking, startPublish, startPublishAll, pullDispatched, pullOrders, pushStock, pushTracking, sendBatchToClickDrop } from "@/lib/connectors";
 
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const enc = encodeURIComponent;
@@ -104,10 +104,11 @@ export async function syncNowAction(f: FormData) {
   let msg = "";
   try {
     const n = await pullOrders(id);
+    const m = await pullDispatched(id);
     const s = await pushStock(id);
     const t = await pushTracking(id);
     db().prepare(`UPDATE accounts SET last_sync = datetime('now'), sync_error = NULL WHERE id = ?`).run(id);
-    msg = `Synced: ${n} new order(s), ${s} stock update(s), ${t} tracking number(s) sent.`;
+    msg = `Synced: ${n} new order(s), ${m.sent ? `${m.sent} already dispatched there, ` : ""}${m.cancelled ? `${m.cancelled} cancelled there, ` : ""}${s} stock update(s), ${t} tracking number(s) sent.`;
   } catch (e) {
     log(id, "sync", msgOf(e), false);
     redirect(`/accounts/${id}?error=${enc(msgOf(e))}`);

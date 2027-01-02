@@ -68,6 +68,11 @@ export function saveCreds(accountId: number, creds: Creds, connected = true) {
   db().prepare(`UPDATE accounts SET credentials = ?, connected = ?, sync_error = NULL WHERE id = ?`).run(encrypt(creds), connected ? 1 : 0, accountId);
 }
 
+/** Keeps the marketplace username with the sign-in, without touching anything else about the account. */
+export function setLogin(accountId: number, login: string) {
+  db().prepare(`UPDATE accounts SET credentials = ? WHERE id = ?`).run(encrypt({ ...readCreds(accountId), login }), accountId);
+}
+
 export function log(accountId: number | null, kind: string, message: string, ok = true) {
   db().prepare(`INSERT INTO sync_log (account_id, kind, message, ok) VALUES (?, ?, ?, ?)`).run(accountId, kind, message.slice(0, 1000), ok ? 1 : 0);
   if (!ok && accountId) db().prepare(`UPDATE accounts SET sync_error = ? WHERE id = ?`).run(message.slice(0, 500), accountId);
@@ -119,7 +124,7 @@ export type PublishInput = {
   /** The product's own EAN (or "Does not apply"); empty means use the default. */
   ean?: string | null;
   /** From the product's ListFlow category: the marketplace's own category, and the shop's matching category. */
-  category?: { marketplace?: string; storePath?: string[]; shopSectionId?: string; /** The product's own (deepest) ListFlow category. */ categoryId?: number; /** "Men > Vests". */ path?: string };
+  category?: { marketplace?: string; /** ListFlow filled the marketplace category in itself, from another product. */ found?: boolean; storePath?: string[]; shopSectionId?: string; /** The product's own (deepest) ListFlow category. */ categoryId?: number; /** "Men > Vests". */ path?: string };
 };
 
 /** eBay's package weight and size for one inventory item: shipping compliance only, never shown in the listing text. */
@@ -142,6 +147,47 @@ export function carrierFor(channel: "ebay" | "etsy" | "amazon" | "tiktok", carri
   };
   for (const [k, v] of Object.entries(table[channel])) if (c.includes(k)) return v;
   return carrier || "Other";
+}
+
+/** An order the marketplace already shows as fully dispatched. */
+export type Dispatched = {
+  order_ref: string;
+  shipped_at?: string | null;
+  tracking?: string | null;
+  carrier?: string | null;
+  /** Dispatched for certain, but its tracking number could not be read this time. */
+  problem?: string;
+  /** Anything but dispatched: cancelled there, or (eBay) still waiting, which shows that this login knows the order. */
+  state?: "cancelled" | "waiting";
+};
+/** An order still to ship in ListFlow, to look up on its marketplace. */
+export type OpenOrder = { order_ref: string; order_date: string };
+
+/** Runs a lookup on groups of order numbers. One the marketplace refuses (400 or 404) is split, so a single wrong number holds up only itself. */
+export async function inGroups<T>(refs: string[], size: number, get: (group: string[]) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  const run = async (g: string[]): Promise<void> => {
+    try {
+      out.push(...(await get(g)));
+    } catch (e) {
+      if (!(e instanceof ApiError) || (e.status !== 400 && e.status !== 404)) throw e;
+      if (g.length === 1) return;
+      const half = Math.ceil(g.length / 2);
+      await run(g.slice(0, half));
+      await run(g.slice(half));
+    }
+  };
+  for (let i = 0; i < refs.length; i += size) await run(refs.slice(i, i + size));
+  return out;
+}
+
+/** Marketplace courier codes ("RoyalMail", "DPD_UK") as ListFlow writes them. */
+export function carrierName(code: string | null | undefined): string | null {
+  const c = code?.trim();
+  if (!c) return null;
+  const k = c.toLowerCase().replace(/[^a-z]/g, "");
+  const known: [RegExp, string][] = [[/^royalmail/, "Royal Mail"], [/^(evri|hermes|myhermes)/, "Evri"], [/^dpd/, "DPD"], [/^parcelforce/, "Parcelforce"], [/^yodel/, "Yodel"], [/^dhl/, "DHL"], [/^ups/, "UPS"], [/^fedex/, "FedEx"]];
+  return known.find(([re]) => re.test(k))?.[1] ?? c;
 }
 
 /** One detail a marketplace category requires, for the Add product page. */

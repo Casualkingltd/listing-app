@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { aiKey } from "./aiKey";
 import { extractJson } from "./ai";
 import type { MarketPrices } from "./connectors/ebay";
+import { packOf } from "./packSize";
 
 // Add product → Price and profit: the AI looks up what similar new items sell for on each marketplace
 // the seller lists on (Amazon UK, eBay UK, TikTok Shop, Etsy, OnBuy, Temu...) with web search, and
@@ -22,8 +23,10 @@ export async function researchPrices(input: {
 }): Promise<Record<string, ChannelPrice>> {
   const client = new Anthropic({ apiKey: aiKey() });
   const keys = input.channels.map((c) => c.key);
+  const pack = packOf(input.product);
   const prompt = [
     `A UK seller is about to list this NEW product: ${input.product}${input.target ? ` (for ${input.target})` : ""}.`,
+    pack ? `It is sold as ${pack.words}. Only compare with listings of exactly ${pack.count}, at the price for all ${pack.count}. On a listing with a choice of pack sizes, use the price of the ${pack.count} option, not the "from" price. Never use the price of a smaller pack.` : null,
     input.cost != null ? `It costs them £${input.cost.toFixed(2)} each.` : null,
     `They sell from these accounts (stores): ${input.channels.map((c) => `${c.label} on ${c.marketplace}, fees about ${c.feePct}% (key "${c.key}")`).join("; ")}.`,
     input.ebay

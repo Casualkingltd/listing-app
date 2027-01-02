@@ -1,5 +1,6 @@
-import { targetPriceFor } from "../profit";
+import { keptSkuPrice, targetPriceFor } from "../profit";
 import { repricedPrice } from "../competitors";
+import { checkForAmazon, offAmazon } from "../amazonPhotos";
 import { idFromOrderNo, orderNo } from "@/lib/orderNo";
 import { db, type Account } from "../db";
 import { readBuyer } from "../secrets";
@@ -11,18 +12,19 @@ import { accountSku, applyPrice, bufferedQty, getAccountSettings, getTargetOverr
 import { listVariants, stockSignature } from "../variants";
 import { listedQty } from "../stockControl";
 import { ensureTitleVariants } from "../titleVariants";
-import { insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
+import { goodsNotNeeded } from "../purchasing";
+import { cancelOrder, insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings, productDefaults } from "../settings";
 import { parseJson, type Basics } from "../basics";
 import { productChannelFields } from "../channelFields";
 import { categoryForPublish } from "../categories";
-import { log, appUrl, type AccountValues, type PublishInput, type PublishResult } from "./common";
-import { ebayCheckValues, ebayConfigured, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
-import { etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
-import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
-import { tiktokConfigured, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
-import { temuCheckNew, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
-import { onbuyCheckNew, onbuyFetchOrders, onbuyPublish, onbuySendTracking, onbuyUpdateStock } from "./onbuy";
+import { log, appUrl, carrierName, type AccountValues, type Dispatched, type OpenOrder, type PublishInput, type PublishResult } from "./common";
+import { ebayCheckValues, ebayConfigured, ebayDispatched, ebayFetchOrders, ebayFillOrderImages, ebayPublish, ebaySendTracking, ebayUpdateStock } from "./ebay";
+import { etsyDispatched, etsyFetchOrders, etsyPublish, etsySendTracking, etsyUpdateStock } from "./etsy";
+import { amazonCheckFamily, amazonCheckValues, amazonConfigured, amazonDispatched, amazonFetchOrders, amazonPublish, amazonSendTracking, amazonUpdateStock } from "./amazon";
+import { tiktokConfigured, tiktokDispatched, tiktokFetchOrders, tiktokPublish, tiktokSendTracking, tiktokUpdateStock } from "./tiktok";
+import { temuCheckNew, temuDispatched, temuFetchOrders, temuPublish, temuSendTracking, temuUpdateStock } from "./temu";
+import { onbuyCheckNew, onbuyDispatched, onbuyFetchOrders, onbuyPublish, onbuySendTracking, onbuyUpdateStock } from "./onbuy";
 import { missingBarcodes, onbuyBarcode, OnStandby } from "../onbuyBarcodes";
 import { clickDropConfigured, clickDropCreate, clickDropKey, clickDropStatus, type CdOrder } from "./clickdrop";
 import { clickDropKeys, shippingAccountName } from "../shippingAccounts";
@@ -66,7 +68,7 @@ async function warmPhotos(urls: string[]) {
 function basicsWithDefaults(raw: string | null | undefined): PublishInput["basics"] {
   const b = parseJson<Basics>(raw ?? null) ?? {};
   const d = productDefaults();
-  return { material: b.material || d.material, origin: b.origin || d.origin, care: b.care || d.care, target: b.target || d.target, features: b.features, size: b.size };
+  return { material: b.material || d.material, origin: b.origin || (b.no_origin ? "" : d.origin), care: b.care || d.care, target: b.target || d.target, features: b.features, size: b.size };
 }
 
 /** What is sent to one account for a product. check: only to look at its values, so approvals are not needed. */
@@ -101,22 +103,26 @@ async function buildInput(productId: number, accountId: number, check = false) {
   // Photos picked for a variation (e.g. the black joggers) belong to that colour only. Each variation
   // shows its own photo first, then only the general photos (infographics, size guide, all-colour shots).
   const channelKey = listingKeyFor(a.channel);
-  const channelImgs = imagesForChannel(p, channelKey);
-  // Photos for each colour (Photos tab → Variation photos): that colour's own photo first, then its detail photos.
-  // A colour not arranged there gets its SKU photo, then only the general photos (never other colours' photos).
+  const colourMap = parseColourPhotos(p.colour_photos);
   let only: Record<string, string> = {};
   try {
     only = p.channel_only ? JSON.parse(p.channel_only) : {};
   } catch {}
-  const colourMap = parseColourPhotos(p.colour_photos);
+  const allPhotos = [...new Set([...p.images, ...Object.values(colourMap).flat(), ...kids.map((k) => k.image).filter((i): i is string => !!i)])].filter((n) => !only[n] || only[n] === channelKey);
+  // Amazon refuses photos with seller or delivery badges: ones not looked at yet are checked now, and those are left off.
+  if (a.channel === "amazon" && !check) await checkForAmazon(allPhotos);
+  const off = a.channel === "amazon" ? offAmazon(allPhotos) : {};
+  const channelImgs = imagesForChannel(p, channelKey);
+  // Photos for each colour (Photos tab → Variation photos): that colour's own photo first, then its detail photos.
+  // A colour not arranged there gets its SKU photo, then only the general photos (never other colours' photos).
   const skuPhotos = skuPhotosByColour(kids);
   const kidImgs = new Set(kids.map((k) => k.image).filter((i): i is string => !!i));
   // OnBuy takes photos of 500 to 1000 pixels only, so it gets its own size of the shared photos.
   const urlOf = (n: string) => (a.channel === "onbuy" ? `${base}/files/onbuy/${n}.jpg` : `${base}/files/${channelKey}/${n}`);
   const galleryOf = (k: { image?: string | null; options: Record<string, string> }) => {
     const c = colourOf(k.options);
-    if (!c) return k.image ? [k.image, ...channelImgs.filter((n) => !kidImgs.has(n))] : channelImgs;
-    const g = colourGallery(c, colourMap, channelImgs, skuPhotos).photos.filter((n) => !only[n] || only[n] === channelKey);
+    if (!c) return k.image && !(k.image in off) ? [k.image, ...channelImgs.filter((n) => !kidImgs.has(n))] : channelImgs;
+    const g = colourGallery(c, colourMap, channelImgs, skuPhotos).photos.filter((n) => (!only[n] || only[n] === channelKey) && !(n in off));
     return g.length ? g : channelImgs;
   };
   // A fixed £ price typed for this product on this account (Price and profit, "Price £") goes to every variation too.
@@ -141,7 +147,7 @@ async function buildInput(productId: number, accountId: number, check = false) {
     channelFields: productChannelFields(p.channel_fields),
     category: categoryForPublish(p.category_id, a.id, a.channel),
     variants: kids.map((k) => ({
-      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: repriced ?? targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? fixedPrice ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: a.channel === "onbuy" ? onbuyBarcode(k) : k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
+      sku: accountSku(k.sku, prefix), quantity: bufferedQty(listedQty(k), accSettings), price: repriced ?? targetPriceFor(p.id, a, { cost_price: k.cost_price ?? p.cost_price, weight_g: k.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost }) ?? keptSkuPrice(p.id, a.id, k.id) ?? fixedPrice ?? applyPrice(k.sell_price ?? p.sell_price, accSettings), options: k.options, ean: a.channel === "onbuy" ? onbuyBarcode(k) : k.ean ?? null, weightG: k.weight_g ?? p.weight_g,
       imageUrl: galleryOf(k)[0] ? urlOf(galleryOf(k)[0]) : null,
       imageUrls: galleryOf(k).slice(0, 24).map(urlOf),
     })),
@@ -287,6 +293,28 @@ export function startPublishAll(productId: number) {
   return rows.length;
 }
 
+/** Exactly what one account would be sent for a product, without sending it (approvals are not needed). */
+export const previewInput = async (productId: number, accountId: number) => (await buildInput(productId, accountId, true)).input;
+
+let turn: Promise<unknown> = Promise.resolve();
+/** Starts publishing to these accounts only, in the background, after anything started here before. Returns how many. */
+export function startPublishTo(productId: number, accountIds: number[]) {
+  const ids = accountIds.filter((a) => !running.has(`${productId}:${a}`));
+  const mark = db().prepare(`UPDATE listing_targets SET publishing_at = datetime('now'), error = NULL WHERE product_id = ? AND account_id = ?`);
+  for (const a of ids) {
+    running.add(`${productId}:${a}`);
+    mark.run(productId, a);
+  }
+  turn = turn.then(async () => {
+    for (const a of ids) {
+      await publishTarget(productId, a).catch((e) => saveStartError(productId, a, e));
+      running.delete(`${productId}:${a}`);
+      db().prepare(`UPDATE listing_targets SET publishing_at = NULL WHERE product_id = ? AND account_id = ?`).run(productId, a);
+    }
+  }).catch((e) => console.error("[publish]", e));
+  return ids.length;
+}
+
 /** Publishes a product to every selected, connected account. */
 export async function publishAll(productId: number) {
   // Ticked accounts that are not live yet (not connected, or switched off) wait in a queue
@@ -372,20 +400,34 @@ const ORDER_CALL: Record<string, string> = {
   temu: "bg.order.list.v2.get, bg.order.shippinginfo.v2.get, bg.order.decryptshippinginfo.get",
 };
 
-export async function pullOrders(accountId: number) {
+/** When each account was last asked for every order still waiting, not only the newest ones. */
+const askedAll = new Map<number, number>();
+const ASK_ALL_EVERY = 3600_000;
+const ASK_ALL_BACK = 90 * 24 * 3600_000;
+
+/**
+ * Brings new orders in. Once an hour, and when Refresh is pressed (all), every order the shop still shows as waiting is asked for too:
+ * one paid long after it was placed, or placed before the account was connected, is not among the newest.
+ */
+export async function pullOrders(accountId: number, all = false) {
   const a = db().prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account & { last_order_time: string | null };
   const since = a.last_order_time ? new Date(new Date(a.last_order_time).getTime() - 30 * 60_000) : new Date(Date.now() - 3 * 24 * 3600_000);
   const started = new Date().toISOString();
   let orders: NormalOrder[] = [];
   let problems: string[] = [];
-  if (a.channel === "ebay") orders = await ebayFetchOrders(accountId, since);
-  else if (a.channel === "etsy") orders = await etsyFetchOrders(accountId, since);
-  else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, since);
-  else if (a.channel === "tiktok") orders = await tiktokFetchOrders(accountId, since);
+  const sweep = ["ebay", "etsy", "amazon", "tiktok"].includes(a.channel) && (all || Date.now() - (askedAll.get(accountId) ?? 0) >= ASK_ALL_EVERY);
+  const back = new Date(Date.now() - ASK_ALL_BACK);
+  const join = (newest: NormalOrder[], waiting: NormalOrder[]) => [...new Map([...newest, ...waiting].map((o) => [o.order_ref, o])).values()];
+  if (a.channel === "ebay") orders = join(await ebayFetchOrders(accountId, since), sweep ? await ebayFetchOrders(accountId, back, true) : []);
+  else if (a.channel === "etsy") orders = join(await etsyFetchOrders(accountId, since), sweep ? await etsyFetchOrders(accountId, back, true) : []);
+  else if (a.channel === "amazon") orders = await amazonFetchOrders(accountId, sweep ? back : since);
+  else if (a.channel === "tiktok") orders = join(await tiktokFetchOrders(accountId, since), sweep ? await tiktokFetchOrders(accountId, back, true) : []);
   else if (a.channel === "temu") ({ orders, problems } = await temuFetchOrders(accountId));
   else if (a.channel === "onbuy") orders = await onbuyFetchOrders(accountId);
-  if (orders.length)
-    await auditExternal("ext_orders", marketplaceLabel(a.channel), a.name, `${ORDER_CALL[a.channel]}: ${a.channel === "temu" || a.channel === "onbuy" ? "orders waiting to be sent" : `orders placed since ${since.toISOString().slice(0, 16)}Z`}`, `${allOrders(orders.map((o) => o.order_ref))} (${kindsOf(orders)})`);
+  // Amazon orders already in come back without buyer details.
+  const given = orders.filter((o) => o.items.length);
+  if (given.length)
+    await auditExternal("ext_orders", marketplaceLabel(a.channel), a.name, `${ORDER_CALL[a.channel]}: ${a.channel === "temu" || a.channel === "onbuy" ? "orders waiting to be sent" : `orders placed since ${since.toISOString().slice(0, 16)}Z${sweep ? " and every order waiting to be sent" : ""}`}`, `${allOrders(given.map((o) => o.order_ref))} (${kindsOf(given)})`);
   let added = 0;
   const twice = new Map<number, number>();
   for (const o of orders) {
@@ -400,6 +442,7 @@ export async function pullOrders(accountId: number) {
   const dups = removeDuplicateOrders();
   if (dups.removed.length) log(accountId, "orders", `Removed ${dups.removed.length} order(s) that came in twice: ${dups.removed.join(", ")}`);
   db().prepare(`UPDATE accounts SET last_order_time = ? WHERE id = ?`).run(started, accountId);
+  if (sweep) askedAll.set(accountId, Date.now());
   // Photos for order lines (also older orders and file imports for this account), a few each run.
   if (a.channel === "ebay") await ebayFillOrderImages(accountId).catch(() => 0);
   if (a.channel === "temu") await temuCheckNew(accountId).catch(() => {});
@@ -408,6 +451,107 @@ export async function pullOrders(accountId: number) {
   // The good ones are in; these are tried again on the next sync.
   if (problems.length) throw new Error(`${problems.length} order(s) not in yet. ${problems.slice(0, 3).join("; ")}`);
   return added;
+}
+
+const LOOKUP: Record<string, (accountId: number, orders: OpenOrder[]) => Promise<Dispatched[]>> = {
+  ebay: ebayDispatched, etsy: etsyDispatched, amazon: amazonDispatched, tiktok: tiktokDispatched, temu: temuDispatched, onbuy: onbuyDispatched,
+};
+/** Orders looked up on one account each time. With more waiting, the next ones follow on the next sync. */
+const CHECK_MAX = 100;
+const checkedTo = new Map<number, number>();
+const trackingTries = new Map<number, number>();
+
+/** A marketplace time as the database keeps it, or null when it is missing or makes no sense. */
+const dbTime = (s: string | null | undefined) => {
+  const t = s ? new Date(s) : null;
+  return t && Number.isFinite(t.getTime()) && t.getTime() <= Date.now() + 86_400_000 ? t.toISOString().slice(0, 19).replace("T", " ") : null;
+};
+
+/**
+ * Takes orders off the waiting list when the marketplace itself says they are done. Dispatched there (posted from a courier's
+ * website, tracking added there): marked as dispatched, with the tracking number, and stock stays as it is. Cancelled there:
+ * cancelled here too, so the items go back in stock. Nothing about the order is sent to the marketplace.
+ */
+export async function pullDispatched(accountId: number): Promise<{ sent: number; cancelled: number }> {
+  const none = { sent: 0, cancelled: 0 };
+  const d = db();
+  const a = d.prepare(`SELECT * FROM accounts WHERE id = ?`).get(accountId) as Account;
+  const look = LOOKUP[a.channel];
+  if (!look) return none;
+  const waiting = (after: number) =>
+    d
+      .prepare(
+        `SELECT id, order_ref, order_date FROM orders WHERE account_id = ? AND id > ? AND status IN ('new','labelling') AND clone_of IS NULL AND channel_check = 1
+           AND order_date >= datetime('now', '-90 days') ORDER BY id LIMIT ${CHECK_MAX}`,
+      )
+      .all(accountId, after) as (OpenOrder & { id: number })[];
+  let open = waiting(checkedTo.get(accountId) ?? 0);
+  if (!open.length) open = waiting(0);
+  if (!open.length) return none;
+  // Moved on first, so a group the marketplace refuses does not hold up the ones after it.
+  checkedTo.set(accountId, open.length < CHECK_MAX ? 0 : open[open.length - 1].id);
+  const found = await look(accountId, open);
+  const byRef = new Map(open.map((o) => [o.order_ref, o.id]));
+  // eBay does not know an order under this shop's login: it came in while the shop was signed in to another shop's eBay account.
+  // The other eBay shops are asked, and the order goes to the one it belongs to, so its tracking reaches the right account.
+  if (a.channel === "ebay") {
+    let lost = open.filter((o) => !found.some((f) => f.order_ref === o.order_ref));
+    const others = lost.length ? (d.prepare(`SELECT id, name FROM accounts WHERE channel = 'ebay' AND connected = 1 AND id != ?`).all(accountId) as { id: number; name: string }[]) : [];
+    for (const s of others) {
+      if (!lost.length) break;
+      const theirs = await look(s.id, lost).catch(() => []);
+      if (!theirs.length) continue;
+      const move = d.prepare(`UPDATE OR IGNORE orders SET account_id = ? WHERE id = ? AND account_id = ?`);
+      const moved = theirs.filter((f) => byRef.has(f.order_ref) && move.run(s.id, byRef.get(f.order_ref), accountId).changes);
+      if (moved.length) log(accountId, "orders", `${moved.length} order(s) moved to "${s.name}", because they were sold on its eBay account: ${moved.map((f) => f.order_ref).join(", ")}`);
+      found.push(...theirs);
+      lost = lost.filter((o) => !theirs.some((f) => f.order_ref === o.order_ref));
+    }
+  }
+  const mark = d.prepare(
+    `UPDATE orders SET status = 'shipped', shipped_at = COALESCE(?, datetime('now')), channel_shipped_at = datetime('now'),
+       carrier = COALESCE(?, carrier), tracking_number = COALESCE(?, tracking_number), tracking_sent = 1, tracking_error = NULL
+     WHERE id = ? AND status IN ('new','labelling')`,
+  );
+  const marked: string[] = [];
+  const markedIds: number[] = [];
+  const cancelled: string[] = [];
+  const noNumber: string[] = [];
+  for (const f of found) {
+    const id = byRef.get(f.order_ref);
+    if (!id || f.state === "waiting") continue;
+    if (f.state === "cancelled") {
+      // Read again: it can have been dispatched or cancelled here while the marketplace was answering.
+      if (!d.prepare(`SELECT 1 FROM orders WHERE id = ? AND status IN ('new','labelling')`).get(id)) continue;
+      cancelOrder(id);
+      cancelled.push(f.order_ref);
+      continue;
+    }
+    // The tracking number could not be read: tried again on the next two syncs, then marked without it.
+    const tries = (trackingTries.get(id) ?? 0) + 1;
+    if (f.problem && tries < 3) {
+      trackingTries.set(id, tries);
+      continue;
+    }
+    trackingTries.delete(id);
+    if (!mark.run(dbTime(f.shipped_at), carrierName(f.carrier), f.tracking?.trim() || null, id).changes) continue;
+    marked.push(f.order_ref);
+    markedIds.push(id);
+    if (f.problem) noNumber.push(`${f.order_ref}: ${f.problem}`);
+  }
+  const name = marketplaceLabel(a.channel);
+  if (marked.length) {
+    log(accountId, "orders", `${marked.length} order(s) already dispatched on ${name}, now marked as dispatched here: ${marked.join(", ")}`);
+    const pos = goodsNotNeeded(markedIds);
+    if (pos.length) log(accountId, "orders", `Taken off ${pos.join(", ")} (not sent yet), because those orders are already dispatched`);
+    await auditExternal("ext_orders", name, a.name, "Which orders are already dispatched", allOrders(marked));
+  }
+  if (cancelled.length) {
+    log(accountId, "orders", `${cancelled.length} order(s) cancelled on ${name}, now cancelled here and back in stock: ${cancelled.join(", ")}`);
+    await auditExternal("ext_orders", name, a.name, "Which orders are cancelled", allOrders(cancelled));
+  }
+  if (noNumber.length) log(accountId, "orders", `Marked as dispatched without a tracking number, because ${name} did not give it. ${noNumber.slice(0, 3).join("; ")}`);
+  return { sent: marked.length, cancelled: cancelled.length };
 }
 
 export async function pushTracking(accountId: number) {
@@ -450,6 +594,12 @@ export async function syncAll() {
     } catch (e) {
       failed.add(a.id);
       log(a.id, "orders", e instanceof Error ? e.message : String(e), false);
+    }
+    try {
+      await pullDispatched(a.id);
+    } catch (e) {
+      failed.add(a.id);
+      log(a.id, "orders", `Checking for orders already dispatched: ${e instanceof Error ? e.message : String(e)}`, false);
     }
   }
   for (const a of accounts) {
@@ -577,7 +727,7 @@ export async function clickDropFetchTracking() {
     st.push(...(await clickDropStatus(rows.filter((r) => r.shipping_account_id === acct).map((r) => r.clickdrop_id), clickDropKey(acct))));
   let n = 0;
   const upd = db().prepare(
-    `UPDATE orders SET tracking_number = ?, carrier = 'Royal Mail', status = 'shipped', shipped_at = COALESCE(?, datetime('now')), tracking_sent = 0 WHERE clickdrop_id = ?`,
+    `UPDATE orders SET tracking_number = ?, carrier = 'Royal Mail', status = 'shipped', shipped_at = COALESCE(?, datetime('now')), tracking_sent = 0 WHERE clickdrop_id = ? AND status = 'labelling'`,
   );
   for (const s of st) {
     if (!s.trackingNumber) continue;

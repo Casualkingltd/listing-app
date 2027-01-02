@@ -3,13 +3,18 @@ import { orderNo } from "@/lib/orderNo";
 
 const units = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { itemsFor, listOrders } from "@/lib/shipping";
-import { allShortfalls, getPO, listPOs } from "@/lib/purchasing";
+import { allShortfalls, getPO } from "@/lib/purchasing";
 import { getSettings } from "@/lib/settings";
 import { audit, orderList, shown } from "@/lib/audit";
 import { buyerAccess, NO_ACCESS } from "@/lib/buyerData";
+import { readCut, ukText } from "@/lib/cutoff";
 import { PrintButton } from "./PrintButton";
+import { PackingList, type PackParams } from "./PackingList";
+import { OrdersPrint } from "./OrdersPrint";
+import type { OrderParams } from "@/lib/orderPrint";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +36,7 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(l);
   }
-  // A photo column only when at least one line has a photo (purchase orders and the collection run).
+  // A photo column only when at least one line has a photo (purchase orders).
   const photos = lines.some((l) => l.photo);
   const keys = [...groups.keys()].sort((a, b) => Number(a.startsWith("No ")) - Number(b.startsWith("No ")) || nat(a, b));
   return (
@@ -56,9 +61,12 @@ function Grouped({ lines, group, qtyLabel }: { lines: Line[]; group: Group; qtyL
   );
 }
 
-export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string }> }) {
+export default async function PrintPage({ searchParams }: { searchParams: Promise<{ type?: string; group?: string; batch?: string; po?: string; ids?: string; cut?: string } & PackParams & OrderParams> }) {
   const sp = await searchParams;
   const type = sp.type ?? "picklist";
+  if (type === "collection") redirect("/print/purchase-orders?list=run"); // its old address
+  if (type === "packlist") return <PackingList sp={sp} />;
+  if (type === "orders") return <OrdersPrint sp={sp} />;
   const group = (sp.group && sp.group in GROUPS ? sp.group : "row") as Group;
   const s = getSettings();
   const packer = type === "packing" ? await buyerAccess("Despatch notes") : null;
@@ -122,7 +130,9 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
     }
   } else if (type === "shortfall") {
     title = "What to order";
-    const lines: Line[] = allShortfalls().flatMap(({ supplier, lines }) =>
+    const cut = readCut(sp.cut);
+    if (cut.mode !== "none") title += `, orders up to ${ukText(cut.at)}`;
+    const lines: Line[] = allShortfalls(cut).flatMap(({ supplier, lines }) =>
       lines.map((l) => ({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: supplier.name, qty: l.need, extra: l.supplier_sku ?? "" })),
     );
     body = <Grouped lines={lines} group={group} qtyLabel="Order" />;
@@ -133,19 +143,6 @@ export default async function PrintPage({ searchParams }: { searchParams: Promis
         WHERE NOT EXISTS (SELECT 1 FROM products c WHERE c.parent_id = p.id)`)
       .all() as { sku: string; title: string | null; stock_location: string | null; stock_qty: number; keep_qty: number | null; supplier_oos: number; manual_qty: number | null; supplier: string | null }[];
     body = <Grouped lines={rows.map((r) => ({ sku: r.sku, title: r.title ?? "", row: r.stock_location ?? "", supplier: r.supplier ?? "", qty: inHand(r), extra: "Count: ____" }))} group={group} qtyLabel="In hand" />;
-  } else if (type === "collection") {
-    // One section per supplier: everything to pick up, so nothing is missed on the collection run.
-    title = "Collection run";
-    const pos = listPOs(500).filter((p) => p.status === "open" && p.fulfilment !== "delivery");
-    const lines: Line[] = [];
-    for (const p of pos) {
-      const full = getPO(p.id)!;
-      for (const l of full.lines) {
-        const left = l.qty - l.received_qty;
-        if (left > 0) lines.push({ sku: l.sku, title: l.title ?? "", row: l.stock_location ?? "", supplier: p.supplier_name, qty: left, extra: `${p.po_number}${l.supplier_sku ? " · " + l.supplier_sku : ""}${p.paid_at ? " · paid online" : ""}`, photo: l.photo });
-      }
-    }
-    body = lines.length ? <Grouped lines={lines} group={group === "row" ? "supplier" : group} qtyLabel="Collect" /> : <p>Nothing to collect.</p>;
   } else if (type === "po") {
     const po = getPO(Number(sp.po));
     title = po ? `Purchase order ${po.po_number}` : "Purchase order";

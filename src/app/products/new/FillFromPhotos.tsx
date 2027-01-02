@@ -1,5 +1,6 @@
 "use client";
 import type { FormRead } from "@/lib/formReader";
+import { SUPPLIER_BRAND_LABEL } from "@/lib/supplierBrand";
 
 /** Sets a form box the way typing would, so React-controlled boxes (size, weight, supplier) update too. */
 export function setField(form: HTMLFormElement, name: string, value: string): boolean {
@@ -63,6 +64,7 @@ export function applyFormRead(form: HTMLFormElement, d: FormRead, supplierId: nu
   const extra = [
     d.product_name && `Product: ${d.product_name}`,
     d.brand && `Brand: ${d.brand}`,
+    d.supplier_brand && `${SUPPLIER_BRAND_LABEL}: ${d.supplier_brand}`,
     d.pack_contents && `In the pack: ${d.pack_contents}`,
     d.colours.length && `Colours: ${d.colours.join(", ")}`,
     d.sizes.length && `Sizes: ${d.sizes.join(", ")}`,
@@ -77,7 +79,7 @@ export function applyFormRead(form: HTMLFormElement, d: FormRead, supplierId: nu
   const missing = [...new Set(d.not_found)].filter(Boolean);
   return {
     filled: [...new Set(filled)],
-    text: `${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku} is in the Parent SKU box above the variation table.` : ""}${missing.length ? ` Not shown, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
+    text: `${d.supplier_brand ? ` The supplier's brand "${d.supplier_brand}" is kept out of the listing. To use it, change its line in the notes to "Brand: ${d.supplier_brand}".` : ""}${d.supplier_sku ? ` Supplier SKU ${d.supplier_sku} is in the Parent SKU box above the variation table.` : ""}${missing.length ? ` Not shown, so left for you: ${missing.join(", ")}.` : ""}${d.supplier_name && !supplierId ? ` The supplier "${d.supplier_name}" is not in your Suppliers yet.` : ""}${d.notes ? ` ${d.notes}` : ""}`,
   };
 }
 

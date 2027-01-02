@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { calcProfit, markupPrice, priceForTarget, type ProfitLine } from "@/lib/profitCalc";
+import { calcProfit, markupPrice, priceForTarget, withGap, type ProfitLine } from "@/lib/profitCalc";
 import { SaveChanges } from "@/components/SaveChanges";
 
 type Mode = "markup" | "price" | "pct" | "gbp";
@@ -35,7 +35,8 @@ function priceOf(r: Row, mode: Mode, v: string, base: number | null | undefined)
   if (mode === "price") return n > 0 ? n : null;
   if (r.calc.cost == null) return null;
   const post = r.calc.postageCost ?? r.calc.postage[r.calc.parcel ?? "evri_1kg_standard"];
-  return priceForTarget(mode === "pct" ? { pct: n } : { gbp: n }, r.calc.fees, r.calc.cost, post + r.calc.postage.packaging_cost);
+  const p = priceForTarget(mode === "pct" ? { pct: n } : { gbp: n }, r.calc.fees, r.calc.cost, post + r.calc.postage.packaging_cost);
+  return p == null ? null : withGap(p, r.rule.gap || 0);
 }
 
 /** Profit on each account. For each ticked account choose how its price is set: the account markup, a price,

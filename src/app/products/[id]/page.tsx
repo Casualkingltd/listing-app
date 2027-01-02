@@ -38,9 +38,12 @@ import { saveProductPricesAction } from "@/app/profit-actions";
 import { aplusNextStep } from "@/lib/productTabs";
 import { listAplus } from "@/lib/aplus/store";
 import { getSettings } from "@/lib/settings";
-import { getAccountSettings } from "@/lib/accountSettings";
+import { getKeywords, KEYWORD_LABEL } from "@/lib/keywords";
+import { findKeywordsAction } from "@/app/keyword-actions";
+import { getAccountSettings, priceGap } from "@/lib/accountSettings";
 import { ListingPreview } from "./ListingPreview";
 import { MainPhotoPicker } from "./MainPhotoPicker";
+import { offAmazon } from "@/lib/amazonPhotos";
 import { VariationPhotos } from "./VariationPhotos";
 import { parseColourPhotos, skuPhotosByColour } from "@/lib/colourPhotos";
 import { listingKeyFor } from "@/lib/channels";
@@ -56,7 +59,7 @@ export const dynamic = "force-dynamic";
 /** An account's markup as the browser needs it to work out a price as it is typed. */
 function markupRule(accountId: number) {
   const s = getAccountSettings(accountId);
-  return { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 };
+  return { pct: Number(s.price_markup_pct) || 0, add: Number(s.price_add) || 0, gap: priceGap(s), ending: s.price_ending || "", addVat: s.vat_inclusive === "No" ? Number(s.vat_rate) || 0 : 0 };
 }
 
 export default async function ProductPage({
@@ -103,6 +106,7 @@ export default async function ProductPage({
   const draftImgs = parseJson<string[]>(p.draft_images) ?? [];
   const basics = parseJson<Basics>(p.basics);
   const settings = getSettings();
+  const keywords = isParent ? getKeywords(p.id) : null;
   const skuOk = p.sku_ok !== 0;
   const code = shopCode(p.supplier_id);
   const supplierName = suppliers.find((s) => s.id === p.supplier_id)?.name;
@@ -268,6 +272,7 @@ export default async function ProductPage({
               images={p.images}
               mode={p.photo_mode}
               mains={mains}
+              offAmazon={offAmazon(sharedImages)}
               rows={photoRows.map((c) => ({ ...c, images: imagesForChannel(p, c.key) }))}
             />
             {colours.length > 1 && <VariationPhotos productId={p.id} colours={colours} images={sharedImages} skuPhotos={skuPhotos} initial={colourPhotos} />}
@@ -301,7 +306,7 @@ export default async function ProductPage({
             accountPrices={accounts.filter((a) => targets[a.id]).map((a) => ({
               label: a.name,
               channel: a.channel,
-              rows: Object.fromEntries((variants.length ? variants : [p]).map((v) => [v.id, skuPriceOn(p.id, a, { sell_price: v.sell_price ?? p.sell_price, cost_price: v.cost_price ?? p.cost_price, weight_g: v.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost })])),
+              rows: Object.fromEntries((variants.length ? variants : [p]).map((v) => [v.id, skuPriceOn(p.id, a, { id: v.id, sell_price: v.sell_price ?? p.sell_price, cost_price: v.cost_price ?? p.cost_price, weight_g: v.weight_g ?? p.weight_g, package: p.package, ship_cost: p.ship_cost })])),
             }))}
           />
           <form action={saveStockRowAction} className="row stock-control-row">
@@ -573,6 +578,32 @@ export default async function ProductPage({
               {m.suggested_price_gbp != null && <p className="muted">AI price idea: £{m.suggested_price_gbp.toFixed(2)}</p>}
             </div>
           </div>
+        </div>
+      )}
+
+      {isParent && (
+        <div className="card stack" id="keywords">
+          <h2 style={{ marginTop: 0 }}>Competitor keywords</h2>
+          <p className="hint" style={{ margin: 0 }}>Phrases that competing sellers use on eBay and Amazon, and searches a month from Semrush when its product type has been researched. The AI uses the ones that are true of this product each time it writes the listings.</p>
+          {!keywords?.words.some((w) => w.volume != null) && <p className="hint" style={{ margin: 0 }}>No Semrush words for this type of product yet. Ask Claude to research it, then rewrite the listings to use them.</p>}
+          {keywords?.note && <p className="warn" style={{ margin: 0 }}>{keywords.note}</p>}
+          {keywords && keywords.words.length > 0 && (
+            <table>
+              <thead><tr><th>Keyword</th><th>Found on</th><th>Searches a month</th><th>Sellers using it</th></tr></thead>
+              <tbody>{keywords.words.map((w) => <tr key={`${w.source}-${w.word}`}><td>{w.word}</td><td>{KEYWORD_LABEL[w.source]}</td><td>{w.volume?.toLocaleString("en-GB") ?? ""}</td><td>{w.sellers ?? ""}</td></tr>)}</tbody>
+            </table>
+          )}
+          {keywords && keywords.rivals.length > 0 && (
+            <details>
+              <summary>Competing listings</summary>
+              <ul>{keywords.rivals.map((r, i) => <li key={i}>{KEYWORD_LABEL[r.source]}: {/^https:\/\//.test(r.url) ? <a href={r.url} target="_blank" rel="noreferrer">{r.title}</a> : r.title}</li>)}</ul>
+            </details>
+          )}
+          <form action={findKeywordsAction} className="row">
+            <input type="hidden" name="id" value={p.id} />
+            <input name="query" defaultValue={keywords?.query ?? ""} placeholder="What a buyer would search for" aria-label="What a buyer would search for" />
+            <SubmitButton className="secondary" pending="Searching...">{keywords ? "Find again" : "Find keywords"}</SubmitButton>
+          </form>
         </div>
       )}
 
