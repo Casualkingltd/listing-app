@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createManualPO, createPurchaseOrder, deletePO, draftPO, editPO, emailPurchaseOrder, getPO, markPO, putBackPO, receiveAll, receivePO, restorePO, savePOWords, sendInstantOrders, setAutoSend, setItemSupplier, setPOTemplate, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { asSeen, cancelPO, createManualPO, createPurchaseOrder, deletePO, draftPO, editPO, emailPurchaseOrder, getPO, markPO, putBackPO, receiveAll, receivePO, restorePO, savePOWords, sendInstantOrders, setAutoSend, setItemSupplier, setPOTemplate, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { itemsOfOrders, moveLine, savePrices, switchAlways, switchOrders } from "@/lib/switchSupplier";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
@@ -163,6 +163,11 @@ function afterSend(f: FormData, id: number): never {
   redirect(`/purchasing/${id}`);
 }
 
+/** Everything that was on the screen came off the order meanwhile, so it is not marked as sent. */
+function changed(id: number): never {
+  redirect(`/purchasing/${id}` + q({ msg: "This order changed while it was open, because its orders were dispatched or cancelled. It is not marked as sent. Check it again." }));
+}
+
 /** Starts a purchase order's message again from another template. */
 export async function setPOTemplateAction(template: number, f: FormData) {
   await requireUser();
@@ -190,12 +195,14 @@ export async function saveQtyAction(f: FormData): Promise<string | null> {
   return wrong;
 }
 
+/** The quantities changed on the screen. The others may have changed since it was opened, so those are left alone. */
 function typedQty(f: FormData) {
+  const was = JSON.parse(String(f.get("seen") || "{}")) as Record<string, number>;
   const qty: Record<number, number> = {};
   for (const [k, v] of f.entries()) {
     const m = k.match(/^qty_(\d+)$/);
     const n = parseInt(String(v), 10);
-    if (m && Number.isFinite(n)) qty[Number(m[1])] = Math.max(0, n);
+    if (m && Number.isFinite(n) && n !== was[m[1]]) qty[Number(m[1])] = Math.max(0, n);
   }
   return qty;
 }
@@ -209,6 +216,7 @@ export async function keepSendByAction(supplierId: number, via: "whatsapp" | "em
 export async function emailPOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
+  if (!asSeen(id, f.get("seen"), false)) changed(id);
   try {
     await emailPurchaseOrder(id);
   } catch {
@@ -227,6 +235,7 @@ export async function sendBothPOAction(f: FormData) {
     .prepare(`SELECT s.email, s.whatsapp, s.phone FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`)
     .get(id) as { email: string | null; whatsapp: string | null; phone: string | null } | undefined;
   if (!sup) return;
+  if (!asSeen(id, f.get("seen"), true)) changed(id);
   if (waNumber(sup.whatsapp || sup.phone)) markPO(id, "whatsapp");
   if (sup.email?.trim())
     try {
@@ -318,16 +327,16 @@ export async function switchSupplierAction(f: FormData) {
   const name = (db().prepare(`SELECT name FROM suppliers WHERE id = ?`).get(to) as { name: string } | undefined)?.name;
   if (wrong || !name) redirect(switchPage(f, wrong ?? "Choose who to buy it from first."));
   if (!always && !line && !f.getAll("o").length) redirect(switchPage(f, "Tick at least one order, or choose From now on."));
+  const r = line ? moveLine(line, to) : null; // first, so it stays together on that supplier's order
   if (always) switchAlways(item, to, f.get("sizes") === "1");
   const later = always ? ` Later orders go to ${name} too.` : "";
   revalidatePath("/", "layout");
   if (line) {
-    const r = moveLine(line, to);
     if (!r) redirect(switchPage(f, "It can't be moved: it has all come, or the purchase order is closed."));
     redirect(`/purchasing/${r.to.id}` + q({ msg: `Moved here from ${r.from.po_number}${r.gone ? `, which had nothing else on it and is deleted` : ""}. Nothing is sent yet.${later}` }));
   }
   const n = always ? 1 : switchOrders(item, to, f.getAll("o").map(Number));
-  redirect("/purchasing" + q({ msg: n ? `Changed. It is on ${name}'s list below when an order needs it.${later}` : `Those orders are already bought from ${name}.` }));
+  redirect("/purchasing" + q({ msg: n ? `Changed. What waiting orders need is on ${name}'s list below, or on its purchase order under To send.${later}` : `Those orders are already bought from ${name}.` }));
 }
 
 /** Everything still to buy for some orders, from one supplier, this time only. */
@@ -343,7 +352,7 @@ export async function switchOrdersAction(f: FormData) {
     else switchAlways(x.item, to); // it had no supplier at all
   }
   revalidatePath("/", "layout");
-  redirect("/purchasing" + q({ msg: `Changed. What those orders need is on ${name}'s list below.` }));
+  redirect("/purchasing" + q({ msg: `Changed. What those orders need is on ${name}'s list below, or on its purchase order under To send.` }));
 }
 
 /** New purchase order, typed by hand, for a supplier in the list or a new one. Returns what is wrong; else opens the order. */
@@ -620,6 +629,7 @@ export async function markPOAction(f: FormData) {
 export async function markPOAsAction(what: PoMark, f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
+  if ((what === "whatsapp" || what === "paid" || what === "done") && !asSeen(id, f.get("seen"), true)) changed(id);
   markPO(id, what, String(f.get("value") || ""));
   if (what === "whatsapp" || what === "done") afterSend(f, id);
   const back = String(f.get("back") || "");

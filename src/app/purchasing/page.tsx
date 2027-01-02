@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { allShortfalls, awaitingCheck, getPO, listPOs, poQueues } from "@/lib/purchasing";
+import { allShortfalls, awaitingCheck, getPO, listPOs, poQueues, updateDrafts } from "@/lib/purchasing";
 import { cutText, readCut, ukText } from "@/lib/cutoff";
 import { itemOfLine } from "@/lib/switchSupplier";
 import { ukNow } from "@/lib/settings";
@@ -26,6 +26,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const cut = readCut(sp.cut);
   const cutQ = cut.mode !== "none" ? `cut=${encodeURIComponent(cutText(cut))}` : "";
   const cutField = cut.mode !== "none" && <input type="hidden" name="cut" value={cutText(cut)} />;
+  updateDrafts();
   const needed = allShortfalls(cut).filter((g) => g.lines.length);
   const check = awaitingCheck(cut);
   const shown = ukNow(cut.mode === "none" ? new Date() : new Date(cut.at));
@@ -150,7 +151,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
           )}
         </>
       )}
-      {tab === "send" && <ToSend rows={send} />}
+      {tab === "send" && <>{send.length > 0 && <p className="hint">These stay up to date by themselves until you send them: new orders are added, dispatched and cancelled ones come off.</p>}<ToSend rows={send} /></>}
       {tab === "ordered" && <Ordered rows={ordered} />}
       {tab === "finished" && <Finished rows={listPOs(5000).filter((p) => p.status !== "open").slice(0, 100)} />}
       {tab === "auto" && <AutoTab />}

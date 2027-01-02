@@ -2,9 +2,9 @@ import { db } from "./db";
 import { saveBulkCost } from "./bulkCost";
 import { offersFor, saveOffer, type Offer } from "./itemSuppliers";
 import { TO_BUY_FOR } from "./orders";
-import { deletePO, draftPO, getPO, insertPO, lineOf, PHOTO_SQL, shortfallOf, SUPPLIER_SQL, SWITCHED, type FullPO } from "./purchasing";
+import { deletePO, draftPO, editPO, FOR_ORDERS, getPO, insertPO, lineOf, PHOTO_SQL, shortfallOf, SUPPLIER_SQL, SWITCHED, UNSENT, updateDrafts, type FullPO } from "./purchasing";
 import { setSupplierOos } from "./stockControl";
-import { BOUGHT, ITEM_KEY, setUnlistedSupplier } from "./unlisted";
+import { ITEM_KEY, setUnlistedSupplier } from "./unlisted";
 
 // Buying an item from another supplier, because of price or stock: for some waiting orders only (order_items.buy_from),
 // from now on (the product's own supplier), or a line that is already on a purchase order.
@@ -26,13 +26,30 @@ export type BuyItem = {
   offers: Map<number, Offer>;
 };
 
+/** SQL: this order line (i) is on a purchase order the supplier already has. On one not sent yet it can still be switched. */
+const WITH_SUPPLIER = `EXISTS (SELECT 1 FROM po_lines bl JOIN purchase_orders po ON po.id = bl.po_id WHERE bl.id = i.po_line_id AND po.status NOT IN ('deleted', 'cancelled') AND NOT (po.status = 'open' AND ${UNSENT}))`;
+
+/** The lines of unsent purchase orders with this item, and the units on them for waiting orders. */
+const unsentLines = (id: number, notFrom = 0) =>
+  db().prepare(`SELECT l.id, l.po_id, l.qty, ${FOR_ORDERS} AS n FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.product_id = ? AND po.supplier_id != ? AND l.received_qty = 0 AND po.status = 'open' AND ${UNSENT} ORDER BY l.id`).all(id, notFrom) as UnsentLine[];
+type UnsentLine = { id: number; po_id: number; qty: number; n: number };
+
+/** Takes units off an unsent purchase order, as they are bought from someone else. An order with nothing left on it goes. */
+function takeOff(l: UnsentLine, units: number) {
+  const q = Math.min(units, l.n);
+  if (q <= 0) return 0;
+  if (q >= l.qty && getPO(l.po_id)!.lines.length === 1) deletePO(l.po_id);
+  else editPO(l.po_id, { [l.id]: l.qty - q }, null, true);
+  return q;
+}
+
 const productOf = (item: string) => (item.startsWith("p:") ? Number(item.slice(2)) : null);
 
 /** An item, who it can be bought from, and the waiting orders it is still to be bought for. */
 export function buyItem(item: string): BuyItem | null {
   const d = db();
   const id = productOf(item);
-  const waiting = `FROM order_items i JOIN orders o ON o.id = i.order_id WHERE ${TO_BUY_FOR} AND NOT ${BOUGHT}`;
+  const waiting = `FROM order_items i JOIN orders o ON o.id = i.order_id WHERE ${TO_BUY_FOR} AND NOT ${WITH_SUPPLIER}`;
   const cols = `i.id, i.order_id, o.order_ref, o.order_date, i.qty, i.buy_from AS supplier_id`;
   const offers = offersFor(item);
   if (id == null) {
@@ -54,7 +71,7 @@ export function buyItem(item: string): BuyItem | null {
     .get(id) as { sku: string; title: string | null; code: string | null; cost: number | null; oos: number; usual: number | null; photo: string | null; sizes: number } | undefined;
   if (!p) return null;
   // Stock and purchase orders cover the oldest orders; what is still to buy is for the newest, after any already switched.
-  let need = shortfallOf(id);
+  let need = shortfallOf(id) + unsentLines(id).reduce((n, l) => n + l.n, 0);
   const orders: BuyOrder[] = [];
   for (const o of d.prepare(`SELECT ${cols} ${waiting} AND i.product_id = ? ORDER BY ${SWITCHED} DESC, o.id DESC`).all(id) as BuyOrder[]) {
     if (need <= 0) break;
@@ -79,7 +96,19 @@ export function switchOrders(item: string, supplierId: number, orderItems: numbe
   // Profit of these orders is worked out with what this supplier charges, when that is known.
   const st = db().prepare(`UPDATE order_items SET buy_from = ?, po_line_id = NULL, unit_cost = COALESCE(?, unit_cost) WHERE id = ?`);
   const rows = it.orders.filter((o) => orderItems.includes(o.id) && o.supplier_id !== supplierId);
-  for (const o of rows) st.run(supplierId === it.usual && !it.oos ? null : supplierId, cost, o.id);
+  const d = db();
+  d.transaction(() => {
+    const id = productOf(item);
+    // What is on an unsent purchase order comes off it first: each order's own line, then any other.
+    let free = id == null ? 0 : rows.reduce((n, o) => n + o.qty, 0) - shortfallOf(id);
+    for (const o of rows) {
+      const l = d.prepare(`SELECT l.id, l.po_id, l.qty, ${FOR_ORDERS} AS n FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.id = (SELECT po_line_id FROM order_items WHERE id = ?) AND po.status = 'open' AND ${UNSENT}`).get(o.id) as UnsentLine | undefined;
+      st.run(supplierId === it.usual && !it.oos ? null : supplierId, cost, o.id);
+      if (l) free -= takeOff(l, id == null ? o.qty : Math.min(o.qty, free));
+    }
+    if (id != null) for (const l of unsentLines(id, supplierId)) if (free > 0) free -= takeOff(l, free);
+    updateDrafts(); // on the new supplier's unsent order, if it has one
+  })();
   return rows.reduce((n, o) => n + o.qty, 0);
 }
 
@@ -130,7 +159,7 @@ export function moveLine(lineId: number, supplierId: number): { from: FullPO; to
     const line = lineOf(to, l) ?? Number(
       d.prepare(`INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost, by_hand) SELECT ?, product_id, sku, ?, title, stock_location, 0, ?, 0 FROM po_lines WHERE id = ?`).run(to, o?.code ?? null, o?.cost ?? null, lineId).lastInsertRowid,
     );
-    d.prepare(`UPDATE po_lines SET qty = qty + ?, topped_at = datetime('now'), by_hand = MAX(by_hand, (SELECT by_hand FROM po_lines WHERE id = ?)) WHERE id = ?`).run(units, lineId, line);
+    d.prepare(`UPDATE po_lines SET added = ${FOR_ORDERS} + (SELECT MIN(@units, ${FOR_ORDERS}) FROM po_lines WHERE id = @from), qty = qty + @units, typed_at = NULL, topped_at = datetime('now'), by_hand = MAX(by_hand, (SELECT by_hand FROM po_lines WHERE id = @from)) WHERE id = @to`).run({ units, from: lineId, to: line });
     // The orders it was for go with it, oldest ones first served by what has come.
     let here = l.received_qty;
     for (const r of d.prepare(`SELECT id, qty FROM order_items WHERE po_line_id = ? ORDER BY order_id, id`).all(lineId) as { id: number; qty: number }[]) {

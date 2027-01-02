@@ -1,6 +1,6 @@
 import { BasketButtons } from "./BasketButtons";
 import Link from "next/link";
-import type { FullPO } from "@/lib/purchasing";
+import { poSeen, type FullPO } from "@/lib/purchasing";
 import { markPOAsAction } from "@/app/workflow-actions";
 import { CopyButton } from "@/components/OpenAndMark";
 import { MoreMenu } from "@/components/MoreMenu";
@@ -18,6 +18,7 @@ export function SendButtons({ po, more }: { po: FullPO; more?: React.ReactNode }
   const item = "linkish";
   return (
     <>
+      <input type="hidden" name="seen" value={poSeen(po)} />
       {web && !po.paid_at ? (
         <>
           <BasketButtons po={po} />

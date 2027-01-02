@@ -131,7 +131,7 @@ function Orders({ ids, msg, suppliers, name }: { ids: number[]; msg?: string; su
       <p style={{ margin: "0 0 6px" }}><Link href="/orders">← Orders</Link></p>
       <h1 style={{ marginBottom: 12 }}>Buy {ids.length === 1 ? "this order" : `these ${ids.length} orders`} from another supplier</h1>
       {msg && <p className="warn">{msg}</p>}
-      {!items.length ? <p className="card muted">Nothing is left to buy for {ids.length === 1 ? "it" : "them"}: the items are in stock or already on a purchase order. To move one that is on a purchase order, open that purchase order and press Change supplier on the item.</p> : (
+      {!items.length ? <p className="card muted">Nothing is left to buy for {ids.length === 1 ? "it" : "them"}: the items are in stock or already ordered from the supplier. To move one that is ordered, open that purchase order and press Change supplier on the item.</p> : (
         <form action={switchOrdersAction} className="card stack">
           <input type="hidden" name="orders" value={ids.join(",")} />
           <label style={{ maxWidth: 340 }}>Supplier<select name="to" required defaultValue=""><option value="">Choose a supplier</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
@@ -145,7 +145,7 @@ function Orders({ ids, msg, suppliers, name }: { ids: number[]; msg?: string; su
               </label>
             );
           })}
-          <span className="hint">For {ids.length === 1 ? "this order" : "these orders"} only. Later orders still go to the usual supplier. Nothing is sent: the items move to that supplier under To order.</span>
+          <span className="hint">For {ids.length === 1 ? "this order" : "these orders"} only. Later orders still go to the usual supplier. Nothing is sent: the items move to that supplier's list, or its purchase order that is not sent yet.</span>
           <div><SubmitButton pending="Changing...">Change supplier</SubmitButton></div>
         </form>
       )}

@@ -880,6 +880,16 @@ const MIGRATIONS: string[] = [
    );
    ALTER TABLE order_items ADD COLUMN buy_from INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;
    CREATE INDEX order_items_buy_from ON order_items(buy_from) WHERE buy_from IS NOT NULL;`,
+  // Unsent purchase orders follow the waiting orders (updateDraft in src/lib/purchasing.ts). added: on a line with by_hand = 1, the units
+  // put there for waiting orders, not typed; typed_at: when its number was typed. po_left_off: units taken off by hand, not to be put back (item: product id, or minus the id in unlisted_items).
+  `ALTER TABLE po_lines ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE po_lines ADD COLUMN typed_at TEXT;
+   CREATE TABLE po_left_off (
+     po_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+     item INTEGER NOT NULL,
+     qty INTEGER NOT NULL,
+     PRIMARY KEY (po_id, item)
+   );`,
 ];
 
 function migrate(db: Database.Database) {

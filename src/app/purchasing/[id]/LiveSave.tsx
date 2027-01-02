@@ -55,7 +55,7 @@ export function LiveSave({ items, words, children }: { items: Save; words: Save;
       onClickCapture={(e) => {
         if (!(e.target as HTMLElement).closest("[data-send] button")) return;
         const adding = box.current?.querySelector<HTMLInputElement>("input[name=add_item]")?.value.trim();
-        const stop = busy.current || saving || typed.current ? "The message was just changed. Check it, then press send." : adding ? "You typed an item but did not add it. Press Add item, or clear it, then send." : "";
+        const stop = busy.current || saving || (typed.current && (document.activeElement as HTMLInputElement | null)?.name === typed.current) ? "The message was just changed. Check it, then press send." : adding ? "You typed an item but did not add it. Press Add item, or clear it, then send." : "";
         if (stop) {
           e.preventDefault();
           e.stopPropagation();
