@@ -78,13 +78,14 @@ export function markDespatched(ids: number[], opts: { carrier?: string; tracking
     d.prepare(
       `UPDATE orders SET status = 'shipped', shipped_at = datetime('now'),
          carrier = COALESCE(?, carrier), tracking_number = COALESCE(?, tracking_number),
-         tracking_sent = CASE WHEN COALESCE(?, tracking_number) IS NULL THEN 1 ELSE 0 END
+         tracking_sent = CASE WHEN COALESCE(?, tracking_number) IS NULL THEN 1 ELSE 0 END,
+         goods_in = '' -- by hand, so its goods are not waited for, also with a Click & Drop label
        WHERE id = ?`,
     ).run(carrier, tracking, tracking, id);
     done.push(id);
   }
-  goodsNotNeeded(done);
-  return done.length ? `Marked ${done.length} order(s) as dispatched.` : "Only orders still to ship can be marked as dispatched.";
+  const pos = goodsNotNeeded(done);
+  return done.length ? `Marked ${done.length} order(s) as dispatched.${pos.length ? ` Their items came off ${pos.join(", ")}, which you have not sent yet.` : ""}` : "Only orders still to ship can be marked as dispatched.";
 }
 
 /** Puts orders back to "To ship". A cancelled order takes its items off stock again. */

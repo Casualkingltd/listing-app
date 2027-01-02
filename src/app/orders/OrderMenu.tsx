@@ -19,7 +19,7 @@ const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?:
   { op: "labels", label: "Generate labels", when: ["new", "labelling"], final: true },
   { op: "print_labels", label: "Print labels", when: ["labelling", "shipped", "archived"] },
   { op: "manage", label: "Manage order", single: true, sep: true },
-  { op: "despatched", label: "Mark as dispatched", when: ["new", "labelling"], confirm: "Mark {n} as dispatched? Tracking numbers on them go to the marketplace." },
+  { op: "despatched", label: "Mark as dispatched", when: ["new", "labelling"], confirm: "Mark {n} as dispatched? Purchase orders you have not sent yet update by themselves.\n\nTracking numbers on them go to your shops. An order without a tracking number is marked here only, so your shop still shows it as waiting." },
   { op: "manifest", label: "Manifest Royal Mail (Click & Drop)", final: true, confirm: "Manifest all Royal Mail orders waiting in Click & Drop now? This makes today's collection list for your Royal Mail driver." },
   { op: "despatched_other", label: "Mark as dispatched with tracking…", ask: "other", when: ["new", "labelling"] },
   { op: "group", label: "Move to group…", ask: "group", sep: true },
