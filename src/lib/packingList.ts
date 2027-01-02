@@ -9,7 +9,7 @@ import { variantLabel } from "./variants";
 // purchase orders, or our own stock), so the pile picked up with a purchase order is packed in one go.
 //
 // Where each unit comes from is worked out per SKU, newest sale first, with the same numbers the purchase orders use:
-//   1. units sold but on no purchase order yet (what "To order now" shows): the newest sales;
+//   1. units sold but on no purchase order yet (what the To order tab shows): the newest sales;
 //   2. units on open purchase orders, not booked in yet: the sales before those;
 //   3. units booked in from a purchase order: sales that were already in when that order was made;
 //   4. everything else was covered by stock in hand.

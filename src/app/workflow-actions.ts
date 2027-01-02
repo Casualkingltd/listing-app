@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { autoSend, cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -81,8 +81,7 @@ export async function createPOAction(f: FormData) {
   const supplierId = Number(f.get("supplier_id"));
   const id = createPurchaseOrder(supplierId, readCut(f.get("cut")));
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
-  if (f.get("send") === "1") await autoSend(id);
-  redirect(`/purchasing/${id}`);
+  redirect(`/purchasing/${id}`); // nothing is sent: the seller looks at it and presses send there
 }
 
 /** "Done": what the page shows is already ordered. It is saved as a purchase order that is not sent,
@@ -94,7 +93,7 @@ export async function doneOrderingAction(f: FormData) {
   const seen = new Map(String(f.get("seen") ?? "").split(",").filter(Boolean).map((x) => x.split(":").map(Number) as [number, number]));
   const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
   const made = suppliers.filter((id) => createPurchaseOrder(id, cut, seen)).length;
-  redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods arrive, open the purchase order below and book them in." : "Nothing left to mark as done." }) + "#notice");
+  redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods come, press Goods received." : "Nothing left to mark as ordered.", tab: made ? "ordered" : "" }));
 }
 
 const packBack = (f: FormData) => {
@@ -128,19 +127,18 @@ export async function undoPackedAction(f: FormData) {
 
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
-  const send = f.get("send") === "1";
-  const ids = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).filter((x): x is number => !!x);
-  let failed = 0;
-  let emailed = 0;
-  if (send) {
-    for (const id of ids) {
-      const r = await autoSend(id);
-      if (r === "failed") failed++;
-      if (r === "emailed") emailed++;
-    }
-  }
-  const waiting = ids.length - emailed - failed;
-  redirect("/purchasing" + q({ msg: `Created ${ids.length} purchase orders${send ? `, ${emailed} emailed${failed ? `, ${failed} not sent (see below)` : ""}${waiting ? `, ${waiting} ready to send by WhatsApp or webstore` : ""}` : ""}.` }));
+  const made = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).filter((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).length;
+  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} made. Nothing is sent yet: press send on each one.` } : { msg: "Nothing to order right now." }));
+}
+
+/** After a send button: back to the list it was pressed on, saying what happened. On the order's own page it stays there. */
+function afterSend(f: FormData, id: number): never {
+  const po = getPO(id);
+  const back = String(f.get("back") || "");
+  const failed = po?.email_status === "failed" && !po.done_at;
+  const msg = !po || failed || !po.done_at ? "" : `${po.po_number} to ${po.supplier_name} is now under Ordered.`;
+  if (back.startsWith("/purchasing?")) redirect(back + (msg ? `&msg=${encodeURIComponent(msg)}` : ""));
+  redirect(`/purchasing/${id}`);
 }
 
 export async function emailPOAction(f: FormData) {
@@ -151,9 +149,9 @@ export async function emailPOAction(f: FormData) {
   try {
     await emailPurchaseOrder(id, { subject: subject || undefined, message: message?.trim() ? message : undefined });
   } catch {
-    /* error is stored and shown on the PO page */
+    /* error is stored and shown with the order */
   }
-  revalidatePath(`/purchasing/${id}`);
+  afterSend(f, id);
 }
 
 /** "Send by WhatsApp and email": the button opens WhatsApp with the order typed in (in the browser),
@@ -175,8 +173,7 @@ export async function sendBothPOAction(f: FormData) {
     } catch {
       /* error is stored and shown on the PO page */
     }
-  revalidatePath(`/purchasing/${id}`);
-  revalidatePath("/purchasing");
+  afterSend(f, id);
 }
 
 export async function receivePOAction(f: FormData) {
@@ -197,7 +194,7 @@ export async function receiveAllAction(f: FormData) {
   const id = Number(f.get("id"));
   receiveAll(id, user.id);
   revalidatePath("/", "layout");
-  redirect(`/purchasing?msg=${encodeURIComponent(`${getPO(id)?.po_number ?? "Purchase order"} finished. Its items are in stock.`)}`);
+  redirect(`/purchasing?tab=ordered&msg=${encodeURIComponent(`${getPO(id)?.po_number ?? "Purchase order"} finished. Its items are in stock.`)}`);
 }
 
 export async function cancelPOAction(f: FormData) {
@@ -225,7 +222,7 @@ export async function deletePOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
   deletePO(id);
-  redirect("/purchasing" + q({ deleted: String(id) }) + "#recent");
+  redirect("/purchasing" + q({ deleted: String(id) }));
 }
 
 export async function restorePOAction(f: FormData) {
@@ -472,11 +469,17 @@ export async function saveTargetOverridesAction(f: FormData) {
   revalidatePath(`/products/${pid}/account/${aid}`);
 }
 
+type PoMark = Parameters<typeof markPO>[1];
+
 export async function markPOAction(f: FormData) {
+  await markPOAsAction(String(f.get("what")) as PoMark, f);
+}
+
+export async function markPOAsAction(what: PoMark, f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  const what = String(f.get("what")) as "whatsapp" | "paid" | "unpaid" | "done" | "undone" | "fulfilment";
   markPO(id, what, String(f.get("value") || ""));
+  if (what === "whatsapp" || what === "done") afterSend(f, id);
   const back = String(f.get("back") || "");
   redirect(back.startsWith("/") ? back : `/purchasing/${id}`);
 }
@@ -671,7 +674,7 @@ export async function saveCutoffsAction(f: FormData) {
       if (old?.auto_send && mode === "cutoff" && (cut !== old.cutoff_time || old.order_mode === "instant") && skipPassedCutoff(id)) tomorrow.push(old.name);
     }
   })();
-  redirect("/purchasing" + q({ msg: `Cut-off times saved.${tomorrow.length ? ` That time has already passed today for ${tomorrow.join(", ")}, so automatic orders start tomorrow. To order today, use the buttons under To order now.` : ""}` }) + "#cutoffs");
+  redirect("/purchasing" + q({ msg: `Times saved.${tomorrow.length ? ` That time has already passed today for ${tomorrow.join(", ")}, so automatic orders start tomorrow. To order today, use the buttons under To order.` : ""}`, tab: "auto" }));
 }
 
 // ---------- Stock control ----------

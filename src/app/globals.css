@@ -959,3 +959,27 @@ button.save-clean, button.save-clean:hover { background: #f2f4f7; border-color: 
 .orders-print .pk-buyer { width: 180px; }
 .orders-print .pk-ship { width: 170px; }
 @media print { .orders-print .pk-order { width: 150px; } .orders-print .pk-buyer { width: 170px; } .orders-print .pk-ship { width: 155px; } .orders-print .pk-price { width: 70px; } }
+
+/* Purchase orders: small menu, lists and number columns */
+.more-menu { position: relative; display: inline-block; }
+.more-menu > summary { list-style: none; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-box { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 230px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(16,24,40,.14); padding: 6px; }
+.more-box .linkish { all: unset; display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text); }
+.more-box .linkish:hover { background: #f2f4f7; }
+.more-box .linkish:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; }
+.po-list { overflow: visible; }
+.po-phone { display: none; }
+.po-list td { vertical-align: middle; }
+.po-acts { justify-content: flex-end; }
+.po-count { font-weight: 400; font-size: 14px; margin-left: 6px; }
+th.num, td.num { text-align: right; white-space: nowrap; }
+@media (max-width: 700px) {
+  .po-list, .po-list tbody, .po-list tr, .po-list td { display: block; }
+  .po-list thead { display: none; }
+  .po-phone { display: inline; }
+  .po-list tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .po-list td { border: 0; padding: 3px 12px; }
+  .po-acts { justify-content: flex-start; margin: 6px 0; }
+  .more-box { right: auto; left: 0; }
+}
