@@ -206,8 +206,9 @@ export function cancelOrder(orderId: number, userId?: number) {
 export const OFF_STOCK = `(o.status NOT IN ('cancelled','deleted') OR (o.status = 'deleted' AND COALESCE(o.deleted_from != 'cancelled', o.shipped_at IS NOT NULL)))`;
 
 /** SQL: this order (o) still needs its goods, so it is bought for. Click & Drop marks an order as dispatched when its label
- *  is printed, often before the goods are here, so those count for a week more unless they are marked as packed. */
-export const TO_BUY_FOR = `(o.status IN ('new','labelling') OR (o.status = 'shipped' AND o.clickdrop_id IS NOT NULL AND o.packed_at IS NULL AND o.channel_shipped_at IS NULL AND datetime(o.shipped_at) >= datetime('now', '-7 days')))`;
+ *  is printed, often before the goods are here, so those count for a week more unless they are marked as packed,
+ *  or as dispatched by hand (goods_in is then set). */
+export const TO_BUY_FOR = `(o.status IN ('new','labelling') OR (o.status = 'shipped' AND o.clickdrop_id IS NOT NULL AND o.packed_at IS NULL AND o.channel_shipped_at IS NULL AND o.goods_in IS NULL AND datetime(o.shipped_at) >= datetime('now', '-7 days')))`;
 
 /** Removes an order from every list, in ListFlow only: stock stays as it is, so nothing goes to the shops.
  *  Goods are no longer bought for it. The order is kept hidden (status 'deleted') so a marketplace sync does not bring it back, and it can be restored. */

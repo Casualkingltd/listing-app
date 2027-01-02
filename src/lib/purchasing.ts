@@ -490,7 +490,7 @@ export function editPO(id: number, qty: Record<number, number>, add?: { sku: str
 export function goodsNotNeeded(orderIds: number[]): string[] {
   const d = db();
   const changed = new Set<string>();
-  const order = d.prepare(`SELECT o.created_at, o.order_ref FROM orders o WHERE o.id = ? AND (o.status = 'shipped' OR (o.status = 'deleted' AND o.deleted_from != 'cancelled')) AND NOT ${TO_BUY_FOR} AND o.goods_in IS NULL`);
+  const order = d.prepare(`SELECT o.created_at, o.order_ref FROM orders o WHERE o.id = ? AND (o.status = 'shipped' OR (o.status = 'deleted' AND o.deleted_from != 'cancelled')) AND NOT ${TO_BUY_FOR} AND COALESCE(o.goods_in, '') = ''`);
   const items = d.prepare(`SELECT product_id AS id, SUM(qty) AS qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id`);
   const poLines = d.prepare(
     `SELECT l.id, l.po_id, l.qty, l.qty - l.received_qty AS open, po.created_at, ${UNSENT} AS unsent
@@ -537,7 +537,7 @@ export function goodsNotNeeded(orderIds: number[]): string[] {
 /** An order put back to awaiting dispatch needs its goods again: undoes goodsNotNeeded, so they show under To order. */
 export function goodsNeededAgain(orderId: number) {
   const d = db();
-  const o = d.prepare(`SELECT o.goods_in, o.order_ref FROM orders o WHERE o.id = ? AND ${TO_BUY_FOR} AND o.goods_in IS NOT NULL`).get(orderId) as { goods_in: string; order_ref: string } | undefined;
+  const o = d.prepare(`SELECT o.goods_in, o.order_ref FROM orders o WHERE o.id = ? AND ${TO_BUY_FOR} AND o.goods_in != ''`).get(orderId) as { goods_in: string; order_ref: string } | undefined;
   if (!o) return;
   for (const [id, qty] of Object.entries(JSON.parse(o.goods_in) as Record<string, number>)) moveStock(Number(id), -qty, "waiting for dispatch again", o.order_ref);
   d.prepare(`UPDATE orders SET goods_in = NULL WHERE id = ?`).run(orderId);
