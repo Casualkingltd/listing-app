@@ -44,7 +44,8 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         <MoreMenu label="Print">
           <Link className="linkish" href={`/print?type=shortfall&group=supplier${cutQ && `&${cutQ}`}`}>What to order</Link>
           <Link className="linkish" href="/print?type=packlist">Packing list</Link>
-          <Link className="linkish" href="/print?type=collection&group=supplier">Collection run</Link>
+          <Link className="linkish" href="/print/purchase-orders">All purchase orders</Link>
+          <Link className="linkish" href="/print/purchase-orders?list=run">Collection run</Link>
           <Link className="linkish" href={`/orders/files${cutQ && `?${cutQ}`}#new`}>Customer orders (CSV file)</Link>
         </MoreMenu>
       </div>
