@@ -230,7 +230,7 @@ export function OrdersList({
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
               </span>
               <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Mark as dispatched</>} direct="despatched" onDone={() => setSelected(new Set())} />
-              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "reset", filters.status === "archived" ? "unarchive" : "archive"]} onDone={() => setSelected(new Set())} />
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "supplier", "clone", "edit", "manage", "batch", "cancel", "reset", filters.status === "archived" ? "unarchive" : "archive"]} onDone={() => setSelected(new Set())} />
               <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn danger-text" button={<>Delete</>} direct="delete" onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
               <button type="button" className="linklike" onClick={() => setSelected(new Set())}>Clear</button>

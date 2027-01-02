@@ -868,6 +868,18 @@ const MIGRATIONS: string[] = [
    BEGIN UPDATE suppliers SET last_send = NULL WHERE id = NEW.id; END;`,
   // When units were last added to a line of a purchase order not sent yet: orders up to then are on it. Empty: when the order was made.
   `ALTER TABLE po_lines ADD COLUMN topped_at TEXT;`,
+  // What other suppliers charge for an item (src/lib/itemSuppliers.ts), and the supplier one order's item is bought from
+  // when it is not the usual one (src/lib/switchSupplier.ts).
+  `CREATE TABLE item_suppliers (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     item TEXT NOT NULL,
+     supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+     code TEXT,
+     cost REAL,
+     UNIQUE(item, supplier_id)
+   );
+   ALTER TABLE order_items ADD COLUMN buy_from INTEGER REFERENCES suppliers(id) ON DELETE SET NULL;
+   CREATE INDEX order_items_buy_from ON order_items(buy_from) WHERE buy_from IS NOT NULL;`,
 ];
 
 function migrate(db: Database.Database) {

@@ -23,6 +23,7 @@ const ITEMS: { op: string; label: string; ask?: Ask; danger?: boolean; confirm?:
   { op: "manifest", label: "Manifest Royal Mail (Click & Drop)", final: true, confirm: "Manifest all Royal Mail orders waiting in Click & Drop now? This makes today's collection list for your Royal Mail driver." },
   { op: "despatched_other", label: "Mark as dispatched with tracking…", ask: "other", when: ["new", "labelling"] },
   { op: "group", label: "Move to group…", ask: "group", sep: true },
+  { op: "supplier", label: "Buy from another supplier", when: ["new", "labelling"] },
   { op: "tag", label: "Add tag…", ask: "tag" },
   { op: "untag", label: "Remove tags" },
   { op: "cancel", label: "Cancel order", when: ["new", "labelling"], confirm: "Cancel {n}? Items go back into stock.", sep: true },
@@ -83,6 +84,7 @@ export function OrderMenu({
     setOpen(false);
     setAsk(null);
     if (op === "edit" || op === "manage") return router.push(`/orders/${ids[0]}`);
+    if (op === "supplier") return router.push(`/purchasing/switch?orders=${ids.join(",")}`);
     if (op === "print_labels") {
       window.open(`/orders/labels?ids=${ids.join(",")}`, "_blank");
       return;

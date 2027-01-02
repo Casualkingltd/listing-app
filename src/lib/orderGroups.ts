@@ -33,7 +33,7 @@ export function groupKeys(orderIds?: number[]): Map<number, GroupKey> {
   const rows = d
     .prepare(
       `SELECT o.id, o.group_key,
-         (SELECT GROUP_CONCAT(DISTINCT COALESCE(p.supplier_id, pp.supplier_id, u.supplier_id, 0)) FROM order_items i
+         (SELECT GROUP_CONCAT(DISTINCT COALESCE(i.buy_from, p.supplier_id, pp.supplier_id, u.supplier_id, 0)) FROM order_items i
             LEFT JOIN products p ON p.id = i.product_id LEFT JOIN products pp ON pp.id = p.parent_id
             LEFT JOIN unlisted_items u ON i.product_id IS NULL AND u.key = ${ITEM_KEY}
             WHERE i.order_id = o.id) AS sups

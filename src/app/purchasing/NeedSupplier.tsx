@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { listSuppliers } from "@/lib/products";
 import type { awaitingCheck } from "@/lib/purchasing";
-import { clearItemSupplierAction, setItemSuppliersAction } from "@/app/workflow-actions";
+import { setItemSuppliersAction } from "@/app/workflow-actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
 type Item = ReturnType<typeof awaitingCheck>["look"][number];
@@ -41,21 +41,12 @@ export function NeedSupplier({ items, cut }: { items: Item[]; cut: string }) {
                       {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   </>
-                ) : x.why === "Supplier out of stock" ? <Link href="/stock">Change it on the Stock page</Link> : <Link href="/purchasing/new">Add it to a purchase order by hand</Link>}
+                ) : x.why === "Supplier out of stock" ? <><Link href={`/purchasing/switch?item=${encodeURIComponent(x.item!)}`}>Buy from another supplier</Link><div className="hint">or <Link href="/stock">change it on the Stock page</Link></div></> : <Link href="/purchasing/new">Add it to a purchase order by hand</Link>}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-    </form>
-  );
-}
-
-/** Under an item that is not in Products, on its supplier's list. */
-export function NotListed({ item }: { item: string }) {
-  return (
-    <form action={clearItemSupplierAction.bind(null, item)} className="hint">
-      Not in your Products · <button className="linklike" style={{ fontSize: "inherit" }}>Change supplier</button>
     </form>
   );
 }
