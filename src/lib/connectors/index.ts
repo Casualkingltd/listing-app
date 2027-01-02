@@ -12,6 +12,7 @@ import { accountSku, applyPrice, bufferedQty, getAccountSettings, getTargetOverr
 import { listVariants, stockSignature } from "../variants";
 import { listedQty } from "../stockControl";
 import { ensureTitleVariants } from "../titleVariants";
+import { goodsNotNeeded } from "../purchasing";
 import { cancelOrder, insertOrder, removeDuplicateOrders, type NormalOrder } from "../orders";
 import { getSettings, productDefaults } from "../settings";
 import { parseJson, type Basics } from "../basics";
@@ -513,6 +514,7 @@ export async function pullDispatched(accountId: number): Promise<{ sent: number;
      WHERE id = ? AND status IN ('new','labelling')`,
   );
   const marked: string[] = [];
+  const markedIds: number[] = [];
   const cancelled: string[] = [];
   const noNumber: string[] = [];
   for (const f of found) {
@@ -534,11 +536,14 @@ export async function pullDispatched(accountId: number): Promise<{ sent: number;
     trackingTries.delete(id);
     if (!mark.run(dbTime(f.shipped_at), carrierName(f.carrier), f.tracking?.trim() || null, id).changes) continue;
     marked.push(f.order_ref);
+    markedIds.push(id);
     if (f.problem) noNumber.push(`${f.order_ref}: ${f.problem}`);
   }
   const name = marketplaceLabel(a.channel);
   if (marked.length) {
     log(accountId, "orders", `${marked.length} order(s) already dispatched on ${name}, now marked as dispatched here: ${marked.join(", ")}`);
+    const pos = goodsNotNeeded(markedIds);
+    if (pos.length) log(accountId, "orders", `Taken off ${pos.join(", ")} (not sent yet), because those orders are already dispatched`);
     await auditExternal("ext_orders", name, a.name, "Which orders are already dispatched", allOrders(marked));
   }
   if (cancelled.length) {

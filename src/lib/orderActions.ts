@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { cancelOrder, deleteOrder, moveStock, restoreOrder } from "./orders";
+import { goodsNeededAgain, goodsNotNeeded } from "./purchasing";
 import { assignCouriers } from "./shipping";
 import { setGroup } from "./orderGroups";
 
@@ -68,7 +69,7 @@ export function cloneOrder(id: number, userId?: number) {
 /** Marks orders as despatched. With a tracking number, it is sent back to the marketplace on the next sync. */
 export function markDespatched(ids: number[], opts: { carrier?: string; tracking?: string } = {}) {
   const d = db();
-  let n = 0;
+  const done: number[] = [];
   for (const id of ids) {
     const st = statusOf(id);
     if (st !== "new" && st !== "labelling") continue;
@@ -80,9 +81,10 @@ export function markDespatched(ids: number[], opts: { carrier?: string; tracking
          tracking_sent = CASE WHEN COALESCE(?, tracking_number) IS NULL THEN 1 ELSE 0 END
        WHERE id = ?`,
     ).run(carrier, tracking, tracking, id);
-    n++;
+    done.push(id);
   }
-  return n ? `Marked ${n} order(s) as dispatched.` : "Only orders still to ship can be marked as dispatched.";
+  goodsNotNeeded(done);
+  return done.length ? `Marked ${done.length} order(s) as dispatched.` : "Only orders still to ship can be marked as dispatched.";
 }
 
 /** Puts orders back to "To ship". A cancelled order takes its items off stock again. */
@@ -101,6 +103,7 @@ export function resetStatus(ids: number[], userId?: number) {
         `UPDATE orders SET status = 'new', shipping_batch_id = NULL, shipped_at = NULL, clickdrop_id = NULL, tracking_number = NULL, tracking_sent = 0, tracking_error = NULL, packed_at = NULL, archived_at = NULL,
            channel_shipped_at = NULL, channel_check = CASE WHEN status IN ('shipped','cancelled') THEN 0 ELSE channel_check END WHERE id = ?`, // put back by hand: not marked as dispatched or cancelled again by itself
       ).run(id);
+      goodsNeededAgain(id);
     })();
     n++;
   }

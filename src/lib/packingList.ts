@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { db } from "./db";
 import { imagePath } from "./images";
-import { OFF_STOCK } from "./orders";
+import { OFF_STOCK, TO_BUY_FOR } from "./orders";
 import { PHOTO_SQL } from "./purchasing";
 import { variantLabel } from "./variants";
 
@@ -55,15 +55,15 @@ function allocate(productIds: number[]) {
   const d = db();
   const out = new Map<number, { source: Source; qty: number; poLineId?: number }[]>();
   if (!productIds.length) return out;
-  const prods = d.prepare(`SELECT id, stock_qty, keep_qty, supplier_oos, supplier_id FROM products WHERE id IN (${marks(productIds)})`).all(...productIds) as Prod[];
+  const prods = d.prepare(`SELECT p.id, p.stock_qty, p.keep_qty, p.supplier_oos, COALESCE(p.supplier_id, pp.supplier_id) AS supplier_id FROM products p LEFT JOIN products pp ON pp.id = p.parent_id WHERE p.id IN (${marks(productIds)})`).all(...productIds) as Prod[];
   // Sales that are off stock, deleted ones too when their units were not given back.
   const sales = d
     .prepare(
-      `SELECT i.id, i.product_id, i.qty, o.created_at FROM order_items i JOIN orders o ON o.id = i.order_id
+      `SELECT i.id, i.product_id, i.qty, o.created_at, ${TO_BUY_FOR} AS waiting FROM order_items i JOIN orders o ON o.id = i.order_id
        WHERE i.product_id IN (${marks(productIds)}) AND ${OFF_STOCK}
        ORDER BY replace(o.order_date, 'T', ' ') DESC, o.id DESC, i.id DESC`,
     )
-    .all(...productIds) as { id: number; product_id: number; qty: number; created_at: string }[];
+    .all(...productIds) as { id: number; product_id: number; qty: number; created_at: string; waiting: number }[];
   const poLines = d
     .prepare(
       `SELECT l.*, po.status, po.supplier_id, po.created_at FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
@@ -81,8 +81,10 @@ function allocate(productIds: number[]) {
   for (const p of prods) {
     const left = (salesBy.get(p.id) ?? []).map((s) => ({ ...s, left: s.qty }));
     const ls = linesBy.get(p.id) ?? [];
+    // Orders still waiting for their goods come before dispatched ones.
+    const first = [...left.filter((s) => s.waiting), ...left.filter((s) => !s.waiting)];
     const take = (n: number, source: Source, poLineId?: number, madeBy?: string) => {
-      for (const s of left) {
+      for (const s of madeBy ? left : first) {
         if (n <= 0) break;
         if (!s.left || (madeBy && s.created_at > madeBy)) continue;
         const q = Math.min(n, s.left);
@@ -94,7 +96,10 @@ function allocate(productIds: number[]) {
     const open = ls.filter((l) => l.status === "open").map((l) => ({ l, n: l.qty - l.received_qty }));
     const onOrder = open.reduce((a, x) => a + x.n, 0);
     // Units sold and not in hand yet: the same sum the purchase orders are made from.
-    const short = Math.max(0, Math.max(p.keep_qty ?? 0, 0) - p.stock_qty);
+    const all = Math.max(0, Math.max(p.keep_qty ?? 0, 0) - p.stock_qty);
+    const waiting = left.reduce((a, s) => a + (s.waiting ? s.qty : 0), 0);
+    // Beyond what waiting orders need and what is on order: dispatched without a purchase order, so not bought again.
+    const short = all - Math.max(0, all - onOrder - waiting);
     if (!p.supplier_oos) take(Math.max(0, short - onOrder), p.supplier_id ? { kind: "toorder", supplierId: p.supplier_id } : { kind: "check" });
     let coming = Math.min(short, onOrder);
     for (const { l, n } of open) {

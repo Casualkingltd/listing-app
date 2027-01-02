@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { allShortfalls, getPO, listPOs, sendsByEmail } from "@/lib/purchasing";
+import { allShortfalls, awaitingCheck, getPO, listPOs, sendsByEmail } from "@/lib/purchasing";
 import { cutText, readCut, ukText } from "@/lib/cutoff";
 import { CutoffPicker } from "@/components/CutoffPicker";
 import { listSuppliers } from "@/lib/products";
@@ -25,6 +25,8 @@ function sendNote(x: Supplier): { text: string; missing?: boolean } {
   return { text: `Emailed ${when}.` };
 }
 
+const u = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
+
 /** With no cut-off, an order took everything up to when it was made. */
 function upToOf(text: string, created: string) {
   const c = readCut(text);
@@ -39,6 +41,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const upTo = cut.mode !== "none";
   const cutQ = upTo ? `cut=${encodeURIComponent(cutText(cut))}` : "";
   const groups = allShortfalls(cut);
+  const check = awaitingCheck(cut);
   const suppliers = listSuppliers();
   const code = (x: { short_code: string | null; name: string }) => (x.short_code?.trim() || initials(x.name)).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
   const upToText = cut.mode === "none" ? "" : ukText(cut.at);
@@ -57,7 +60,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       </div>
       {msg && <p className="warn" id="notice">{msg}</p>}
       <p className="muted">
-        Choose Auto or Manual for each supplier below. <strong>Auto</strong>: the purchase order for what you have sold beyond your stock is made and emailed by itself.
+        Choose Auto or Manual for each supplier below. <strong>Auto</strong>: the purchase order for every order awaiting dispatch that your stock does not cover is made and emailed by itself.
         {" "}<strong>Manual</strong>: nothing is made or sent until you press a button under To order now.
         {!emailConfigured() && " Email is not set up yet, so orders are created but not emailed."}
       </p>
@@ -99,8 +102,30 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       <h2 id="toorder">To order now</h2>
       <CutoffPicker cut={cut} back="/purchasing#toorder" />
       <p className="hint">Purchase orders you create here use this cut-off. <Link href={`/orders/files${cutQ && `?${cutQ}`}#new`}>Download the same customer orders as a CSV file</Link></p>
+      <p>
+        <strong>{check.orders} order{check.orders === 1 ? "" : "s"} awaiting dispatch{upTo ? ` up to ${upToText}` : ""}, {u(check.units)}</strong>, whatever day they were placed: {check.toOrder} to order below, {check.covered} covered by stock or already on a purchase order{check.look.length > 0 && <>, <strong className="error">{check.look.reduce((a, x) => a + x.qty, 0)} to check</strong></>}.
+      </p>
+      {check.look.length > 0 && (
+        <details className="card" open={check.look.length <= 5}>
+          <summary><strong>To check:</strong> sold, but on no supplier&apos;s list</summary>
+          <table style={{ marginTop: 8 }}>
+            <thead><tr><th>SKU</th><th>Title</th><th>Units</th><th>Why</th></tr></thead>
+            <tbody>{check.look.map((x, i) => <tr key={i}><td>{x.sku || "-"}</td><td>{x.title}</td><td>{x.qty}</td><td>{x.why}</td></tr>)}</tbody>
+          </table>
+        </details>
+      )}
+      {check.sent.length > 0 && (
+        <details className="card">
+          <summary>{u(check.sent.reduce((a, x) => a + x.qty, 0))} left out: already dispatched, and never on a purchase order</summary>
+          <p className="hint">If you still need to buy any of these, create the purchase order, then press Edit on it and add them.</p>
+          <table>
+            <thead><tr><th>SKU</th><th>Title</th><th>Units</th></tr></thead>
+            <tbody>{check.sent.map((x) => <tr key={x.sku}><td>{x.sku}</td><td>{x.title}</td><td>{x.qty}</td></tr>)}</tbody>
+          </table>
+        </details>
+      )}
       {needed.length === 0 ? (
-        <p className="muted">Nothing to order{upTo ? ` for orders up to ${upToText}` : ""}. Every sold item is covered by stock or an open purchase order.</p>
+        <p className="muted">Nothing to order{upTo ? ` for orders up to ${upToText}` : ""}. Every order awaiting dispatch is covered by stock or an open purchase order{check.look.length > 0 && ", apart from the ones to check above"}.</p>
       ) : (
         <>
           <p className="hint">Already ordered these yourself, by phone or in the shop? Press <strong>{doneText}</strong>. Nothing is sent to the supplier, the list is cleared, and orders that come in afterwards start a new list. To stop at an earlier time, choose it above first.</p>
@@ -127,12 +152,12 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 </div>
               </div>
               <table style={{ marginTop: 8 }}>
-                <thead><tr><th>SKU</th><th>Supplier code</th><th>Title</th><th>Row</th><th>In hand</th><th>Sold</th><th>On order</th><th>To order</th></tr></thead>
+                <thead><tr><th>SKU</th><th>Supplier code</th><th>Title</th><th>Row</th><th>In hand</th><th>Awaiting dispatch</th><th>On order</th><th>To order</th></tr></thead>
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.product_id}>
                       <td>{l.sku}</td><td>{l.supplier_sku}</td><td>{l.title}</td><td>{l.stock_location}</td>
-                      <td>{Math.max(l.level, l.stock_qty)}</td><td>{l.level - l.stock_qty}</td><td>{l.on_order || ""}</td><td><strong>{l.need}</strong></td>
+                      <td>{Math.max(l.level, l.stock_qty)}</td><td>{l.awaiting}</td><td>{l.on_order || ""}</td><td><strong>{l.need}</strong></td>
                     </tr>
                   ))}
                 </tbody>
