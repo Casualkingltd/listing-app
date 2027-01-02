@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listTemplates, poEmail, poWords, sendsByEmail, waLink, waNumber, whatsappText, type FullPO } from "@/lib/purchasing";
+import { listTemplates, poEmail, poSeen, poWords, sendsByEmail, waLink, waNumber, whatsappText, type FullPO } from "@/lib/purchasing";
 import { emailPOAction, markPOAsAction, keepSendByAction, setPOTemplateAction, sendBothPOAction } from "@/app/workflow-actions";
 import { OpenAndMark } from "@/components/OpenAndMark";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -28,6 +28,7 @@ export async function SendPanel({ po, again }: { po: FullPO; again?: boolean }) 
   const ids = (
     <>
       <input type="hidden" name="id" value={po.id} />
+      <input type="hidden" name="seen" value={poSeen(po)} />
       {!again && <input type="hidden" name="back" value="/purchasing?tab=send" />}
     </>
   );
@@ -62,7 +63,7 @@ export async function SendPanel({ po, again }: { po: FullPO; again?: boolean }) 
           {templates.map((t) => <button key={t.id} className={template?.id === t.id ? "" : "secondary"} formAction={setPOTemplateAction.bind(null, t.id)}>{t.name}</button>)}
         </form>
       )}
-      <form className="stack">
+      <form className="stack" autoComplete="off">
         <input type="hidden" name="id" value={po.id} />
         {email && <label>Email subject<input name="subject" defaultValue={subject} key={subject} /></label>}
         <label>Message<textarea name="message" rows={6} defaultValue={message} key={message} /><span className="hint">{paid ? "For the email. On WhatsApp the supplier is only told that it is paid." : "For this order only. The items are added below it."} Saved by itself when you click outside the box.</span></label>

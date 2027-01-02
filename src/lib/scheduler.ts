@@ -1,6 +1,6 @@
 import { db, type Supplier } from "./db";
 import { getSettings, ukNow } from "./settings";
-import { autoSend, createPurchaseOrder, sendInstantForNewOrders } from "./purchasing";
+import { autoSend, createPurchaseOrder, hasWaiting, sendInstantForNewOrders, updateDraft, updateDrafts } from "./purchasing";
 import { createShippingBatch } from "./shipping";
 import { pushStockAll, syncAll } from "./connectors";
 import { applyDefaultLevels, applySpeedLevels, emailAlerts } from "./stockControl";
@@ -36,7 +36,9 @@ export async function tick(now = new Date()) {
     // Read again: an earlier supplier's email can take a while, and Manual may have been pressed meanwhile.
     if (!(db().prepare(`SELECT auto_send FROM suppliers WHERE id = ?`).get(sup.id) as { auto_send: number } | undefined)?.auto_send) continue;
     markRan(key, date);
-    const id = createPurchaseOrder(sup.id);
+    // Its unsent order already has everything waiting on it. One with only items typed by hand is left for the seller to send.
+    const draft = updateDraft(sup.id);
+    const id = draft ? (hasWaiting(draft.id) ? draft.id : null) : createPurchaseOrder(sup.id);
     if (id && (await autoSend(id)) === "failed") console.error(`[scheduler] PO ${id} email failed`);
   }
 
@@ -89,6 +91,7 @@ export async function syncTick() {
       await pushStockAll();
     }
     await sendInstantForNewOrders();
+    updateDrafts(); // the unsent ones follow the orders that came in, and those dispatched or cancelled
   } finally {
     g.__syncing = false;
   }

@@ -2,7 +2,7 @@ import { db, type Supplier } from "./db";
 import { sendEmail } from "./email";
 import { getSettings, ukNow } from "./settings";
 import { moveStock, TO_BUY_FOR } from "./orders";
-import { afterCutSql, cutArgs, cutText, NO_CUT, type Cut } from "./cutoff";
+import { afterCutSql, cutArgs, cutText, NO_CUT, readCut, type Cut } from "./cutoff";
 import { toCsv } from "./csv";
 import { BOUGHT, fitLine, linkToLine, setUnlistedSupplier, unlistedItems } from "./unlisted";
 import { offersFor } from "./itemSuppliers";
@@ -33,6 +33,10 @@ export type ShortfallLine = {
 
 /** SQL: a purchase order (po) that has not gone to the supplier. */
 export const UNSENT = `(po.done_at IS NULL AND po.sent_at IS NULL AND po.whatsapp_sent_at IS NULL AND po.paid_at IS NULL)`;
+
+/** SQL: how many units of a purchase order line are there for waiting orders, so they come off when those are dispatched.
+ *  The rest was typed by hand and stays. */
+export const FOR_ORDERS = `(CASE WHEN by_hand = 1 THEN added ELSE qty END)`;
 
 /** SQL for a product's (p) own supplier, or its main product's (pp). */
 export const SUPPLIER_SQL = `COALESCE(p.supplier_id, pp.supplier_id)`;
@@ -200,7 +204,7 @@ function mergePO(toId: number, fromId: number) {
   for (const l of from.lines) {
     const twin = lineOf(toId, l);
     if (twin) {
-      d.prepare(`UPDATE po_lines SET qty = qty + ?, by_hand = MAX(by_hand, (SELECT by_hand FROM po_lines WHERE id = ?)), topped_at = datetime('now') WHERE id = ?`).run(l.qty, l.id, twin);
+      d.prepare(`UPDATE po_lines SET qty = qty + @qty, added = ${FOR_ORDERS} + (SELECT ${FOR_ORDERS} FROM po_lines WHERE id = @from), by_hand = MAX(by_hand, (SELECT by_hand FROM po_lines WHERE id = @from)), typed_at = NULL, topped_at = datetime('now') WHERE id = @to`).run({ qty: l.qty, from: l.id, to: twin });
       d.prepare(`UPDATE order_items SET po_line_id = ? WHERE po_line_id = ?`).run(twin, l.id);
       d.prepare(`DELETE FROM po_lines WHERE id = ?`).run(l.id);
     } else d.prepare(`UPDATE po_lines SET po_id = ?, topped_at = COALESCE(topped_at, ?) WHERE id = ?`).run(toId, from.created_at, l.id);
@@ -246,6 +250,130 @@ export function putBackPO(id: number): number | null {
   })();
 }
 
+/** Purchase orders being emailed right now: nothing is put on them, or it would look sent. */
+const sending = () => ((globalThis as unknown as { __poSending?: Set<number> }).__poSending ??= new Set());
+
+/**
+ * Brings a supplier's unsent purchase order up to date with the orders awaiting dispatch. New ones are added, whatever day they
+ * are from (up to its date and time, if it was made with one). Units for orders dispatched, cancelled or deleted since come off.
+ * What the seller typed stays: numbers typed by hand are never lowered, and units taken off by hand (po_left_off) are not put back.
+ * Nothing is sent. Returns the order's id and how many units were added, or null when the supplier has no unsent order (left).
+ */
+export function updateDraft(supplierId: number, add = true): { id: number; added: number } | null {
+  const d = db();
+  return d.transaction(() => {
+    const id = draftPO(supplierId);
+    if (!id) return null;
+    if (sending().has(id)) return { id, added: 0 };
+    let added = 0;
+    trim(id); // first, so what is left off is counted without orders that are gone
+    if (add) {
+      const made = readCut((d.prepare(`SELECT cut FROM purchase_orders WHERE id = ?`).get(id) as { cut: string | null }).cut);
+      const cut = made.mode === "time" ? made : NO_CUT;
+      const waiting = new Map(shortfall(supplierId).map((l) => [l.product_id, l.need]));
+      const left = new Map<number, number>();
+      for (const [item, was] of leftOff(id)) {
+        const n = Math.min(was, waiting.get(item) ?? 0); // the rest is not waiting any more
+        if (n !== was) setLeftOff(id, item, n);
+        left.set(item, n);
+      }
+      const lines = shortfall(supplierId, cut).map((l) => ({ ...l, need: l.need - (left.get(l.product_id) ?? 0) })).filter((l) => l.need > 0);
+      added = lines.reduce((n, l) => n + l.need, 0);
+      if (added) putOn(id, supplierId, lines, cut);
+    }
+    if (trim(id)) return { id, added };
+    deletePO(id);
+    return null;
+  })();
+}
+
+/** Takes what no waiting order needs off an unsent purchase order. Returns false, with nothing changed, when that is all of it. */
+function trim(id: number): boolean {
+  const po = getPO(id)!;
+  const qty: Record<number, number> = {};
+  for (const l of po.lines) {
+    const off = notNeeded(l);
+    if (off > 0) qty[l.id] = l.qty - off;
+  }
+  if (!Object.keys(qty).length) return true;
+  if (po.lines.every((l) => qty[l.id] === 0)) return false;
+  editPO(id, qty, null, true);
+  return true;
+}
+
+/** Every supplier's unsent purchase order, once a minute and when the page is opened. */
+export function updateDrafts() {
+  const sups = db().prepare(`SELECT DISTINCT s.* FROM suppliers s JOIN purchase_orders po ON po.supplier_id = s.id WHERE po.status = 'open' AND ${UNSENT}`).all() as Supplier[];
+  for (const s of sups) updateDraft(s.id, !sentStraightAway(s));
+}
+/** Auto and "straight away", by email: new orders are put on and sent together (sendInstantOrders), so they are not added before that. */
+const sentStraightAway = (s: Supplier) => !!s.auto_send && s.order_mode === "instant" && sendsByEmail(s.send_via);
+
+/** Some of it is for waiting orders, not only typed by hand. */
+export const hasWaiting = (id: number) => !!db().prepare(`SELECT 1 FROM po_lines WHERE po_id = ? AND ${FOR_ORDERS} > 0`).get(id);
+
+/** How many units of an unsent purchase order's line were put there for waiting orders, and are not needed by any now. */
+function notNeeded(l: POLine): number {
+  const d = db();
+  const me = d.prepare(`SELECT l.by_hand, l.typed_at, ${FOR_ORDERS} AS n, po.supplier_id FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.id = ?`).get(l.id) as { by_hand: number; typed_at: string | null; n: number; supplier_id: number };
+  const waiting = d.prepare(`SELECT COALESCE(SUM(i.qty), 0) AS n FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.po_line_id = ? AND ${TO_BUY_FOR}`);
+  const linked = (line: number) => (waiting.get(line) as { n: number }).n;
+  if (!l.product_id) d.prepare(`UPDATE order_items SET po_line_id = NULL WHERE id IN (SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.po_line_id = ? AND NOT ${TO_BUY_FOR})`).run(l.id);
+  if (!me.n) return 0;
+  let gone = 0;
+  if (me.by_hand && me.typed_at) {
+    // Its number was typed, and orders since then came on top: only those can come off.
+    const since = d
+      .prepare(
+        `SELECT COALESCE(SUM(i.qty), 0) AS n FROM order_items i JOIN orders o ON o.id = i.order_id WHERE ${TO_BUY_FOR} AND o.created_at >= @at
+         AND (i.po_line_id = @line OR (i.product_id = @product AND i.po_line_id IS NULL AND (i.buy_from IS NULL OR i.buy_from = @supplier)))`,
+      )
+      .get({ at: me.typed_at, line: l.id, product: l.product_id, supplier: me.supplier_id }) as { n: number };
+    gone = me.n - since.n;
+  }
+  let spare = l.qty - linked(l.id);
+  if (l.product_id) {
+    const n = needs(NO_CUT, `p.id = @id`, { id: l.product_id })[0];
+    let over = l.qty - (n ? n.unsent - n.over : 0);
+    // The same item on other suppliers' unsent orders. What those have too many of comes off there.
+    for (const x of d
+      .prepare(`SELECT l.id, ${FOR_ORDERS} AS n, EXISTS (SELECT 1 FROM order_items WHERE po_line_id = l.id) AS linked FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.product_id = ? AND l.id != ? AND po.status = 'open' AND ${UNSENT}`)
+      .all(l.product_id, l.id) as { id: number; n: number; linked: number }[])
+      over += x.linked ? Math.min(x.n, linked(x.id)) : x.n;
+    spare = Math.min(spare, over);
+  }
+  return Math.min(me.n, Math.max(0, gone, me.by_hand && !l.product_id ? 0 : spare));
+}
+
+/** Units the seller took off an unsent purchase order by hand, by item (product id, or below 0 as in ShortfallLine). */
+const leftOff = (id: number) => new Map((db().prepare(`SELECT item, qty FROM po_left_off WHERE po_id = ?`).all(id) as { item: number; qty: number }[]).map((x) => [x.item, x.qty]));
+function setLeftOff(id: number, item: number, qty: number) {
+  if (qty > 0) db().prepare(`INSERT INTO po_left_off (po_id, item, qty) VALUES (?, ?, ?) ON CONFLICT(po_id, item) DO UPDATE SET qty = excluded.qty`).run(id, item, qty);
+  else db().prepare(`DELETE FROM po_left_off WHERE po_id = ? AND item = ?`).run(id, item);
+}
+
+/** A purchase order as it was on the screen when its send button was pressed: {line id: quantity}. */
+export const poSeen = (po: FullPO) => JSON.stringify(Object.fromEntries(po.lines.map((l) => [l.id, l.qty])));
+
+/** Just before it is marked as sent: units added since the page was opened come off again and wait for the next order, as the
+ *  supplier is not told about them. exact: the message is already out (WhatsApp, or paid on their website), so units taken off since
+ *  are put back too. Returns false when nothing of what was shown is left on it. */
+export function asSeen(id: number, seen: unknown, exact: boolean): boolean {
+  const po = getPO(id);
+  if (!po || po.status !== "open") return false;
+  if (!seen || po.done_at) return true;
+  const was = JSON.parse(String(seen)) as Record<string, number>;
+  const qty: Record<number, number> = {};
+  for (const l of po.lines) {
+    const q = Number(was[l.id]) || 0;
+    if (q < l.qty || (exact && q > l.qty)) qty[l.id] = q;
+  }
+  if (po.lines.every((l) => qty[l.id] === 0)) return false;
+  editPO(id, qty, null, true);
+  for (const l of po.lines) if (l.product_id && qty[l.id] < l.qty) fitLine(l.id, qty[l.id]);
+  return true;
+}
+
 /** Puts the current shortfall on the supplier's purchase order that is not sent yet, or on a new one. Returns its id, or null if nothing is needed.
  *  With done (product id -> units shown on the screen), the PO is saved as already ordered: nothing is sent,
  *  and units sold since the page was opened are left for the next order. */
@@ -254,37 +382,44 @@ export function createPurchaseOrder(supplierId: number, cut: Cut = NO_CUT, done?
   if (done) lines = lines.map((l) => ({ ...l, need: Math.min(l.need, done.get(l.product_id) ?? 0) })).filter((l) => l.need > 0);
   if (!lines.length) return null;
   const d = db();
-  let id = 0;
-  d.transaction(() => {
+  return d.transaction(() => {
     const draft = done ? null : draftPO(supplierId);
-    id = draft ?? insertPO(supplierId, cut);
-    if (draft) d.prepare(`UPDATE purchase_orders SET edited_at = datetime('now') WHERE id = ?`).run(id);
-    const poNumber = (d.prepare(`SELECT po_number FROM purchase_orders WHERE id = ?`).get(id) as { po_number: string }).po_number;
+    const id = draft ?? insertPO(supplierId, cut);
+    if (draft && cut.mode !== "time") d.prepare(`UPDATE purchase_orders SET cut = 'none' WHERE id = ?`).run(id);
     if (done) markPO(id, "done");
-    const ins = d.prepare(
-      `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const more = d.prepare(`UPDATE po_lines SET qty = qty + ?, topped_at = datetime('now') WHERE id = ?`);
-    for (const l of lines) {
-      const on = draft ? lineOf(id, { ...l, product_id: l.product_id < 0 ? null : l.product_id }) : undefined;
-      if (on) more.run(l.need, on);
-      if (l.product_id < 0) {
-        const line = on ?? Number(ins.run(id, null, l.sku, l.supplier_sku, l.title, null, l.need, l.cost_price).lastInsertRowid);
-        const key = (d.prepare(`SELECT key FROM unlisted_items WHERE id = ?`).get(-l.product_id) as { key: string }).key;
-        linkToLine(line, key, l.need, cut, supplierId);
-        continue;
-      }
-      const line = on ?? ins.run(id, l.product_id, l.sku, l.supplier_sku, l.title, l.stock_location, l.need, l.cost_price).lastInsertRowid;
-      // Orders switched to this supplier are on its purchase order now. If that is deleted, they wait for this supplier again.
-      d.prepare(
-        `UPDATE order_items SET po_line_id = @line WHERE id IN (SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id
-           WHERE i.product_id = @product AND i.buy_from = @supplier AND ${SWITCHED} AND ${TO_BUY_FOR} AND NOT (${afterCutSql(cut)}))`,
-      ).run({ line, product: l.product_id, supplier: supplierId, ...cutArgs(cut) });
-      // Dispatched without a purchase order, so those goods were here: counted in now, or this order's own goods would seem to go to them.
-      if (l.sent) moveStock(l.product_id, l.sent, "dispatched, not on a purchase order", poNumber);
-    }
+    for (const l of lines) setLeftOff(id, l.product_id, 0);
+    putOn(id, supplierId, lines, cut);
+    return id;
   })();
-  return id;
+}
+
+/** Adds units waiting orders need to a purchase order, on the line of the item when it has one. */
+function putOn(id: number, supplierId: number, lines: ShortfallLine[], cut: Cut) {
+  const d = db();
+  d.prepare(`UPDATE purchase_orders SET edited_at = datetime('now') WHERE id = ? AND EXISTS (SELECT 1 FROM po_lines WHERE po_id = purchase_orders.id)`).run(id);
+  const poNumber = (d.prepare(`SELECT po_number FROM purchase_orders WHERE id = ?`).get(id) as { po_number: string }).po_number;
+  const ins = d.prepare(
+    `INSERT INTO po_lines (po_id, product_id, sku, supplier_sku, title, stock_location, qty, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const more = d.prepare(`UPDATE po_lines SET added = ${FOR_ORDERS} + @n, qty = qty + @n, topped_at = datetime('now') WHERE id = @id`);
+  for (const l of lines) {
+    const on = lineOf(id, { ...l, product_id: l.product_id < 0 ? null : l.product_id });
+    if (on) more.run({ n: l.need, id: on });
+    if (l.product_id < 0) {
+      const line = on ?? Number(ins.run(id, null, l.sku, l.supplier_sku, l.title, null, l.need, l.cost_price).lastInsertRowid);
+      const key = (d.prepare(`SELECT key FROM unlisted_items WHERE id = ?`).get(-l.product_id) as { key: string }).key;
+      linkToLine(line, key, l.need, cut, supplierId);
+      continue;
+    }
+    const line = on ?? ins.run(id, l.product_id, l.sku, l.supplier_sku, l.title, l.stock_location, l.need, l.cost_price).lastInsertRowid;
+    // Orders switched to this supplier are on its purchase order now. If that is deleted, they wait for this supplier again.
+    d.prepare(
+      `UPDATE order_items SET po_line_id = @line WHERE id IN (SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id
+         WHERE i.product_id = @product AND i.buy_from = @supplier AND ${SWITCHED} AND ${TO_BUY_FOR} AND NOT (${afterCutSql(cut)}))`,
+    ).run({ line, product: l.product_id, supplier: supplierId, ...cutArgs(cut) });
+    // Dispatched without a purchase order, so those goods were here: counted in now, or this order's own goods would seem to go to them.
+    if (l.sent) moveStock(l.product_id, l.sent, "dispatched, not on a purchase order", poNumber);
+  }
 }
 
 export type PO = {
@@ -431,8 +566,8 @@ export function poWords(po: FullPO) {
   const template = getTemplate(po.template_id) ?? supplierTemplate(po.supplier_id);
   return {
     template,
-    message: po.message ?? renderTemplate(template?.body ?? "Please supply the items below.", po, contact),
-    subject: po.subject || renderTemplate(template?.subject ?? "Purchase order {po_number} from {business_name}", po, contact),
+    message: renderTemplate(po.message ?? template?.body ?? "Please supply the items below.", po, contact),
+    subject: renderTemplate(po.subject || (template?.subject ?? "Purchase order {po_number} from {business_name}"), po, contact),
   };
 }
 
@@ -442,11 +577,17 @@ export function savePOWords(id: number, w: { subject: string; message: string })
   const po = getPO(id);
   if (!po || po.status !== "open") return;
   const usual = poWords({ ...po, message: null, subject: null });
-  const own = (typed: string, same: string) => {
+  const own = (typed: string, same: string, template = "") => {
     const t = typed.replace(/\r\n/g, "\n").trim();
-    return t && t !== same.replace(/\r\n/g, "\n").trim() ? t : null;
+    return t && t !== same.replace(/\r\n/g, "\n").trim() ? keepCounts(t, template, po) : null;
   };
-  db().prepare(`UPDATE purchase_orders SET subject = ?, message = ? WHERE id = ?`).run(own(w.subject.replace(/\s+/g, " "), usual.subject), own(w.message, usual.message), id);
+  db().prepare(`UPDATE purchase_orders SET subject = ?, message = ? WHERE id = ?`).run(own(w.subject.replace(/\s+/g, " "), usual.subject, usual.template?.subject), own(w.message, usual.message, usual.template?.body), id);
+}
+
+/** In changed words, a number of units or items the template filled in stays one that follows the order: it is stored as its placeholder again. */
+function keepCounts(text: string, template: string, po: FullPO) {
+  for (const m of template.replace(/\r\n/g, "\n").matchAll(/([^\s{}]*)\{(total_units|line_count)\}([^\n{}]{0,6})/g)) text = text.replace(renderTemplate(m[0], po), () => m[0]);
+  return text;
 }
 
 /** Starts a PO's message again from another template. */
@@ -499,6 +640,7 @@ export async function emailPurchaseOrder(id: number) {
     db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run("Supplier has no email address", id);
     throw new Error(`${po.supplier_name} has no email address`);
   }
+  sending().add(id);
   try {
     await sendEmail(await poEmail(po));
     db().prepare(`UPDATE purchase_orders SET email_status = 'sent', email_error = NULL, sent_at = datetime('now') WHERE id = ?`).run(id);
@@ -506,6 +648,8 @@ export async function emailPurchaseOrder(id: number) {
   } catch (e) {
     db().prepare(`UPDATE purchase_orders SET email_status = 'failed', email_error = ? WHERE id = ?`).run(e instanceof Error ? e.message : String(e), id);
     throw e;
+  } finally {
+    sending().delete(id);
   }
 }
 
@@ -554,7 +698,8 @@ export async function sendInstantOrders(): Promise<number[]> {
   const ids: number[] = [];
   const sups = db().prepare(`SELECT id, send_via FROM suppliers WHERE order_mode = 'instant' AND auto_send = 1`).all() as { id: number; send_via: string }[];
   for (const s of sups) {
-    const id = createPurchaseOrder(s.id);
+    const draft = updateDraft(s.id);
+    const id = draft ? (draft.added ? draft.id : null) : createPurchaseOrder(s.id);
     if (!id) continue;
     ids.push(id);
     if (!sendsByEmail(s.send_via)) continue; // WhatsApp and webstore orders wait in the "ready to send" list
@@ -653,7 +798,7 @@ function addLine(poId: number, supplierId: number, x: NewLine, sum = false): str
     ? d.prepare(`SELECT id FROM po_lines WHERE po_id = ? AND product_id = ?`).get(poId, p.id)
     : d.prepare(`SELECT id FROM po_lines WHERE po_id = ? AND product_id IS NULL AND title = ? COLLATE NOCASE AND COALESCE(supplier_sku, '') = ?`).get(poId, text, code ?? "");
   if (twice && sum) {
-    d.prepare(`UPDATE po_lines SET qty = qty + ?, by_hand = 1, topped_at = datetime('now') WHERE id = ?`).run(qty, (twice as { id: number }).id);
+    d.prepare(`UPDATE po_lines SET added = ${FOR_ORDERS}, qty = qty + ?, by_hand = 1, typed_at = NULL, topped_at = datetime('now') WHERE id = ?`).run(qty, (twice as { id: number }).id);
     return null;
   }
   if (twice) return `${text} is already on this order. Change its quantity instead.`;
@@ -712,7 +857,11 @@ function addSupplier(s: NewSupplier): number {
  *  What is changed by hand is kept as typed: orders dispatched later do not lower it (auto = ListFlow lowering a line itself).
  *  Returns what is wrong, or null when saved. */
 export function editPO(id: number, qty: Record<number, number>, add?: NewLine | null, auto = false): string | null {
-  const po = getPO(id);
+  let po = getPO(id);
+  if (po?.status === "open" && !auto && !po.done_at && !po.paid_at) {
+    updateDraft(po.supplier_id); // what came in until now is on it, so the typed number is about those orders too
+    po = getPO(id);
+  }
   if (!po || po.status !== "open") return "Only an open purchase order can be edited.";
   const d = db();
   const wanted = po.lines.map((l) => ({ l, q: Math.max(l.received_qty, qty[l.id] ?? l.qty) }));
@@ -722,13 +871,25 @@ export function editPO(id: number, qty: Record<number, number>, add?: NewLine | 
   const contact = (d.prepare(`SELECT contact_name FROM suppliers WHERE id = ?`).get(po.supplier_id) as { contact_name: string | null }).contact_name;
   const plain = !!po.message && listTemplates().some((t) => renderTemplate(t.body, po, contact).trim() === po.message!.replace(/\r\n/g, "\n").trim());
   let wrong: string | null = null;
+  const notOn = () => new Map(shortfall(po.supplier_id).map((l) => [l.product_id, l.need]));
+  const byHand = !auto && !po.done_at && !po.paid_at;
   d.transaction(() => {
+    const before = byHand ? notOn() : null;
     wrong = add ? addLine(id, po.supplier_id, add) : null;
     if (wrong) return;
     for (const { l, q } of wanted) {
       if (q === 0) d.prepare(`DELETE FROM po_lines WHERE id = ?`).run(l.id);
-      else if (q !== l.qty) d.prepare(`UPDATE po_lines SET qty = ?, by_hand = MAX(by_hand, ?) WHERE id = ?`).run(q, auto ? 0 : 1, l.id);
+      else if (q !== l.qty) d.prepare(`UPDATE po_lines SET qty = @q, added = ${auto ? "MAX(0, MIN(added, added + @q - qty))" : "0, typed_at = datetime('now')"}, by_hand = MAX(by_hand, @hand) WHERE id = @id`).run({ q, hand: auto ? 0 : 1, id: l.id });
       if (!l.product_id && q < l.qty) fitLine(l.id, q);
+    }
+    // Waiting orders it no longer covers were left off on purpose, so updateDraft does not put them back.
+    if (before) {
+      const after = notOn();
+      const left = leftOff(id);
+      for (const item of new Set([...before.keys(), ...after.keys()])) {
+        const more = (after.get(item) ?? 0) - (before.get(item) ?? 0);
+        if (more) setLeftOff(id, item, (left.get(item) ?? 0) + more);
+      }
     }
     d.prepare(`UPDATE purchase_orders SET edited_at = datetime('now')${plain ? ", message = NULL" : ""} WHERE id = ?`).run(id);
     const left = (d.prepare(`SELECT COALESCE(SUM(qty - received_qty), 0) n FROM po_lines WHERE po_id = ?`).get(id) as { n: number }).n;
@@ -751,7 +912,7 @@ export function goodsNotNeeded(orderIds: number[]): string[] {
   const order = d.prepare(`SELECT o.created_at, o.order_ref FROM orders o WHERE o.id = ? AND (o.status = 'shipped' OR (o.status = 'deleted' AND o.deleted_from != 'cancelled')) AND NOT ${TO_BUY_FOR} AND COALESCE(o.goods_in, '') = ''`);
   const items = d.prepare(`SELECT product_id AS id, SUM(qty) AS qty FROM order_items WHERE order_id = ? AND product_id IS NOT NULL GROUP BY product_id`);
   const poLines = d.prepare(
-    `SELECT l.id, l.po_id, l.qty, l.qty - l.received_qty AS open, COALESCE(l.topped_at, po.created_at) AS created_at, ${UNSENT} AS unsent, l.by_hand
+    `SELECT l.id, l.po_id, l.qty, l.qty - l.received_qty AS open, COALESCE(l.topped_at, po.created_at) AS created_at, ${UNSENT} AS unsent, ${FOR_ORDERS} AS mine
      FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id WHERE l.product_id = ? AND po.status = 'open' ORDER BY po.id DESC`,
   );
   const linked = d.prepare(`SELECT po_line_id AS line FROM order_items WHERE order_id = ? AND product_id = ? AND po_line_id IS NOT NULL`);
@@ -769,7 +930,7 @@ export function goodsNotNeeded(orderIds: number[]): string[] {
       const counted: Record<number, number> = {};
       for (const n of unlistedNotNeeded(orderId)) changed.add(n);
       for (const g of items.all(orderId) as { id: number; qty: number }[]) {
-        const lines = poLines.all(g.id) as { id: number; po_id: number; qty: number; open: number; created_at: string; unsent: number; by_hand: number }[];
+        const lines = poLines.all(g.id) as { id: number; po_id: number; qty: number; open: number; created_at: string; unsent: number; mine: number }[];
         const { short, waiting } = level.get(g.id) as { short: number; waiting: number };
         const elsewhere = Math.min(g.qty, short - waiting - sum(lines.filter((l) => !l.unsent)));
         if (elsewhere <= 0) continue;
@@ -784,8 +945,8 @@ export function goodsNotNeeded(orderIds: number[]): string[] {
         for (const l of unsent) {
           if (off <= 0) break;
           if (l.created_at < o.created_at) continue; // made before this order came in, so not for it
-          if (l.by_hand) continue; // a number the seller typed
-          const q = Math.min(off, l.open);
+          const q = Math.min(off, l.open, l.mine); // not what the seller typed
+          if (q <= 0) continue;
           off -= q;
           const po = getPO(l.po_id)!;
           // Nothing left on it: the whole purchase order goes.
