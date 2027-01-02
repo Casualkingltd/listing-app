@@ -96,7 +96,7 @@ export default async function POPage({ params, searchParams }: { params: Promise
               {po.lines.map((l) => (
                 <tr key={l.id}>
                   <td><Photo name={l.photo} /></td>
-                  <td>{l.title || l.sku}<div className="hint">{l.sku || NOT_LISTED}</div></td>
+                  <td>{l.title || l.sku}<div className="hint">{l.sku || NOT_LISTED}{open && l.qty > l.received_qty && <> · <Link data-send href={`/purchasing/switch?line=${l.id}`}>Change supplier</Link></>}</div></td>
                   <td>{l.supplier_sku}</td>
                   {got > 0 && <td className="num">{l.received_qty || ""}</td>}
                   <td className="num"><input name={`qty_${l.id}`} type="number" min={l.received_qty} defaultValue={l.qty} key={l.qty} aria-label={`Quantity of ${l.sku || l.title}`} style={{ width: 90 }} /></td>
@@ -126,7 +126,7 @@ export default async function POPage({ params, searchParams }: { params: Promise
               {po.lines.map((l) => (
                 <tr key={l.id}>
                   <td><Photo name={l.photo} /></td>
-                  <td>{l.title || l.sku}<div className="hint">{l.sku || NOT_LISTED}</div></td><td>{l.supplier_sku}</td><td>{l.stock_location}</td><td className="num">{l.qty}</td>
+                  <td>{l.title || l.sku}<div className="hint">{l.sku || NOT_LISTED}{open && l.qty > l.received_qty && <> · <Link href={`/purchasing/switch?line=${l.id}`}>Change supplier</Link></>}</div></td><td>{l.supplier_sku}</td><td>{l.stock_location}</td><td className="num">{l.qty}</td>
                   {got > 0 && <td className="num">{l.received_qty}</td>}
                   {ordered && <td className="num"><input name={`recv_${l.id}`} type="number" min={0} max={l.qty - l.received_qty} defaultValue={l.qty - l.received_qty} aria-label={`How many of ${l.sku} came`} style={{ width: 90 }} /></td>}
                 </tr>

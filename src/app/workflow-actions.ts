@@ -13,6 +13,7 @@ import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
 import { cancelPO, createManualPO, createPurchaseOrder, deletePO, draftPO, editPO, emailPurchaseOrder, getPO, markPO, putBackPO, receiveAll, receivePO, restorePO, savePOWords, sendInstantOrders, setAutoSend, setItemSupplier, setPOTemplate, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { itemsOfOrders, moveLine, savePrices, switchAlways, switchOrders } from "@/lib/switchSupplier";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -107,7 +108,11 @@ export async function doneOrderingAction(f: FormData) {
   await requireUser();
   const cut = readCut(f.get("cut"));
   const only = Number(f.get("supplier_id")) || null;
-  const seen = new Map(String(f.get("seen") ?? "").split(",").filter(Boolean).map((x) => x.split(":").map(Number) as [number, number]));
+  const seen = new Map<number, number>(); // an item can be on two suppliers' lists
+  for (const x of String(f.get("seen") ?? "").split(",").filter(Boolean)) {
+    const [id, n] = x.split(":").map(Number);
+    seen.set(id, (seen.get(id) ?? 0) + n);
+  }
   const suppliers = only ? [only] : (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).map((s) => s.id);
   const made = suppliers.filter((id) => createPurchaseOrder(id, cut, seen)).length;
   redirect("/purchasing" + q({ msg: made ? "Done. New orders from here on go on the next purchase order. When the goods come, press Goods received." : "Nothing left to mark as ordered.", tab: made ? "ordered" : "" }));
@@ -258,11 +263,64 @@ export async function setItemSuppliersAction(f: FormData) {
   redirect("/purchasing" + q({ cut: String(f.get("cut") ?? ""), msg: n ? "Saved. They are on their suppliers' lists below, and ListFlow remembers it for later orders." : "Choose a supplier next to an item first." }));
 }
 
-/** The wrong supplier was chosen for an item not in Products: it can be chosen again. */
-export async function clearItemSupplierAction(key: string) {
+/** The codes and prices typed next to each supplier on Change supplier. Returns what is wrong with them, or null. */
+function keepPrices(f: FormData): string | null {
+  const typed = [];
+  for (const [k, v] of f.entries()) {
+    const m = k.match(/^cost_(\d+)$/);
+    if (!m) continue;
+    const text = String(v).replace(/[£\s]/g, "").replace(/,(\d{1,2})$/, ".$1");
+    const cost = text ? Number(text) : null;
+    if (cost != null && !(cost > 0)) return `${v} is not a price. Type it like 4.50.`;
+    typed.push({ supplier_id: Number(m[1]), code: String(f.get(`code_${m[1]}`) ?? "").trim() || null, cost });
+  }
+  savePrices(String(f.get("item")), typed);
+  return null;
+}
+const switchPage = (f: FormData, msg: string) => "/purchasing/switch" + q({ ...(f.get("line") ? { line: String(f.get("line")) } : { item: String(f.get("item")) }), msg });
+
+export async function savePricesAction(f: FormData) {
   await requireUser();
-  setItemSupplier(`u:${key}`, null);
+  redirect(switchPage(f, keepPrices(f) ?? "Prices saved. The supplier is not changed."));
+}
+
+/** Buys an item from another supplier: for the ticked orders, for one purchase order, or from now on. */
+export async function switchSupplierAction(f: FormData) {
+  await requireUser();
+  const item = String(f.get("item"));
+  const to = Number(f.get("to"));
+  const line = Number(f.get("line")) || null;
+  const always = f.get("how") === "always";
+  const wrong = keepPrices(f);
+  const name = (db().prepare(`SELECT name FROM suppliers WHERE id = ?`).get(to) as { name: string } | undefined)?.name;
+  if (wrong || !name) redirect(switchPage(f, wrong ?? "Choose who to buy it from first."));
+  if (!always && !line && !f.getAll("o").length) redirect(switchPage(f, "Tick at least one order, or choose From now on."));
+  if (always) switchAlways(item, to, f.get("sizes") === "1");
+  const later = always ? ` Later orders go to ${name} too.` : "";
   revalidatePath("/", "layout");
+  if (line) {
+    const r = moveLine(line, to);
+    if (!r) redirect(switchPage(f, "It can't be moved: it has all come, or the purchase order is closed."));
+    redirect(`/purchasing/${r.to.id}` + q({ msg: `Moved here from ${r.from.po_number}${r.gone ? `, which had nothing else on it and is deleted` : ""}. Nothing is sent yet.${later}` }));
+  }
+  const n = always ? 1 : switchOrders(item, to, f.getAll("o").map(Number));
+  redirect("/purchasing" + q({ msg: n ? `Changed. It is on ${name}'s list below when an order needs it.${later}` : `Those orders are already bought from ${name}.` }));
+}
+
+/** Everything still to buy for some orders, from one supplier, this time only. */
+export async function switchOrdersAction(f: FormData) {
+  await requireUser();
+  const to = Number(f.get("to"));
+  const ids = String(f.get("orders")).split(",").map(Number).filter((n) => n > 0);
+  const items = f.getAll("item").map(String);
+  const name = (db().prepare(`SELECT name FROM suppliers WHERE id = ?`).get(to) as { name: string } | undefined)?.name;
+  if (!name || !items.length) redirect("/purchasing/switch" + q({ orders: ids.join(","), msg: name ? "Tick at least one item." : "Choose a supplier first." }));
+  for (const x of itemsOfOrders(ids).filter((x) => items.includes(x.item))) {
+    if (x.usual) switchOrders(x.item, to, x.ticked.map((o) => o.id));
+    else switchAlways(x.item, to); // it had no supplier at all
+  }
+  revalidatePath("/", "layout");
+  redirect("/purchasing" + q({ msg: `Changed. What those orders need is on ${name}'s list below.` }));
 }
 
 /** New purchase order, typed by hand, for a supplier in the list or a new one. Returns what is wrong; else opens the order. */

@@ -42,7 +42,7 @@ export function waitingOrders(cut: Cut, f: LineFilter = {}, newOnly = false): Wa
          COALESCE(i.id, 0) AS item_id, COALESCE(p.sku, i.sku) AS sku, i.sku AS sold_sku, COALESCE(p.title, i.title) AS title, COALESCE(i.qty, 0) AS qty, s.id AS supplier_id, s.name AS supplier,
          EXISTS (SELECT 1 FROM order_file_items fi JOIN order_files x ON x.id = fi.file_id WHERE fi.order_id = o.id AND fi.item_id = COALESCE(i.id, 0) AND x.kind = 'export') AS downloaded
        FROM orders o LEFT JOIN accounts a ON a.id = o.account_id LEFT JOIN order_items i ON i.order_id = o.id
-       LEFT JOIN products p ON p.id = i.product_id LEFT JOIN products pp ON pp.id = p.parent_id LEFT JOIN suppliers s ON s.id = COALESCE(p.supplier_id, pp.supplier_id)
+       LEFT JOIN products p ON p.id = i.product_id LEFT JOIN products pp ON pp.id = p.parent_id LEFT JOIN suppliers s ON s.id = COALESCE(i.buy_from, p.supplier_id, pp.supplier_id)
        WHERE o.status IN ('new','labelling') AND NOT (${afterCutSql(cut)}) ORDER BY replace(o.order_date, 'T', ' ') DESC, o.id DESC, i.id`,
     )
     .all(cutArgs(cut)) as (WaitingLine & { order_ref: string; order_date: string; account_id: number | null; account: string | null; sold_sku: string | null })[];

@@ -1027,3 +1027,17 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .send-by legend { float: left; font-weight: 600; margin-right: 22px; padding: 0; }
 .send-by label { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
 .send-by input { width: auto; margin: 0; }
+
+/* Change supplier */
+.sw-pick { display: flex; flex-direction: row; align-items: center; gap: 10px; margin: 0; font-weight: 400; color: var(--text); }
+.sw-pick input { width: auto; margin: 0; flex: none; }
+.sw-in { margin-left: 26px; }
+.sw-orders { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; max-height: 340px; overflow: auto; }
+.sw-photo { width: 56px; height: 56px; object-fit: contain; background: #fff; border-radius: 4px; }
+@media (max-width: 700px) {
+  .sw-table, .sw-table tbody, .sw-table tr, .sw-table td { display: block; }
+  .sw-table thead { display: none; }
+  .sw-table tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .sw-table td { border: 0; padding: 4px 0; display: inline-block; vertical-align: middle; margin-right: 10px; }
+  .sw-table td:first-child { display: block; }
+}

@@ -23,7 +23,7 @@ export function SaveFirst({ children, what = "order" }: { children: React.ReactN
         setStopped(true);
       }}
     >
-      {stopped && <p className="warn" role="alert">You changed this {what}. Press Save changes first, then send it.</p>}
+      {stopped && <p className="warn" role="alert">You changed this {what}. Press Save changes first.</p>}
       {children}
     </div>
   );

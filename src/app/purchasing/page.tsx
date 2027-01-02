@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { allShortfalls, awaitingCheck, getPO, listPOs, poQueues } from "@/lib/purchasing";
 import { cutText, readCut, ukText } from "@/lib/cutoff";
+import { itemOfLine } from "@/lib/switchSupplier";
 import { ukNow } from "@/lib/settings";
 import { setCutAction } from "@/app/order-file-actions";
 import { createAllPOsAction, createPOAction, doneOrderingAction, restorePOAction } from "@/app/workflow-actions";
 import { MoreMenu } from "@/components/MoreMenu";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AutoTab } from "./AutoTab";
-import { NeedSupplier, NotListed } from "./NeedSupplier";
+import { NeedSupplier } from "./NeedSupplier";
 import { Finished, Ordered, ToSend } from "./Lists";
 
 export const dynamic = "force-dynamic";
@@ -122,7 +123,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.product_id}>
-                      <td>{l.title || l.sku}<div className="hint">{l.sku}</div>{l.product_id < 0 && <NotListed item={(l.sku.trim() || l.title || "").trim().toLowerCase()} />}</td>
+                      <td>{l.title || l.sku}<div className="hint">{l.sku}</div><div className="hint">{l.product_id < 0 && "Not in your Products · "}{l.switched > 0 && <>{l.switched === l.need ? "Switched to this supplier" : `${l.switched} switched to this supplier`} · </>}<Link href={`/purchasing/switch?item=${encodeURIComponent(itemOfLine({ ...l, product_id: l.product_id > 0 ? l.product_id : null }))}`}>Change supplier</Link></div></td>
                       <td>{l.supplier_sku}</td>
                       <td className="num">{Math.max(0, l.stock_qty - l.level)}{l.level > 0 && <div className="hint">Picked up from supplier</div>}</td>
                       <td className="num">{l.awaiting}</td>

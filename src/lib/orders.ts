@@ -193,6 +193,8 @@ export function linkUnmatchedItems(productId: number, sku: string) {
     d.prepare(`UPDATE order_items SET product_id = ? WHERE id = ?`).run(productId, r.id);
     moveStock(productId, -r.qty, "sale", r.order_ref);
   }
+  const key = sku.trim().toLowerCase();
+  d.prepare(`UPDATE OR IGNORE item_suppliers SET item = ? WHERE item = ?`).run(`p:${productId}`, `u:${key}`); // other suppliers' prices stay known
   return rows.length;
 }
 

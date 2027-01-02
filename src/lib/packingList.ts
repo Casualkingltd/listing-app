@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { db } from "./db";
 import { imagePath } from "./images";
 import { OFF_STOCK, TO_BUY_FOR } from "./orders";
-import { PHOTO_SQL } from "./purchasing";
+import { PHOTO_SQL, SWITCHED } from "./purchasing";
 import { ITEM_KEY } from "./unlisted";
 import { variantLabel } from "./variants";
 
@@ -60,11 +60,11 @@ function allocate(productIds: number[]) {
   // Sales that are off stock, deleted ones too when their units were not given back.
   const sales = d
     .prepare(
-      `SELECT i.id, i.product_id, i.qty, o.created_at, ${TO_BUY_FOR} AS waiting FROM order_items i JOIN orders o ON o.id = i.order_id
+      `SELECT i.id, i.product_id, i.qty, o.created_at, ${TO_BUY_FOR} AS waiting, i.po_line_id, CASE WHEN ${SWITCHED} THEN i.buy_from END AS switched FROM order_items i JOIN orders o ON o.id = i.order_id
        WHERE i.product_id IN (${marks(productIds)}) AND ${OFF_STOCK}
        ORDER BY replace(o.order_date, 'T', ' ') DESC, o.id DESC, i.id DESC`,
     )
-    .all(...productIds) as { id: number; product_id: number; qty: number; created_at: string; waiting: number }[];
+    .all(...productIds) as { id: number; product_id: number; qty: number; created_at: string; waiting: number; po_line_id: number | null; switched: number | null }[];
   const poLines = d
     .prepare(
       `SELECT l.*, po.status, po.supplier_id, COALESCE(l.topped_at, po.created_at) AS created_at FROM po_lines l JOIN purchase_orders po ON po.id = l.po_id
@@ -84,8 +84,8 @@ function allocate(productIds: number[]) {
     const ls = linesBy.get(p.id) ?? [];
     // Orders still waiting for their goods come before dispatched ones.
     const first = [...left.filter((s) => s.waiting), ...left.filter((s) => !s.waiting)];
-    const take = (n: number, source: Source, poLineId?: number, madeBy?: string) => {
-      for (const s of madeBy ? left : first) {
+    const take = (n: number, source: Source, poLineId?: number, madeBy?: string, only?: (s: (typeof left)[number]) => boolean) => {
+      for (const s of (madeBy ? left : first).filter(only ?? (() => true))) {
         if (n <= 0) break;
         if (!s.left || (madeBy && s.created_at > madeBy)) continue;
         const q = Math.min(n, s.left);
@@ -101,12 +101,31 @@ function allocate(productIds: number[]) {
     const waiting = left.reduce((a, s) => a + (s.waiting ? s.qty : 0), 0);
     // Beyond what waiting orders need and what is on order: dispatched without a purchase order, so not bought again.
     const short = all - Math.max(0, all - onOrder - waiting);
-    if (!p.supplier_oos) take(Math.max(0, short - onOrder), p.supplier_id ? { kind: "toorder", supplierId: p.supplier_id } : { kind: "check" });
+    // Orders switched to another supplier wait for that one.
+    let toBuy = Math.max(0, short - onOrder);
+    for (const s of first.filter((x) => x.waiting && x.switched)) {
+      const q = Math.min(toBuy, s.left);
+      take(q, { kind: "toorder", supplierId: s.switched! }, undefined, undefined, (x) => x === s);
+      toBuy -= q;
+    }
+    if (!p.supplier_oos) take(toBuy, p.supplier_id ? { kind: "toorder", supplierId: p.supplier_id } : { kind: "check" });
     let coming = Math.min(short, onOrder);
+    for (const x of open) {
+      // The orders a line was made for come first.
+      const own = Math.min(coming, x.n, left.reduce((a, s) => a + (s.po_line_id === x.l.id ? s.left : 0), 0));
+      take(own, { kind: "po", poId: x.l.po_id, supplierId: x.l.supplier_id }, x.l.id, undefined, (s) => s.po_line_id === x.l.id);
+      coming -= own;
+      x.n -= own;
+    }
     for (const { l, n } of open) {
       const q = Math.min(coming, n);
       take(q, { kind: "po", poId: l.po_id, supplierId: l.supplier_id }, l.id);
       coming -= q;
+    }
+    for (const l of ls) {
+      const own = Math.min(l.received_qty, left.reduce((a, s) => a + (s.po_line_id === l.id ? s.left : 0), 0));
+      take(own, { kind: "po", poId: l.po_id, supplierId: l.supplier_id }, l.id, undefined, (s) => s.po_line_id === l.id);
+      l.received_qty -= own;
     }
     for (const l of ls) take(l.received_qty, { kind: "po", poId: l.po_id, supplierId: l.supplier_id }, l.id, l.created_at);
     take(Infinity, { kind: "stock" });
@@ -138,7 +157,7 @@ export function packingList(f: PackFilter = {}): PackingList {
   // Items not in Products that have a supplier: on their purchase order, or still to order.
   const unlisted = d
     .prepare(
-      `SELECT i.id, i.qty, u.supplier_id AS later, l.id AS line, l.po_id, po.supplier_id FROM order_items i LEFT JOIN unlisted_items u ON u.key = ${ITEM_KEY}
+      `SELECT i.id, i.qty, COALESCE(i.buy_from, u.supplier_id) AS later, l.id AS line, l.po_id, po.supplier_id FROM order_items i LEFT JOIN unlisted_items u ON u.key = ${ITEM_KEY}
        LEFT JOIN purchase_orders po ON po.status NOT IN ('deleted','cancelled') AND po.id = (SELECT po_id FROM po_lines WHERE id = i.po_line_id) LEFT JOIN po_lines l ON l.id = i.po_line_id AND l.po_id = po.id
        WHERE i.product_id IS NULL AND (l.id IS NOT NULL OR u.id IS NOT NULL)`,
     )
