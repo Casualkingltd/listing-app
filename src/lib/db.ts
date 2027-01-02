@@ -861,6 +861,11 @@ const MIGRATIONS: string[] = [
   // The message of one purchase order: its template and its own subject, when not the supplier's usual ones (message is already there).
   `ALTER TABLE purchase_orders ADD COLUMN subject TEXT;
    ALTER TABLE purchase_orders ADD COLUMN template_id INTEGER;`,
+  // How a supplier was last sent a purchase order by hand (WhatsApp, email or both), chosen again next time. Auto sending goes by
+  // send_via and never looks at this. Changing how they take orders on the Suppliers page starts again from that.
+  `ALTER TABLE suppliers ADD COLUMN last_send TEXT;
+   CREATE TRIGGER suppliers_last_send AFTER UPDATE OF send_via ON suppliers WHEN NEW.send_via IS NOT OLD.send_via
+   BEGIN UPDATE suppliers SET last_send = NULL WHERE id = NEW.id; END;`,
 ];
 
 function migrate(db: Database.Database) {

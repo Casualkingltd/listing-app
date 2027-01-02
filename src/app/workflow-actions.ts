@@ -128,7 +128,7 @@ export async function undoPackedAction(f: FormData) {
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
   const made = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).filter((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).length;
-  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} made. Nothing is sent yet: press send on each one.` } : { msg: "Nothing to order right now." }));
+  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} made. Nothing is sent yet: press Preview and send on each one.` } : { msg: "Nothing to order right now." }));
 }
 
 /** After a send button: back to the list it was pressed on, saying what happened. On the order's own page it stays there. */
@@ -148,6 +148,12 @@ export async function savePOWordsAction(template: number | null, f: FormData) {
   if (template) setPOTemplate(id, template);
   else savePOWords(id, { subject: String(f.get("subject") ?? ""), message: String(f.get("message") ?? "") });
   redirect(`/purchasing/${id}/preview` + q({ ...(f.get("from") === "list" ? { from: "list" } : {}), saved: "1" }));
+}
+
+/** WhatsApp, email or both, chosen on a preview: kept for this supplier's next purchase order. */
+export async function keepSendByAction(supplierId: number, via: "whatsapp" | "email" | "both") {
+  await requireUser();
+  if (["whatsapp", "email", "both"].includes(via)) db().prepare(`UPDATE suppliers SET last_send = ? WHERE id = ?`).run(via, supplierId);
 }
 
 export async function emailPOAction(f: FormData) {
