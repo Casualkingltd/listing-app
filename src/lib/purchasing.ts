@@ -190,6 +190,8 @@ export type PO = {
   supplier_whatsapp: string | null;
   supplier_phone: string | null;
   send_via: string;
+  /** whatsapp, email or both, when last chosen by hand */
+  last_send: string | null;
   webstore_url: string | null;
   basket_mode: string | null;
   basket_url: string | null;
@@ -224,7 +226,7 @@ export const PHOTO_SQL = `COALESCE(NULLIF(p.image, ''), json_extract(CASE WHEN j
 export function getPO(id: number): (PO & { lines: POLine[] }) | null {
   const po = db()
     .prepare(
-      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.webstore_url, s.basket_mode, s.basket_url FROM purchase_orders po
+      `SELECT po.*, s.name AS supplier_name, s.email AS supplier_email, s.whatsapp AS supplier_whatsapp, s.phone AS supplier_phone, s.send_via, s.last_send, s.webstore_url, s.basket_mode, s.basket_url FROM purchase_orders po
        JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`,
     )
     .get(id) as PO | undefined;

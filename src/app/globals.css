@@ -1023,3 +1023,7 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .msg-frame { width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .msg-chat { background: #efeae2; border-radius: 8px; padding: 16px; }
 .msg-bubble { width: fit-content; max-width: min(100%, 520px); margin-left: auto; background: #d9fdd3; color: #111b21; border-radius: 8px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.send-by { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
+.send-by legend { float: left; font-weight: 600; margin-right: 22px; padding: 0; }
+.send-by label { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
+.send-by input { width: auto; margin: 0; }
