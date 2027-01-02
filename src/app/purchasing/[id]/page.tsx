@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPO, orderableItems } from "@/lib/purchasing";
+import { getPO, orderableItems, shortfall } from "@/lib/purchasing";
 import { ukText } from "@/lib/cutoff";
 import { cancelPOAction, deletePOAction, editPOAction, markPOAction, receivePOAction, restorePOAction } from "@/app/workflow-actions";
 import { MoreMenu } from "@/components/MoreMenu";
 import { SubmitButton } from "@/components/SubmitButton";
+import { AddWaiting } from "../AddWaiting";
+import { PutBack } from "../Lists";
 import { SaveFirst } from "../SaveFirst";
 import { SendButtons } from "../SendButtons";
 
@@ -55,12 +57,11 @@ export default async function POPage({ params, searchParams }: { params: Promise
           <Link className="button secondary" href={`/print?type=po&po=${po.id}`}>Print</Link>
           <form action={deletePOAction}>
             <input type="hidden" name="id" value={po.id} />
-            <input type="hidden" name="what" value="undone" />
             <MoreMenu>
               <a className="linkish" href={`/purchasing/${po.id}/csv`}>Download CSV</a>
               {po.status !== "deleted" && <Link className="linkish" href={`/print?type=packlist&po=${po.id}`}>Packing list</Link>}
               <Link className="linkish" href={`/suppliers/${po.supplier_id}`}>Supplier details</Link>
-              {ordered && <button className="linkish" formAction={markPOAction}>Not ordered yet</button>}
+              {ordered && <PutBack po={po} />}
               {ordered && <button className="linkish danger-text" formAction={cancelPOAction}>Cancel this order</button>}
               {po.status !== "deleted" && <button className="linkish danger-text">Delete</button>}
             </MoreMenu>
@@ -68,6 +69,7 @@ export default async function POPage({ params, searchParams }: { params: Promise
         </div>
       </div>
       {msg && <p className="warn">{msg}</p>}
+      {open && !ordered && !po.paid_at && <AddWaiting supplierId={po.supplier_id} units={shortfall(po.supplier_id).reduce((n, l) => n + l.need, 0)} />}
       {changedSinceSent && <p className="warn">This order was changed after it was sent. Send it again so the supplier has the new quantities.</p>}
       {po.status === "deleted" || po.status === "cancelled" ? <p className="warn">This purchase order is {po.status}.</p> : (
         <ol className="steps">

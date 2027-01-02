@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { getPO, listTemplates, poEmail, poWords, sendsByEmail, waLink, waNumber, whatsappText } from "@/lib/purchasing";
+import { getPO, listTemplates, poEmail, poWords, sendsByEmail, shortfall, waLink, waNumber, whatsappText } from "@/lib/purchasing";
 import { emailPOAction, markPOAsAction, keepSendByAction, savePOWordsAction, sendBothPOAction } from "@/app/workflow-actions";
 import { OpenAndMark } from "@/components/OpenAndMark";
 import { SubmitButton } from "@/components/SubmitButton";
+import { AddWaiting } from "../../AddWaiting";
 import { SaveFirst } from "../../SaveFirst";
 import { EmailFrame } from "./EmailFrame";
 import { SendBy, type Via } from "./SendBy";
@@ -27,10 +28,11 @@ export default async function PreviewPage({ params, searchParams }: { params: Pr
   const href = waLink(phone, text);
   const { template, message, subject } = poWords(po);
   const templates = listTemplates();
-  // WhatsApp without a number: the person is chosen there. Chosen last time for this supplier, else the way it takes orders.
-  const can: Record<Via, boolean> = { whatsapp: true, email: !!email, both: !!email && !!number };
+  // Chosen last time for this supplier, else the way it takes orders.
+  const can: Record<Via, boolean> = { whatsapp: !!number, email: !!email, both: !!email && !!number };
   const usual: Via = po.send_via === "both" ? (can.both ? "both" : number ? "whatsapp" : "email") : sendsByEmail(po.send_via) ? "email" : "whatsapp";
-  const start = [po.last_send as Via | null, usual, "whatsapp" as const].find((v) => v && can[v])!;
+  const start = [po.last_send as Via | null, usual, "whatsapp" as const, "email" as const].find((v) => v && can[v]) ?? "whatsapp";
+  const waiting = po.done_at || po.paid_at ? 0 : shortfall(po.supplier_id).reduce((n, l) => n + l.need, 0);
 
   // In the email the photos are attached, so here they are put in its place.
   const html = email?.attachments.reduce((h, a) => ("cid" in a && a.cid ? h.replaceAll(`cid:${a.cid}`, `data:image/jpeg;base64,${Buffer.from(a.content).toString("base64")}`) : h), email.html);
@@ -63,7 +65,7 @@ export default async function PreviewPage({ params, searchParams }: { params: Pr
   const whatsappCard = (
     <section className="card stack" key="whatsapp">
       <h2 style={{ margin: 0 }}>WhatsApp</h2>
-      <dl className="msg-head"><dt>To</dt><dd>{number ? phone : <>No number saved, so you choose the person in WhatsApp. <Link href={`/suppliers/${po.supplier_id}`}>Add their number</Link></>}</dd></dl>
+      <dl className="msg-head"><dt>To</dt><dd>{number ? phone : <>No number saved yet. <Link href={`/suppliers/${po.supplier_id}`}>Add their number</Link> to send it.</>}</dd></dl>
       <div className="msg-chat"><div className="msg-bubble">{text.split(/\*([^*\n]+)\*/).map((t, i) => (i % 2 ? <b key={i}>{t}</b> : t))}</div></div>
       <span className="hint">WhatsApp opens with this typed in. It goes when you press send there.</span>
     </section>
@@ -77,6 +79,7 @@ export default async function PreviewPage({ params, searchParams }: { params: Pr
             <h1 style={{ margin: 0 }}>Check the message</h1>
             <p className="muted" style={{ margin: "2px 0 0" }}>{po.po_number} to {po.supplier_name}</p>
         </div>
+        <AddWaiting supplierId={po.supplier_id} units={waiting} />
         {saved && <p className="ok">Saved. This is the message now.</p>}
         <SendBy
           start={start}
@@ -86,7 +89,7 @@ export default async function PreviewPage({ params, searchParams }: { params: Pr
           whatsapp={whatsappCard}
           note={(!email || !number) && <span className="hint">{!email && !number ? "No email or number saved" : !email ? "No email saved" : "No WhatsApp number saved"}. <Link href={`/suppliers/${po.supplier_id}`}>Add it</Link></span>}
           send={{
-            whatsapp: <form>{ids}<OpenAndMark className="whatsapp" formAction={markPOAsAction.bind(null, "whatsapp")} href={href}>Send on WhatsApp</OpenAndMark></form>,
+            whatsapp: !number ? <Link className="button" href={`/suppliers/${po.supplier_id}`}>Add their email or WhatsApp number</Link> : <form>{ids}<OpenAndMark className="whatsapp" formAction={markPOAsAction.bind(null, "whatsapp")} href={href}>Send on WhatsApp</OpenAndMark></form>,
             email: <form>{ids}<SubmitButton pending="Sending..." formAction={emailPOAction}>Send by email</SubmitButton></form>,
             both: <form>{ids}<OpenAndMark className="whatsapp" formAction={sendBothPOAction} href={href}>Send by WhatsApp and email</OpenAndMark></form>,
           }}

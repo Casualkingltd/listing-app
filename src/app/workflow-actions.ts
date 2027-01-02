@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createManualPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, savePOWords, sendInstantOrders, setAutoSend, setItemSupplier, setPOTemplate, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { cancelPO, createManualPO, createPurchaseOrder, deletePO, draftPO, editPO, emailPurchaseOrder, getPO, markPO, putBackPO, receiveAll, receivePO, restorePO, savePOWords, sendInstantOrders, setAutoSend, setItemSupplier, setPOTemplate, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -79,9 +79,26 @@ export async function adjustStockAction(f: FormData) {
 export async function createPOAction(f: FormData) {
   await requireUser();
   const supplierId = Number(f.get("supplier_id"));
+  const had = draftPO(supplierId);
   const id = createPurchaseOrder(supplierId, readCut(f.get("cut")));
+  if (!id && had) redirect(`/purchasing/${had}`);
   if (!id) redirect("/purchasing" + q({ msg: "Nothing to order from this supplier right now." }));
-  redirect(`/purchasing/${id}`); // nothing is sent: the seller looks at it and presses send there
+  // nothing is sent: the seller looks at it and presses send there
+  redirect(`/purchasing/${id}` + (had ? q({ msg: "Everything waiting is now on this purchase order. Nothing is sent yet." }) : ""));
+}
+
+/** A purchase order marked as sent by mistake goes back under To send, as the supplier's only one, with everything waiting on it. */
+export async function putBackPOAction(f: FormData) {
+  await requireUser();
+  const id = putBackPO(Number(f.get("id")));
+  redirect(id ? `/purchasing/${id}` + q({ msg: "Not sent. This is the supplier's purchase order to send, with everything waiting on it." }) : "/purchasing" + q({ msg: "None of it is needed any more, so there is no purchase order to send." }));
+}
+
+/** Two unsent purchase orders for one supplier become one. */
+export async function mergePOsAction(f: FormData) {
+  await requireUser();
+  const id = draftPO(Number(f.get("supplier_id")));
+  redirect(id ? `/purchasing/${id}` + q({ msg: "Merged into this one. Nothing is sent yet." }) : "/purchasing?tab=send");
 }
 
 /** "Done": what the page shows is already ordered. It is saved as a purchase order that is not sent,
@@ -128,7 +145,7 @@ export async function undoPackedAction(f: FormData) {
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
   const made = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).filter((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).length;
-  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} made. Nothing is sent yet: press Preview and send on each one.` } : { msg: "Nothing to order right now." }));
+  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} ready. Nothing is sent yet: press Preview and send on each one.` } : { msg: "Nothing to order right now." }));
 }
 
 /** After a send button: back to the list it was pressed on, saying what happened. On the order's own page it stays there. */
@@ -255,10 +272,11 @@ export async function createManualPOAction(_: string | null, f: FormData): Promi
   const codes = f.getAll("code").map(String);
   const qtys = f.getAll("qty").map((x) => parseInt(String(x), 10) || 1);
   const lines = f.getAll("item").map((x, i) => ({ item: String(x).trim(), code: codes[i], qty: qtys[i] })).filter((l) => l.item);
+  const had = Number(t("supplier")) ? draftPO(Number(t("supplier"))) : null;
   const made = createManualPO(t("supplier") === "new" ? { name: t("name"), code: t("short_code"), email: t("email"), whatsapp: t("whatsapp"), fulfilment: t("fulfilment") } : Number(t("supplier")), lines);
   if (typeof made === "string") return made;
   revalidatePath("/purchasing");
-  redirect(`/purchasing/${made}`);
+  redirect(`/purchasing/${made}` + (had === made ? q({ msg: "Added to the purchase order already waiting to be sent to them." }) : ""));
 }
 
 export async function deletePOAction(f: FormData) {

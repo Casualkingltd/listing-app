@@ -23,7 +23,7 @@ export function SendButtons({ po, more, from }: { po: FullPO; more?: React.React
   const mail = (cls: string) => <SubmitButton key="e" className={cls} pending="Sending..." formAction={emailPOAction}>Send by email</SubmitButton>;
   const both = (cls: string) => <OpenAndMark key="b" className={cls} formAction={sendBothPOAction} href={waLink(po.supplier_whatsapp || po.supplier_phone, text)}>Send by WhatsApp and email</OpenAndMark>;
 
-  const main = web && !po.paid_at ? "web" : web ? "whatsapp" : email || number || po.send_via === "whatsapp" ? "preview" : "none";
+  const main = web && !po.paid_at ? "web" : web ? (number ? "whatsapp" : email ? "email" : "none") : email || number ? "preview" : "none";
   const preview = `/purchasing/${po.id}/preview${from ? `?from=${from}` : ""}`;
   const item = "linkish";
   return (
@@ -36,11 +36,12 @@ export function SendButtons({ po, more, from }: { po: FullPO; more?: React.React
       )}
       {main === "preview" && <Link className="button" data-send href={preview}>Preview and send</Link>}
       {main === "whatsapp" && whatsapp("whatsapp")}
+      {main === "email" && mail("")}
       {main === "none" && <Link className="button" href={`/suppliers/${po.supplier_id}`}>Add their email or WhatsApp</Link>}
-      {(main === "whatsapp" || main === "none") && <Link className="button secondary" data-send href={preview}>Preview</Link>}
+      {(main === "whatsapp" || main === "email" || main === "none") && <Link className="button secondary" data-send href={preview}>Preview</Link>}
       <MoreMenu>
         {main === "web" && number && whatsapp(item)}
-        {web && email && mail(item)}
+        {web && email && main !== "email" && mail(item)}
         {web && number && email && both(item)}
         {web && <CopyButton className={item} text={list}>Copy the item list</CopyButton>}
         {web && po.paid_at && <button className={item} formAction={as("unpaid")}>Not paid yet</button>}
