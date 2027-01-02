@@ -848,6 +848,8 @@ const MIGRATIONS: string[] = [
   `UPDATE suppliers SET auto_send = 0;`,
   // Units counted into stock when the order was dispatched without a purchase order, as {product: units} (goodsNotNeeded in src/lib/purchasing.ts).
   `ALTER TABLE orders ADD COLUMN goods_in TEXT;`,
+  // 1: added, or its quantity changed, by hand. Dispatching orders never lowers it (goodsNotNeeded in src/lib/purchasing.ts).
+  `ALTER TABLE po_lines ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 function migrate(db: Database.Database) {

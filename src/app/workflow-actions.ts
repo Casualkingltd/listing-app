@@ -12,7 +12,7 @@ import { requireAdmin, requireUser } from "@/lib/users";
 import { audit } from "@/lib/audit";
 import { eraseBuyers } from "@/lib/buyerData";
 import { cancelOrder, deleteOrder, importOrders, importTracking, moveStock } from "@/lib/orders";
-import { cancelPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
+import { cancelPO, createManualPO, createPurchaseOrder, deletePO, editPO, emailPurchaseOrder, getPO, markPO, receiveAll, receivePO, restorePO, sendInstantOrders, setAutoSend, skipPassedCutoff, waNumber } from "@/lib/purchasing";
 import { markPacked, undoPacked } from "@/lib/packingList";
 import { PACK_COOKIE, PACK_SHOW, readView, writeView, type PackShow } from "@/lib/packView";
 import { cutFromDate, NO_CUT, readCut, ukText } from "@/lib/cutoff";
@@ -213,9 +213,22 @@ export async function editPOAction(f: FormData) {
     const n = parseInt(String(v), 10);
     if (m && Number.isFinite(n)) qty[Number(m[1])] = Math.max(0, n);
   }
-  const sku = String(f.get("add_sku") ?? "").trim();
-  const problem = editPO(id, qty, sku ? { sku, qty: parseInt(String(f.get("add_qty")), 10) || 1 } : null);
+  const item = String(f.get("add_item") ?? "").trim();
+  const problem = editPO(id, qty, item ? { item, code: String(f.get("add_code") ?? ""), qty: parseInt(String(f.get("add_qty")), 10) || 1 } : null);
   redirect(`/purchasing/${id}` + q(problem ? { edit: "1", msg: problem } : { msg: "Changes saved." }));
+}
+
+/** New purchase order, typed by hand, for a supplier in the list or a new one. Returns what is wrong; else opens the order. */
+export async function createManualPOAction(_: string | null, f: FormData): Promise<string | null> {
+  await requireUser();
+  const t = (k: string) => String(f.get(k) ?? "");
+  const codes = f.getAll("code").map(String);
+  const qtys = f.getAll("qty").map((x) => parseInt(String(x), 10) || 1);
+  const lines = f.getAll("item").map((x, i) => ({ item: String(x).trim(), code: codes[i], qty: qtys[i] })).filter((l) => l.item);
+  const made = createManualPO(t("supplier") === "new" ? { name: t("name"), code: t("short_code"), email: t("email"), whatsapp: t("whatsapp"), fulfilment: t("fulfilment") } : Number(t("supplier")), lines);
+  if (typeof made === "string") return made;
+  revalidatePath("/purchasing");
+  redirect(`/purchasing/${made}`);
 }
 
 export async function deletePOAction(f: FormData) {
