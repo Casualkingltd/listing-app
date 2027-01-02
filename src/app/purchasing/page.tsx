@@ -41,12 +41,15 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
     <>
       <div className="spread">
         <h1>Purchase orders</h1>
+        <div className="row">
+        <Link className="button secondary" href="/purchasing/new">＋ New purchase order</Link>
         <MoreMenu label="Print">
           <Link className="linkish" href={`/print?type=shortfall&group=supplier${cutQ && `&${cutQ}`}`}>What to order</Link>
           <Link className="linkish" href="/print?type=packlist">Packing list</Link>
           <Link className="linkish" href="/print?type=collection&group=supplier">Collection run</Link>
           <Link className="linkish" href={`/orders/files${cutQ && `?${cutQ}`}#new`}>Customer orders (CSV file)</Link>
         </MoreMenu>
+        </div>
       </div>
       {sp.msg && <p className="warn" id="notice">{sp.msg}</p>}
       {gone?.status === "deleted" && (

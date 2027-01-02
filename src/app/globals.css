@@ -983,3 +983,7 @@ th.num, td.num { text-align: right; white-space: nowrap; }
   .po-acts { justify-content: flex-start; margin: 6px 0; }
   .more-box { right: auto; left: 0; }
 }
+.po-add { align-items: flex-start; }
+.po-add .grow { flex: 1 1 260px; }
+.po-add > button { margin-top: 25px; }
+.po-add button:disabled { cursor: default; }
