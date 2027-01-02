@@ -150,7 +150,7 @@ export async function undoPackedAction(f: FormData) {
 export async function createAllPOsAction(f: FormData) {
   await requireUser();
   const made = (db().prepare(`SELECT id FROM suppliers`).all() as { id: number }[]).filter((s) => createPurchaseOrder(s.id, readCut(f.get("cut")))).length;
-  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} ready. Nothing is sent yet: press Preview and send on each one.` } : { msg: "Nothing to order right now." }));
+  redirect("/purchasing" + q(made ? { tab: "send", msg: `${made} purchase order${made === 1 ? "" : "s"} ready. Nothing is sent yet: press Check and send on each one.` } : { msg: "Nothing to order right now." }));
 }
 
 /** After a send button: back to the list it was pressed on, saying what happened. On the order's own page it stays there. */
@@ -159,20 +159,48 @@ function afterSend(f: FormData, id: number): never {
   const back = String(f.get("back") || "");
   const failed = po?.email_status === "failed" && !po.done_at;
   const msg = !po || failed || !po.done_at ? "" : `${po.po_number} to ${po.supplier_name} is now under Ordered.`;
-  if (back.startsWith("/purchasing?")) redirect(back + (msg ? `&msg=${encodeURIComponent(msg)}` : ""));
+  if (!failed && back.startsWith("/purchasing?")) redirect(back + (msg ? `&msg=${encodeURIComponent(msg)}` : ""));
   redirect(`/purchasing/${id}`);
 }
 
-/** The message of a purchase order, changed on its preview page. A template button starts it again from that template. */
-export async function savePOWordsAction(template: number | null, f: FormData) {
+/** Starts a purchase order's message again from another template. */
+export async function setPOTemplateAction(template: number, f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  if (template) setPOTemplate(id, template);
-  else savePOWords(id, { subject: String(f.get("subject") ?? ""), message: String(f.get("message") ?? "") });
-  redirect(`/purchasing/${id}/preview` + q({ ...(f.get("from") === "list" ? { from: "list" } : {}), saved: "1" }));
+  setPOTemplate(id, template);
+  revalidatePath(`/purchasing/${id}`);
 }
 
-/** WhatsApp, email or both, chosen on a preview: kept for this supplier's next purchase order. */
+/** The words of a purchase order's message, saved while it is open on the screen. */
+export async function saveWordsAction(f: FormData): Promise<string | null> {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const was = getPO(id);
+  savePOWords(id, { subject: f.has("subject") ? String(f.get("subject")) : was?.subject ?? "", message: String(f.get("message") ?? "") });
+  revalidatePath(`/purchasing/${id}`);
+  return null;
+}
+
+/** Quantities typed over on a purchase order, saved while it is open on the screen. Returns what is wrong, or null. */
+export async function saveQtyAction(f: FormData): Promise<string | null> {
+  await requireUser();
+  const id = Number(f.get("id"));
+  const wrong = editPO(id, typedQty(f), null);
+  revalidatePath(`/purchasing/${id}`);
+  return wrong;
+}
+
+function typedQty(f: FormData) {
+  const qty: Record<number, number> = {};
+  for (const [k, v] of f.entries()) {
+    const m = k.match(/^qty_(\d+)$/);
+    const n = parseInt(String(v), 10);
+    if (m && Number.isFinite(n)) qty[Number(m[1])] = Math.max(0, n);
+  }
+  return qty;
+}
+
+/** WhatsApp, email or both, chosen above the message: kept for this supplier's next purchase order. */
 export async function keepSendByAction(supplierId: number, via: "whatsapp" | "email" | "both") {
   await requireUser();
   if (["whatsapp", "email", "both"].includes(via)) db().prepare(`UPDATE suppliers SET last_send = ? WHERE id = ?`).run(via, supplierId);
@@ -240,12 +268,7 @@ export async function cancelPOAction(f: FormData) {
 export async function editPOAction(f: FormData) {
   await requireUser();
   const id = Number(f.get("id"));
-  const qty: Record<number, number> = {};
-  for (const [k, v] of f.entries()) {
-    const m = k.match(/^qty_(\d+)$/);
-    const n = parseInt(String(v), 10);
-    if (m && Number.isFinite(n)) qty[Number(m[1])] = Math.max(0, n);
-  }
+  const qty = typedQty(f);
   const item = String(f.get("add_item") ?? "").trim();
   const problem = editPO(id, qty, item ? { item, code: String(f.get("add_code") ?? ""), qty: parseInt(String(f.get("add_qty")), 10) || 1 } : null);
   redirect(`/purchasing/${id}` + q(problem ? { edit: "1", msg: problem } : { msg: "Changes saved." }));

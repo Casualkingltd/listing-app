@@ -4,12 +4,15 @@ import { useState, useTransition } from "react";
 export type Via = "whatsapp" | "email" | "both";
 
 /** WhatsApp, email or both: shows the messages that go, with the send button under them. The choice is kept for the supplier. */
-export function SendBy({ start, can, save, email, whatsapp, send, note }: {
+export function SendBy({ start, can, save, email, whatsapp, words, send, note, title, failed }: {
   start: Via;
   can: Record<Via, boolean>;
   save: (via: Via) => Promise<void>;
   email: React.ReactNode;
   whatsapp: React.ReactNode;
+  words: React.ReactNode;
+  title: [string, string];
+  failed: string;
   send: Record<Via, React.ReactNode>;
   note?: React.ReactNode;
 }) {
@@ -17,6 +20,7 @@ export function SendBy({ start, can, save, email, whatsapp, send, note }: {
   const [, run] = useTransition();
   return (
     <>
+      <h2 className="po-step">{title[0]}</h2>
       <fieldset className="card send-by">
         <legend>Send by</legend>
         {(["whatsapp", "email", "both"] as const).map((v) => (
@@ -29,8 +33,10 @@ export function SendBy({ start, can, save, email, whatsapp, send, note }: {
       </fieldset>
       {via !== "whatsapp" && email}
       {via !== "email" && whatsapp}
+      {words}
+      <h2 className="po-step">{title[1]}</h2>
       <div className="card spread send-now" data-send>
-        <span className="muted">Nothing is sent until you press send.</span>
+        {failed ? <span className="error">{failed}</span> : <span className="muted">Nothing is sent until you press send.</span>}
         {send[via]}
       </div>
     </>
