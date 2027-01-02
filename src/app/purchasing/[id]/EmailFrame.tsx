@@ -11,8 +11,9 @@ export function EmailFrame({ html }: { html: string }) {
   };
   useEffect(() => {
     fit(); // it may have loaded before this page was ready
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    const watch = new ResizeObserver(fit); // a narrower window, or opened from a fold
+    if (ref.current) watch.observe(ref.current);
+    return () => watch.disconnect();
   }, [html]);
   return <iframe ref={ref} title="The email" className="msg-frame" sandbox="allow-same-origin" srcDoc={html} onLoad={fit} />;
 }

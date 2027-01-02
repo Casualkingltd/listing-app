@@ -2,13 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPO, orderableItems, shortfall } from "@/lib/purchasing";
 import { ukText } from "@/lib/cutoff";
-import { cancelPOAction, deletePOAction, editPOAction, markPOAction, receivePOAction, restorePOAction } from "@/app/workflow-actions";
+import { cancelPOAction, deletePOAction, editPOAction, markPOAction, markPOAsAction, receivePOAction, restorePOAction, saveQtyAction, saveWordsAction } from "@/app/workflow-actions";
 import { MoreMenu } from "@/components/MoreMenu";
 import { SubmitButton } from "@/components/SubmitButton";
 import { AddWaiting } from "../AddWaiting";
 import { PutBack } from "../Lists";
-import { SaveFirst } from "../SaveFirst";
 import { SendButtons } from "../SendButtons";
+import { LiveSave } from "./LiveSave";
+import { SendPanel } from "./SendPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -30,18 +31,17 @@ export default async function POPage({ params, searchParams }: { params: Promise
   const nowStep = steps.findIndex(([, at]) => !at);
   const sentBy = [po.email_status === "sent" && po.sent_at && `Emailed ${ukText(po.sent_at)}`, po.whatsapp_sent_at && `WhatsApp ${ukText(po.whatsapp_sent_at)}`, po.paid_at && `Paid online ${ukText(po.paid_at)}`].filter(Boolean).join(" · ");
 
-  const sendForm = (
-    <form className="card stack">
-      <input type="hidden" name="id" value={po.id} />
-      <div className="spread">
-        <div>
-          <h2 style={{ margin: 0 }}>{ordered ? "Send it again" : `Send to ${po.supplier_name}`}</h2>
-          {po.email_status === "failed" && <div className="error">Email failed: {po.email_error}</div>}
-        </div>
+  const website = po.send_via === "webstore" && !po.paid_at; // ordered and paid on their website first
+  const panel = website ? (
+    <>
+      <h2 className="po-step">{ordered ? "Order it again" : "2. Order and pay"}</h2>
+      <form className="card spread">
+        <input type="hidden" name="id" value={po.id} />
+        <span className="muted">Order and pay on their website, then press Mark as paid. The message to {po.supplier_name} comes after that.</span>
         <div className="row"><SendButtons po={po} /></div>
-      </div>
-    </form>
-  );
+      </form>
+    </>
+  ) : <SendPanel po={po} again={ordered} />;
 
   return (
     <>
@@ -61,6 +61,8 @@ export default async function POPage({ params, searchParams }: { params: Promise
               <a className="linkish" href={`/purchasing/${po.id}/csv`}>Download CSV</a>
               {po.status !== "deleted" && <Link className="linkish" href={`/print?type=packlist&po=${po.id}`}>Packing list</Link>}
               <Link className="linkish" href={`/suppliers/${po.supplier_id}`}>Supplier details</Link>
+              {open && !ordered && !website && <button className="linkish" formAction={markPOAsAction.bind(null, "done")}>Already ordered, don&apos;t send</button>}
+              {open && po.paid_at && <button className="linkish" formAction={markPOAsAction.bind(null, "unpaid")}>Not paid yet</button>}
               {ordered && <PutBack po={po} />}
               {ordered && <button className="linkish danger-text" formAction={cancelPOAction}>Cancel this order</button>}
               {po.status !== "deleted" && <button className="linkish danger-text">Delete</button>}
@@ -77,17 +79,12 @@ export default async function POPage({ params, searchParams }: { params: Promise
         </ol>
       )}
 
-      <SaveFirst key={`${po.edited_at}-${msg ?? ""}`}>
-      {open && (!ordered || (changedSinceSent && !editing)) && <div data-send>{sendForm}</div>}
-
+      <LiveSave items={saveQtyAction} words={saveWordsAction}>
       {editing ? (
         <form action={editPOAction} className="card stack" id="edit">
           <div className="spread">
-            <h2 style={{ margin: 0 }}>{ordered ? "Change items" : "Items"}</h2>
-            <div className="row">
-              <SubmitButton className={ordered ? "" : "secondary"} pending="Saving...">Save changes</SubmitButton>
-              {ordered && <Link className="button secondary" href={`/purchasing/${po.id}`}>Close</Link>}
-            </div>
+            <h2 style={{ margin: 0 }}>{ordered ? "Change items" : "1. Items"}</h2>
+            {ordered && <Link className="button secondary" href={`/purchasing/${po.id}`}>Close</Link>}
           </div>
           <input type="hidden" name="id" value={po.id} />
           <table>
@@ -96,7 +93,7 @@ export default async function POPage({ params, searchParams }: { params: Promise
               {po.lines.map((l) => (
                 <tr key={l.id}>
                   <td><Photo name={l.photo} /></td>
-                  <td>{l.title || l.sku}<div className="hint">{l.sku || NOT_LISTED}{open && l.qty > l.received_qty && <> · <Link data-send href={`/purchasing/switch?line=${l.id}`}>Change supplier</Link></>}</div></td>
+                  <td>{l.title || l.sku}<div className="hint">{l.sku || NOT_LISTED}{open && l.qty > l.received_qty && <> · <Link href={`/purchasing/switch?line=${l.id}`}>Change supplier</Link></>}</div></td>
                   <td>{l.supplier_sku}</td>
                   {got > 0 && <td className="num">{l.received_qty || ""}</td>}
                   <td className="num"><input name={`qty_${l.id}`} type="number" min={l.received_qty} defaultValue={l.qty} key={l.qty} aria-label={`Quantity of ${l.sku || l.title}`} style={{ width: 90 }} /></td>
@@ -108,9 +105,10 @@ export default async function POPage({ params, searchParams }: { params: Promise
             <label className="grow">Add an item<input name="add_item" list="po-add" autoComplete="off" placeholder="SKU, or a description" /></label>
             <label>Supplier code<input name="add_code" autoComplete="off" /></label>
             <label>Quantity<input name="add_qty" type="number" min={1} defaultValue={1} style={{ width: 90 }} /></label>
+            <SubmitButton className="secondary" pending="Adding...">Add item</SubmitButton>
             <datalist id="po-add">{orderableItems(po.supplier_id).map((x) => <option key={x.id} value={x.sku}>{x.title ?? ""}</option>)}</datalist>
           </div>
-          <span className="hint">Type over a quantity, or 0 to take an item off, then press Save changes. Numbers you change stay as you typed them.</span>
+          <span className="hint">Type over a quantity, or 0 to take an item off. It is saved by itself{!ordered && !website && ", and the message below changes with it"}.</span>
         </form>
       ) : (
         <form action={receivePOAction} className="card stack">
@@ -136,8 +134,6 @@ export default async function POPage({ params, searchParams }: { params: Promise
         </form>
       )}
 
-      </SaveFirst>
-
       {open && (
         <form action={markPOAction} className="row">
           <input type="hidden" name="id" value={po.id} />
@@ -150,7 +146,9 @@ export default async function POPage({ params, searchParams }: { params: Promise
           <button className="secondary">Save</button>
         </form>
       )}
-      {ordered && !editing && !changedSinceSent && <details style={{ marginTop: 16 }}><summary className="hint">Send it again</summary>{sendForm}</details>}
+      {open && (!ordered || changedSinceSent) && panel}
+      {ordered && !editing && !changedSinceSent && <details style={{ marginTop: 16 }}><summary className="hint">Send it again</summary>{panel}</details>}
+      </LiveSave>
     </>
   );
 }

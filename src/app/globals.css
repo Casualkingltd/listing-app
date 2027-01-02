@@ -1041,3 +1041,6 @@ th.num, td.num { text-align: right; white-space: nowrap; }
   .sw-table td { border: 0; padding: 4px 0; display: inline-block; vertical-align: middle; margin-right: 10px; }
   .sw-table td:first-child { display: block; }
 }
+.po-step { margin: 22px 0 10px; }
+.live-saving .msg-frame, .live-saving .msg-bubble, .live-saving .send-now { opacity: .5; }
+.live-note { position: sticky; bottom: 12px; z-index: 5; }
