@@ -217,6 +217,7 @@ export function OrdersList({
                 <button type="button" className="eo-btn primary" disabled>Generate labels</button>
                 <button type="button" className="eo-btn primary" disabled aria-label="More label actions">▾</button>
               </span>
+              <button type="button" className="eo-btn" disabled>Mark as dispatched</button>
               <button type="button" className="eo-btn" disabled>More ▾</button>
               <button type="button" className="eo-btn" disabled>Delete</button>
               <span className="hint">{STAGE_HINT[filters.status] ?? (isWaiting(filters.status) ? "Tick orders, then Generate labels or print." : null) ?? "Tick orders to use these."}</span>
@@ -226,8 +227,9 @@ export function OrdersList({
               <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Shipping service ▾</>} only={["postage", "service"]} onDone={() => setSelected(new Set())} />
               <span className="eo-split">
                 <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<>Generate labels</>} direct="labels" onDone={() => setSelected(new Set())} />
-                <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
+                <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn primary" button={<span aria-label="More label actions">▾</span>} only={["print_labels", "despatched_other", "manifest"]} onDone={() => setSelected(new Set())} />
               </span>
+              <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>Mark as dispatched</>} direct="despatched" onDone={() => setSelected(new Set())} />
               <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn" button={<>More ▾</>} only={["notes", "packlist", "tag", "untag", "group", "clone", "edit", "manage", "batch", "cancel", "reset", filters.status === "archived" ? "unarchive" : "archive"]} onDone={() => setSelected(new Set())} />
               <OrderMenu ids={ids} couriers={couriers} groups={groups} className="eo-btn danger-text" button={<>Delete</>} direct="delete" onDone={() => setSelected(new Set())} />
               <span><b>{ids.length}</b> selected</span>
